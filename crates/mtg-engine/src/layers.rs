@@ -1,0 +1,84 @@
+//! Continuous effects and effective characteristics (rule 613).
+//!
+//! v1 applies, in layer order: base characteristics (face definition), layer 6 ability-adding
+//! static effects, layer 7c power/toughness modifications from static abilities, then counters
+//! (also 7c). Within a sublayer, effects apply in timestamp order. Dependency ordering (613.8)
+//! is not needed by any effect the engine currently produces; it is listed as a known gap.
+use crate::behavior::{Filter, Keyword, StaticDef};
+use crate::state::*;
+use mtg_cards::CardType;
+
+impl GameState {
+    fn filter_matches(&self, f: &Filter, source: ObjectId, target: ObjectId) -> bool {
+        let so = self.obj(source);
+        let to = self.obj(target);
+        if f.other && source == target {
+            return false;
+        }
+        if f.you_control && so.controller != to.controller {
+            return false;
+        }
+        let tf = self.face_of(target);
+        if !f.types.iter().all(|t| tf.type_line.has(*t)) {
+            return false;
+        }
+        let changeling = tf.keywords.has(Keyword::Changeling);
+        f.subtypes.iter().all(|s| tf.type_line.has_sub(s) || (changeling && tf.type_line.has(CardType::Creature)))
+    }
+
+    /// Effective characteristics of an object.
+    pub fn chars(&self, id: ObjectId) -> Chars {
+        let o = self.obj(id);
+        let f = self.face_of(id);
+        let mut c = Chars {
+            name: f.name.clone(),
+            types: f.type_line.clone(),
+            colors: f.colors,
+            power: f.power.unwrap_or(0),
+            toughness: f.toughness.unwrap_or(0),
+            keywords: f.keywords,
+            controller: o.controller,
+        };
+        if o.zone != Zone::Battlefield {
+            return c;
+        }
+        // Gather static effects from permanents, ordered by source timestamp.
+        let mut srcs: Vec<(u64, ObjectId)> = self.zones.battlefield.iter().map(|&s| (self.obj(s).timestamp, s)).collect();
+        srcs.sort();
+        let mut pt_mods: Vec<(i32, i32)> = vec![];
+        for (_, s) in srcs {
+            for st in &self.face_of(s).statics {
+                match st {
+                    StaticDef::Attached { power, toughness, keywords } => {
+                        if self.obj(s).attached_to == Some(id) {
+                            c.keywords = c.keywords.union(*keywords);
+                            pt_mods.push((*power, *toughness));
+                        }
+                    }
+                    StaticDef::Anthem { filter, power, toughness, keywords } => {
+                        if self.filter_matches(filter, s, id) {
+                            c.keywords = c.keywords.union(*keywords);
+                            pt_mods.push((*power, *toughness));
+                        }
+                    }
+                }
+            }
+        }
+        for (p, t) in pt_mods {
+            c.power += p;
+            c.toughness += t;
+        }
+        let plus = *o.counters.get(&CounterKind::PlusOne).unwrap_or(&0);
+        let minus = *o.counters.get(&CounterKind::MinusOne).unwrap_or(&0);
+        c.power += plus - minus;
+        c.toughness += plus - minus;
+        c
+    }
+
+    pub fn is_creature(&self, id: ObjectId) -> bool {
+        self.face_of(id).type_line.has(CardType::Creature)
+    }
+    pub fn has_kw(&self, id: ObjectId, k: Keyword) -> bool {
+        self.chars(id).keywords.has(k)
+    }
+}

@@ -56,6 +56,17 @@ enum CardsCmd {
     Show { name: String },
     /// Snapshot information
     Info,
+    /// Write a small snapshot (for tests/fixtures): named cards from deck files plus a deterministic sample
+    Subset {
+        #[arg(long)]
+        out: PathBuf,
+        /// Deck files whose cards must be included
+        #[arg(long)]
+        deck: Vec<String>,
+        /// Number of additional commander-legal cards sampled deterministically
+        #[arg(long, default_value_t = 800)]
+        sample: usize,
+    },
 }
 
 pub fn load_db(path: &Option<PathBuf>) -> Result<CardDb> {
@@ -96,6 +107,36 @@ pub fn run() -> Result<()> {
             CardsCmd::Info => {
                 let db = load_db(&cli.snapshot)?;
                 println!("snapshot {} ({} cards, Scryfall data from {})", db.snapshot_id, db.len(), db.source_updated_at);
+                Ok(())
+            }
+            CardsCmd::Subset { out, deck, sample } => {
+                let p = cli.snapshot.clone().unwrap_or_else(mtg_cards::default_snapshot_path);
+                let snap = scryfall::load_snapshot(&p)?;
+                let db = CardDb::from_snapshot(snap.clone());
+                let mut keep: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+                for f in deck {
+                    let (d, _) = import(&db, &ImportArgs { input: f.clone(), commanders: vec![], out: None, strict: false })?;
+                    for e in d.commanders.iter().chain(&d.mainboard).chain(&d.maybeboard).chain(&d.sideboard) {
+                        keep.insert(e.oracle_id.clone());
+                    }
+                }
+                let mut legal: Vec<&mtg_cards::Card> = snap.cards.iter().filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal).collect();
+                legal.sort_by_key(|c| mtg_engine::rng::fnv1a64(&c.oracle_id));
+                for c in legal.iter().take(*sample) {
+                    keep.insert(c.oracle_id.clone());
+                }
+                for c in &snap.cards {
+                    if c.is_basic_land() {
+                        keep.insert(c.oracle_id.clone());
+                    }
+                }
+                let mut sub = snap.clone();
+                sub.cards.retain(|c| keep.contains(&c.oracle_id));
+                sub.tokens.clear();
+                sub.rulings.clear();
+                sub.source = format!("subset of {} ({} cards)", snap.snapshot_id, sub.cards.len());
+                scryfall::save_snapshot(&sub, out)?;
+                eprintln!("wrote {} cards to {}", sub.cards.len(), out.display());
                 Ok(())
             }
             CardsCmd::Show { name } => {

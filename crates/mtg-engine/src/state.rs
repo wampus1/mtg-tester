@@ -1,0 +1,467 @@
+//! Game state: players, objects, zones, turn, pending decision.
+use crate::behavior::{CardDef, KeywordSet};
+use crate::events::Event;
+use crate::mana::ManaPool;
+use crate::rng::RngStreams;
+use mtg_cards::{Colors, TypeLine};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub type PlayerId = u8;
+
+/// Serialize maps with non-string keys as lists of `[key, value]` pairs (JSON-friendly, ordered).
+pub mod vecmap {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+    pub fn serialize<K: Serialize + Ord, V: Serialize, S: Serializer>(m: &BTreeMap<K, V>, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(m.iter())
+    }
+    pub fn deserialize<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<K, V>, D::Error> {
+        let v: Vec<(K, V)> = Vec::deserialize(d)?;
+        Ok(v.into_iter().collect())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ObjectId(pub u32);
+
+impl std::fmt::Display for ObjectId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
+
+/// Index into the game's card definition table.
+pub type DefIdx = u32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Zone {
+    Library(PlayerId),
+    Hand(PlayerId),
+    Battlefield,
+    Graveyard(PlayerId),
+    Stack,
+    Exile,
+    Command,
+    /// Left the game with an eliminated player.
+    Removed,
+}
+
+impl Zone {
+    pub fn is_hidden(&self) -> bool {
+        matches!(self, Zone::Library(_) | Zone::Hand(_))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Step {
+    Untap,
+    Upkeep,
+    Draw,
+    Main1,
+    BeginCombat,
+    DeclareAttackers,
+    DeclareBlockers,
+    FirstStrikeDamage,
+    CombatDamage,
+    EndCombat,
+    Main2,
+    End,
+    Cleanup,
+}
+
+impl Step {
+    pub fn next(self) -> Option<Step> {
+        use Step::*;
+        Some(match self {
+            Untap => Upkeep,
+            Upkeep => Draw,
+            Draw => Main1,
+            Main1 => BeginCombat,
+            BeginCombat => DeclareAttackers,
+            DeclareAttackers => DeclareBlockers,
+            DeclareBlockers => FirstStrikeDamage,
+            FirstStrikeDamage => CombatDamage,
+            CombatDamage => EndCombat,
+            EndCombat => Main2,
+            Main2 => End,
+            End => Cleanup,
+            Cleanup => return None,
+        })
+    }
+    pub fn is_main(self) -> bool {
+        matches!(self, Step::Main1 | Step::Main2)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum CounterKind {
+    PlusOne,
+    MinusOne,
+    Loyalty,
+    Defense,
+    Charge,
+    Other(u16),
+}
+
+/// A game object (card, token, or copy) in some zone. A card that changes zones becomes a new
+/// object with a new id (rule 400.7).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameObject {
+    pub id: ObjectId,
+    pub def: DefIdx,
+    /// Index of the face currently up / being cast.
+    pub face: u8,
+    pub owner: PlayerId,
+    pub controller: PlayerId,
+    pub zone: Zone,
+    pub tapped: bool,
+    /// Turn number on which the current controller gained control (for summoning sickness).
+    pub controlled_since: u32,
+    pub damage: i32,
+    pub deathtouch_damaged: bool,
+    #[serde(with = "vecmap")]
+    pub counters: BTreeMap<CounterKind, i32>,
+    pub attached_to: Option<ObjectId>,
+    pub timestamp: u64,
+    pub is_token: bool,
+    /// If this object is a commander: (owner, index in owner's commander list).
+    pub commander: Option<(PlayerId, u8)>,
+    /// For spells on the stack.
+    pub x: u32,
+    pub targets: Vec<Target>,
+    pub cast_from: Option<Zone>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Target {
+    Object(ObjectId),
+    Player(PlayerId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AttackTarget {
+    Player(PlayerId),
+    Planeswalker(ObjectId),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum StackItem {
+    Spell(ObjectId),
+    Ability(AbilityOnStack),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AbilityOnStack {
+    pub source: ObjectId,
+    pub controller: PlayerId,
+    pub kind: AbilityKind,
+    pub targets: Vec<Target>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum AbilityKind {
+    Equip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayerKind {
+    /// Controlled by a pilot (or human) through decisions.
+    Active,
+    /// Goldfish opponent: has a life total, never takes turns or makes decisions.
+    Dummy,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Player {
+    pub id: PlayerId,
+    pub name: String,
+    pub kind: PlayerKind,
+    pub life: i32,
+    pub poison: u32,
+    pub pool: ManaPool,
+    pub lands_played: u32,
+    pub land_plays_allowed: u32,
+    pub lost: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_reason: Option<String>,
+    /// Damage received from each commander, keyed by (commander owner, commander index).
+    #[serde(with = "vecmap")]
+    pub commander_damage: BTreeMap<(PlayerId, u8), i32>,
+    /// Number of times each of this player's commanders has been cast from the command zone.
+    pub commander_casts: Vec<u32>,
+    pub commander_defs: Vec<DefIdx>,
+    pub commander_identity: Colors,
+    pub drew_from_empty: bool,
+    pub mulligans: u32,
+    pub kept: bool,
+    pub max_hand_size: u32,
+    pub turns_taken: u32,
+    pub cards_drawn_this_turn: u32,
+    pub spells_cast_this_turn: u32,
+    /// Starting card count (for conservation checks).
+    pub starting_cards: u32,
+    /// Sum of all life changes (for ledger consistency checks).
+    pub life_ledger: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Zones {
+    pub library: Vec<Vec<ObjectId>>,
+    pub hand: Vec<Vec<ObjectId>>,
+    pub graveyard: Vec<Vec<ObjectId>>,
+    pub battlefield: Vec<ObjectId>,
+    pub stack: Vec<StackItem>,
+    pub exile: Vec<ObjectId>,
+    pub command: Vec<ObjectId>,
+    pub removed: Vec<ObjectId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttackerInfo {
+    pub id: ObjectId,
+    pub target: AttackTarget,
+    pub blocked: bool,
+    pub blockers: Vec<ObjectId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Combat {
+    pub attackers: Vec<AttackerInfo>,
+    /// blocker -> attacker it blocks
+    #[serde(with = "vecmap")]
+    pub blocks: BTreeMap<ObjectId, ObjectId>,
+    pub defenders_done: Vec<PlayerId>,
+    pub first_strike_dealt: Vec<ObjectId>,
+    /// Chosen damage assignments for the current damage step: attacker -> [(target, amount)]
+    #[serde(with = "vecmap")]
+    pub assignments: BTreeMap<ObjectId, Vec<(DamageTarget, i32)>>,
+    pub damage_step_resolved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DamageTarget {
+    Object(ObjectId),
+    Player(PlayerId),
+}
+
+/// A decision the engine is waiting for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Pending {
+    None,
+    Mulligan { player: PlayerId },
+    Bottom { player: PlayerId, remaining: u32 },
+    Priority { player: PlayerId },
+    DeclareAttackers { player: PlayerId },
+    DeclareBlockers { player: PlayerId },
+    AssignDamage { player: PlayerId, attacker: ObjectId, options: Vec<Vec<(DamageTarget, i32)>> },
+    CommanderToCommandZone { player: PlayerId, object: ObjectId },
+    LegendRule { player: PlayerId, candidates: Vec<ObjectId> },
+    Discard { player: PlayerId, remaining: u32 },
+    GameOver,
+}
+
+impl Pending {
+    pub fn player(&self) -> Option<PlayerId> {
+        use Pending::*;
+        match self {
+            Mulligan { player } | Bottom { player, .. } | Priority { player } | DeclareAttackers { player } | DeclareBlockers { player } | AssignDamage { player, .. } | CommanderToCommandZone { player, .. } | LegendRule { player, .. } | Discard { player, .. } => Some(*player),
+            None | GameOver => Option::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Flow {
+    Mulligans,
+    StepStart,
+    Priority,
+    StepEnd,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TurnState {
+    pub number: u32,
+    pub active: PlayerId,
+    pub step: Step,
+    pub priority: PlayerId,
+    pub passes: u32,
+    pub actions_this_turn: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkipFirstDraw {
+    /// Skip only in two-player games (rule 103.8).
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Caps {
+    pub actions_per_turn: u32,
+    pub total_actions: u32,
+    pub sba_iterations: u32,
+    pub stack_depth: u32,
+    pub solver_nodes: u64,
+}
+
+impl Default for Caps {
+    fn default() -> Self {
+        Caps { actions_per_turn: 3000, total_actions: 200_000, sba_iterations: 1000, stack_depth: 500, solver_nodes: 200_000 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerSetup {
+    pub name: String,
+    pub kind: PlayerKind,
+    pub commanders: Vec<DefIdx>,
+    pub library: Vec<DefIdx>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameConfig {
+    pub seed: u64,
+    pub starting_life: i32,
+    /// Game ends as a draw after this many total turns.
+    pub max_turns: u32,
+    pub free_first_mulligan: bool,
+    pub skip_first_draw: SkipFirstDraw,
+    pub record_events: bool,
+    pub caps: Caps,
+    pub randomize_seats: bool,
+    pub max_mulligans: u32,
+}
+
+impl Default for GameConfig {
+    fn default() -> Self {
+        GameConfig { seed: 0, starting_life: 40, max_turns: 60, free_first_mulligan: true, skip_first_draw: SkipFirstDraw::Auto, record_events: true, caps: Caps::default(), randomize_seats: false, max_mulligans: 6 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum GameOutcome {
+    Win { player: PlayerId },
+    Draw { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameResult {
+    pub outcome: GameOutcome,
+    pub turn: u32,
+    /// Turns taken by each player at game end.
+    pub turns_taken: Vec<u32>,
+    pub reason: String,
+}
+
+/// Effective characteristics of an object after continuous effects.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Chars {
+    pub name: String,
+    pub types: TypeLine,
+    pub colors: Colors,
+    pub power: i32,
+    pub toughness: i32,
+    pub keywords: KeywordSet,
+    pub controller: PlayerId,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GameState {
+    pub config: GameConfig,
+    #[serde(skip)]
+    pub defs: Arc<Vec<CardDef>>,
+    /// Oracle ids of `defs`, so a serialized state names the definitions it needs.
+    pub def_ids: Vec<String>,
+    pub players: Vec<Player>,
+    /// Seat order: turn order of player ids.
+    pub seats: Vec<PlayerId>,
+    #[serde(with = "vecmap")]
+    pub objects: BTreeMap<ObjectId, GameObject>,
+    pub next_id: u32,
+    pub next_timestamp: u64,
+    pub zones: Zones,
+    pub turn: TurnState,
+    pub combat: Option<Combat>,
+    pub pending: Pending,
+    pub flow: Flow,
+    pub rng: RngStreams,
+    #[serde(skip)]
+    pub events: Vec<Event>,
+    pub event_seq: u64,
+    pub result: Option<GameResult>,
+    pub total_actions: u32,
+    /// Every applied action, for replay.
+    pub action_log: Vec<(PlayerId, crate::actions::Action)>,
+    pub warnings: Vec<String>,
+    /// Commanders whose owner declined to move them to the command zone (rule 903.9a); the
+    /// choice is not offered again until the object changes zones.
+    pub declined_commander_moves: Vec<ObjectId>,
+}
+
+impl std::fmt::Debug for GameState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GameState(turn {}, step {:?}, pending {:?})", self.turn.number, self.turn.step, self.pending)
+    }
+}
+
+impl GameState {
+    pub fn obj(&self, id: ObjectId) -> &GameObject {
+        self.objects.get(&id).unwrap_or_else(|| panic!("no object {id}"))
+    }
+    pub fn obj_mut(&mut self, id: ObjectId) -> &mut GameObject {
+        self.objects.get_mut(&id).unwrap_or_else(|| panic!("no object {id}"))
+    }
+    pub fn try_obj(&self, id: ObjectId) -> Option<&GameObject> {
+        self.objects.get(&id)
+    }
+    pub fn def_of(&self, id: ObjectId) -> &CardDef {
+        &self.defs[self.obj(id).def as usize]
+    }
+    pub fn face_of(&self, id: ObjectId) -> &crate::behavior::FaceDef {
+        let o = self.obj(id);
+        let d = &self.defs[o.def as usize];
+        &d.faces[(o.face as usize).min(d.faces.len() - 1)]
+    }
+    pub fn name(&self, id: ObjectId) -> String {
+        self.try_obj(id).map(|o| self.defs[o.def as usize].name.clone()).unwrap_or_else(|| format!("{id}"))
+    }
+    pub fn player(&self, p: PlayerId) -> &Player {
+        &self.players[p as usize]
+    }
+    pub fn player_mut(&mut self, p: PlayerId) -> &mut Player {
+        &mut self.players[p as usize]
+    }
+    pub fn alive(&self, p: PlayerId) -> bool {
+        !self.players[p as usize].lost
+    }
+    /// Players that make decisions and are still in the game, in seat order starting at `from`.
+    pub fn apnap_from(&self, from: PlayerId) -> Vec<PlayerId> {
+        let n = self.seats.len();
+        let start = self.seats.iter().position(|&p| p == from).unwrap_or(0);
+        (0..n).map(|i| self.seats[(start + i) % n]).filter(|&p| self.alive(p) && self.players[p as usize].kind == PlayerKind::Active).collect()
+    }
+    pub fn opponents(&self, p: PlayerId) -> Vec<PlayerId> {
+        self.seats.iter().copied().filter(|&q| q != p && self.alive(q)).collect()
+    }
+    pub fn battlefield_of(&self, p: PlayerId) -> impl Iterator<Item = ObjectId> + '_ {
+        self.zones.battlefield.iter().copied().filter(move |&id| self.obj(id).controller == p)
+    }
+    pub fn hand(&self, p: PlayerId) -> &[ObjectId] {
+        &self.zones.hand[p as usize]
+    }
+    pub fn library(&self, p: PlayerId) -> &[ObjectId] {
+        &self.zones.library[p as usize]
+    }
+    pub fn stack_objects(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        self.zones.stack.iter().filter_map(|s| match s {
+            StackItem::Spell(id) => Some(*id),
+            _ => None,
+        })
+    }
+    pub fn is_over(&self) -> bool {
+        self.result.is_some()
+    }
+}
