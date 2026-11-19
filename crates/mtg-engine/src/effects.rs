@@ -808,8 +808,34 @@ fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
     }
 }
 
+/// Token specs created by a face's spell, triggers and activated abilities.
+pub fn token_specs_of_face(f: &crate::behavior::FaceDef) -> Vec<TokenSpec> {
+    let mut all: Vec<&Effect> = vec![];
+    if let Some(sp) = &f.spell {
+        all.extend(sp.effects.iter());
+        for m in &sp.modes {
+            all.extend(m.1.iter());
+        }
+    }
+    for t in &f.triggers {
+        all.extend(t.effects.iter());
+    }
+    for a in &f.activated {
+        if let ActivatedDef::Ability(a) = a {
+            all.extend(a.effects.iter());
+        }
+    }
+    let mut out = vec![];
+    collect_tokens(&all, &mut out);
+    out
+}
+
 /// Compile a token spec into a definition using the regular card compiler.
 pub fn compile_token(s: &TokenSpec) -> CardDef {
+    compile_token_depth(s, 1)
+}
+
+pub(crate) fn compile_token_depth(s: &TokenSpec, depth: u32) -> CardDef {
     let mut text = s.text.clone();
     let kw: Vec<String> = s.keywords.iter().map(|k| format!("{k:?}").replace("FirstStrike", "First strike").replace("DoubleStrike", "Double strike")).collect();
     if !kw.is_empty() {
@@ -836,7 +862,7 @@ pub fn compile_token(s: &TokenSpec) -> CardDef {
         v["toughness"] = t.to_string().into();
     }
     let card = mtg_cards::scryfall::parse_card(&v).expect("token card");
-    let mut d = crate::behavior::compile(&card);
+    let mut d = crate::behavior::compile_depth(&card, depth);
     d.is_token = true;
     d
 }

@@ -58,6 +58,8 @@ impl TypeLine {
                 "Land" => t.types.push(CardType::Land),
                 "Planeswalker" => t.types.push(CardType::Planeswalker),
                 "Sorcery" => t.types.push(CardType::Sorcery),
+                // "Token" appears in token type lines; it is not a card type.
+                "Token" => {}
                 _ => t.types.push(CardType::Other),
             }
         }

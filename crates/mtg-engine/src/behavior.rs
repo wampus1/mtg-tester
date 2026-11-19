@@ -254,7 +254,7 @@ impl CardDef {
 pub const COMPILER_VERSION: &str = "parser-v1";
 
 static REMINDER: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s*\([^)]*\)").unwrap());
-static SELF_REF: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bthis (creature|artifact|land|enchantment|equipment|aura|permanent|vehicle|planeswalker|card|spell)\b").unwrap());
+static SELF_REF: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bthis (creature|artifact|land|enchantment|equipment|aura|permanent|vehicle|planeswalker|card|spell|token)\b").unwrap());
 static MANA_LINE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^\{T\}(?:, pay (\d+) life)?: add (.+?)\.(\s*~ deals 1 damage to you\.)?$").unwrap());
 static SYM: Lazy<Regex> = Lazy::new(|| Regex::new(r"\{([WUBRGC])\}").unwrap());
 static FIXED: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\{[WUBRGC]\})+$").unwrap());
@@ -613,6 +613,10 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
 
 /// Compile a card into an engine definition.
 pub fn compile(card: &Card) -> CardDef {
+    compile_depth(card, 0)
+}
+
+pub(crate) fn compile_depth(card: &Card, depth: u32) -> CardDef {
     let mut notes = vec![];
     let mut faces = vec![];
     for i in 0..card.faces.len() {
@@ -660,6 +664,20 @@ pub fn compile(card: &Card) -> CardDef {
     }
     if faces[0].type_line.has_sub("Aura") && faces[0].enchant.is_none() {
         tier = tier.max(Tier::C);
+    }
+    // A card is only as exact as the tokens it creates.
+    if depth < 2 {
+        let mut specs = vec![];
+        for f in &faces {
+            specs.extend(crate::effects::token_specs_of_face(f));
+        }
+        for sp in specs {
+            let td = crate::effects::compile_token_depth(&sp, depth + 1);
+            if td.tier > Tier::A {
+                tier = tier.max(td.tier);
+                notes.push(format!("creates {} token whose rules are tier {:?}: {}", sp.name, td.tier, td.notes.join("; ")));
+            }
+        }
     }
     CardDef {
         oracle_id: card.oracle_id.clone(),

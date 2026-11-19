@@ -40,6 +40,7 @@ pub enum EventKind {
     CapHit { cap: String, limit: u64 },
     Warning { message: String },
     TriggerQueued { source: ObjectId, name: String, text: String },
+    PilotReason { player: PlayerId, reason: String },
     TokenCreated { token: ObjectId, name: String, player: PlayerId },
     EffectApplied { source_name: String, effect: String },
 }

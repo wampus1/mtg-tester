@@ -1,0 +1,518 @@
+//! Heuristic pilot v1 ("rules of thumb", spec 7.3 layer 1). Deck-agnostic: it reads the Plan
+//! Profile, card definitions and tags, never card names in code.
+use crate::pilot::{Choice, Pilot, PilotContext};
+use crate::plan::PlanProfile;
+use mtg_cards::CardType;
+use mtg_engine::behavior::{ActivatedDef, CardDef, ManaProd};
+use mtg_engine::script::{Effect, ObjRef, PlayerRef, Who};
+use mtg_engine::view::{InfoSetView, ObjectView};
+use mtg_engine::{Action, AttackTarget, Pending, PlayerId, Step, Target, Zone};
+use std::collections::BTreeMap;
+
+pub const PILOT_VERSION: &str = "heuristic-1";
+
+pub struct HeuristicPilot {
+    plan: PlanProfile,
+    activations: BTreeMap<(u32, u32, u8), u32>,
+    mull_count: u32,
+}
+
+impl HeuristicPilot {
+    pub fn new(plan: PlanProfile) -> Self {
+        HeuristicPilot { plan, activations: BTreeMap::new(), mull_count: 0 }
+    }
+}
+
+fn is_land_def(d: &CardDef) -> bool {
+    d.front().type_line.has(CardType::Land)
+}
+fn has_land_face(d: &CardDef) -> bool {
+    d.faces.iter().any(|f| f.type_line.has(CardType::Land)) && matches!(d.layout, mtg_cards::Layout::ModalDfc) || is_land_def(d)
+}
+fn tag(d: &CardDef, t: &str) -> bool {
+    d.tags.iter().any(|x| x == t)
+}
+
+/// Does effect list treat target index `i` as something to harm (true) or help (false)?
+fn target_harmful(effects: &[Effect], i: u8) -> Option<bool> {
+    for e in effects {
+        let r = match e {
+            Effect::Destroy { what: ObjRef::Target(t) } | Effect::Exile { what: ObjRef::Target(t) } | Effect::Bounce { what: ObjRef::Target(t) } | Effect::Tap { what: ObjRef::Target(t) } if *t == i => Some(true),
+            Effect::DamageTarget { target, .. } | Effect::CounterSpell { target } if *target == i => Some(true),
+            Effect::Discard { who: PlayerRef::Target(t), .. } | Effect::LoseLife { who: PlayerRef::Target(t), .. } | Effect::Sacrifice { who: PlayerRef::Target(t), .. } | Effect::Mill { who: PlayerRef::Target(t), .. } if *t == i => Some(true),
+            Effect::AddCounters { what: ObjRef::Target(t), .. } | Effect::Pump { what: ObjRef::Target(t), .. } | Effect::Untap { what: ObjRef::Target(t) } if *t == i => Some(false),
+            Effect::Draw { who: PlayerRef::Target(t), .. } | Effect::GainLife { who: PlayerRef::Target(t), .. } if *t == i => Some(false),
+            Effect::ReturnFromGraveyard { target, .. } if *target == i => Some(false),
+            Effect::May { effects } => target_harmful(effects, i),
+            _ => None,
+        };
+        if r.is_some() {
+            return r;
+        }
+    }
+    None
+}
+
+/// Would these effects hurt my own board ("destroy all creatures")?
+fn self_harm(effects: &[Effect], view: &InfoSetView, defs: &[CardDef]) -> bool {
+    for e in effects {
+        match e {
+            Effect::Destroy { what: ObjRef::Each(sel) } | Effect::Exile { what: ObjRef::Each(sel) } | Effect::Bounce { what: ObjRef::Each(sel) } | Effect::DamageEach { filter: sel, .. } => {
+                if sel.controller != Some(Who::Opponents) {
+                    let mine = view.battlefield.iter().filter(|o| o.controller == view.me).filter(|o| {
+                        let tl = &defs[o.def as usize].front().type_line;
+                        sel.any_type.is_empty() || sel.any_type.iter().any(|t| tl.has(*t))
+                    });
+                    if mine.count() > 0 {
+                        return true;
+                    }
+                }
+            }
+            Effect::Sacrifice { who: PlayerRef::EachPlayer, .. } | Effect::Discard { who: PlayerRef::EachPlayer, .. } => return true,
+            Effect::DamagePlayers { who: PlayerRef::EachPlayer, n } | Effect::LoseLife { who: PlayerRef::EachPlayer, n } => {
+                if let mtg_engine::script::Amount::N(x) = n {
+                    if view.players[view.me as usize].life <= *x * 2 {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+impl HeuristicPilot {
+    fn obj<'a>(&self, view: &'a InfoSetView, id: mtg_engine::ObjectId) -> Option<&'a ObjectView> {
+        view.my_hand.iter().chain(view.battlefield.iter()).chain(view.command.iter()).chain(view.stack.iter()).chain(view.choice_objects.iter()).chain(view.graveyards.iter().flatten()).find(|o| o.id == id)
+    }
+
+    fn controller_of_target(&self, view: &InfoSetView, t: &Target) -> Option<PlayerId> {
+        match t {
+            Target::Player(p) => Some(*p),
+            Target::Object(o) => self.obj(view, *o).map(|x| x.controller),
+            Target::None => None,
+        }
+    }
+
+    /// Targets acceptable for effects? Harmful effects must hit opponents, helpful ones me.
+    fn targets_ok(&self, view: &InfoSetView, effects: &[Effect], targets: &[Target]) -> bool {
+        for (i, t) in targets.iter().enumerate() {
+            let Some(c) = self.controller_of_target(view, t) else { continue };
+            match target_harmful(effects, i as u8) {
+                Some(true) if c == view.me => return false,
+                Some(false) if c != view.me => return false,
+                _ => {}
+            }
+        }
+        true
+    }
+
+    fn target_value(&self, view: &InfoSetView, defs: &[CardDef], targets: &[Target]) -> i32 {
+        // Prefer hitting the opponent with the lowest life; prefer bigger creatures as targets.
+        let mut v = 0;
+        for t in targets {
+            match t {
+                Target::Player(p) if *p != view.me => v += 50 - view.players[*p as usize].life.min(50),
+                Target::Object(o) => {
+                    if let Some(x) = self.obj(view, *o) {
+                        v += x.power + defs[x.def as usize].front().mana_cost.mana_value() as i32;
+                    }
+                }
+                _ => {}
+            }
+        }
+        v
+    }
+
+    fn my_lands(&self, view: &InfoSetView, defs: &[CardDef]) -> usize {
+        view.battlefield.iter().filter(|o| o.controller == view.me && is_land_def(&defs[o.def as usize])).count()
+    }
+
+    fn produced_colors(&self, view: &InfoSetView, defs: &[CardDef]) -> mtg_cards::Colors {
+        let mut c = mtg_cards::Colors::NONE;
+        for o in view.battlefield.iter().filter(|o| o.controller == view.me) {
+            c = c.union(def_colors(&defs[o.def as usize]));
+        }
+        c
+    }
+
+    fn mulligan(&self, view: &InfoSetView, defs: &[CardDef]) -> (bool, String) {
+        let lands = view.my_hand.iter().filter(|o| has_land_face(&defs[o.def as usize])).count() as u32;
+        let plays = view.my_hand.iter().filter(|o| {
+            let d = &defs[o.def as usize];
+            !is_land_def(d) && (d.front().mana_cost.mana_value() <= self.plan.mulligan.need_play_by_mv || tag(d, "ramp"))
+        });
+        let plays = plays.count();
+        let m = &self.plan.mulligan;
+        let keep = (lands >= m.min_lands && lands <= m.max_lands && plays >= 1) || (lands >= 1 && self.mulligans_taken(view) >= m.keep_any_after) || self.mulligans_taken(view) >= 4;
+        (keep, format!("{lands} lands, {plays} early plays; keep range {}-{} lands", m.min_lands, m.max_lands))
+    }
+
+    fn mulligans_taken(&self, _view: &InfoSetView) -> u32 {
+        self.mull_count
+    }
+
+    /// Value of keeping a card (higher = keep): used for bottom/discard/put-back choices.
+    fn keep_value(&self, view: &InfoSetView, defs: &[CardDef], o: &ObjectView, lands_total: usize) -> i32 {
+        let d = &defs[o.def as usize];
+        if is_land_def(d) {
+            return if lands_total <= 4 { 20 } else if lands_total <= 6 { 8 } else { 1 };
+        }
+        let mv = d.front().mana_cost.mana_value() as i32;
+        let pri = *self.plan.card_priorities.get(&d.name).unwrap_or(&0);
+        let avail = self.my_lands(view, defs) as i32 + 1;
+        10 + pri * 2 - (mv - avail).max(0) * 2
+    }
+
+    fn choose_impl(&mut self, ctx: &PilotContext) -> Choice {
+        let view = ctx.view;
+        let defs = ctx.defs;
+        let acts = ctx.actions;
+        let find = |pred: &dyn Fn(&Action) -> bool| acts.iter().position(|a| pred(a));
+        match &view.pending {
+            Pending::Mulligan { .. } => {
+                let (keep, why) = self.mulligan(view, defs);
+                let want = if keep { Action::Keep } else { Action::Mulligan };
+                let i = find(&|a| *a == want).unwrap_or(0);
+                if !keep {
+                    self.mull_count += 1;
+                }
+                return Choice { index: i, reason: Some(format!("{}: {why}", if keep { "keep" } else { "mulligan" })) };
+            }
+            Pending::Bottom { .. } | Pending::Discard { .. } => {
+                let lands_total = view.my_hand.iter().filter(|o| is_land_def(&defs[o.def as usize])).count() + self.my_lands(view, defs);
+                let mut best = (i32::MAX, 0usize, String::new());
+                for (i, a) in acts.iter().enumerate() {
+                    if let Action::Bottom(c) | Action::Discard(c) = a {
+                        if let Some(o) = self.obj(view, *c) {
+                            let v = self.keep_value(view, defs, o, lands_total);
+                            if v < best.0 {
+                                best = (v, i, o.name.clone());
+                            }
+                        }
+                    }
+                }
+                return Choice { index: best.1, reason: Some(format!("lowest keep value: {}", best.2)) };
+            }
+            Pending::DeclareAttackers { player } => return self.attack(view, defs, acts, *player),
+            Pending::DeclareBlockers { .. } => return self.block(view, acts),
+            Pending::CommanderToCommandZone { .. } | Pending::YesNo { .. } => {
+                return Choice { index: find(&|a| *a == Action::ChooseOption(1)).unwrap_or(0), reason: Some("yes".into()) };
+            }
+            Pending::AssignDamage { .. } | Pending::LegendRule { .. } => return Choice { index: 0, reason: None },
+            Pending::ChooseTargets { trigger, options, .. } => {
+                let effects = defs[trigger.def as usize].faces[trigger.face as usize].triggers[trigger.index as usize].effects.clone();
+                let mut best = (i32::MIN, 0);
+                for (i, t) in options.iter().enumerate() {
+                    let ok = self.targets_ok(view, &effects, t);
+                    let v = if ok { 1000 + self.target_value(view, defs, t) } else { self.target_value(view, defs, t) - 1000 };
+                    if v > best.0 {
+                        best = (v, i);
+                    }
+                }
+                return Choice { index: best.1, reason: Some("trigger target".into()) };
+            }
+            Pending::Choose { purpose, picked, min, max, .. } => return self.pick(view, defs, acts, purpose, picked.len() as u32, *min, *max),
+            Pending::Priority { .. } => {}
+            _ => return Choice { index: 0, reason: None },
+        }
+        // ---- priority ----
+        let pass = find(&|a| *a == Action::PassPriority).unwrap_or(0);
+        let my_turn = view.active == view.me;
+        if !my_turn || !view.step.is_main() || !view.stack.is_empty() {
+            return Choice { index: pass, reason: None };
+        }
+        // 1. Land drop.
+        let land_actions: Vec<usize> = acts.iter().enumerate().filter(|(_, a)| matches!(a, Action::PlayLand { .. })).map(|(i, _)| i).collect();
+        if !land_actions.is_empty() {
+            let have = self.produced_colors(view, defs);
+            let need = self.hand_color_needs(view, defs);
+            let lands_now = self.my_lands(view, defs) as u32;
+            let want_untapped = view.my_hand.iter().any(|o| {
+                let d = &defs[o.def as usize];
+                !is_land_def(d) && d.front().mana_cost.mana_value() == lands_now + 1
+            });
+            let mut best = (i32::MIN, land_actions[0], String::new());
+            for &i in &land_actions {
+                if let Action::PlayLand { card, face } = &acts[i] {
+                    let Some(o) = self.obj(view, *card) else { continue };
+                    let d = &defs[o.def as usize];
+                    let f = &d.faces[*face as usize];
+                    let cols = def_colors(d);
+                    let mut v = 0;
+                    v += 3 * cols.intersect(need).iter().filter(|c| !have.contains(*c)).count() as i32;
+                    v += cols.intersect(need).count() as i32;
+                    if f.enters_tapped {
+                        v += if want_untapped { -4 } else { 1 };
+                    }
+                    if *face > 0 {
+                        v -= 3; // prefer keeping the spell side of modal double-faced cards
+                    }
+                    if v > best.0 {
+                        best = (v, i, o.name.clone());
+                    }
+                }
+            }
+            return Choice { index: best.1, reason: Some(format!("land drop: {} (color/tempo score {})", best.2, best.0)) };
+        }
+        // 2. Spells.
+        let turn = view.players[view.me as usize].turns_taken;
+        let mut best: Option<(i32, usize, String)> = None;
+        for (i, a) in acts.iter().enumerate() {
+            let (score, why) = match a {
+                Action::Cast { card, face, x, targets, mode } => {
+                    let Some(o) = self.obj(view, *card) else { continue };
+                    let d = &defs[o.def as usize];
+                    if self.plan.hold_up.contains(&d.name) {
+                        continue;
+                    }
+                    let f = &d.faces[*face as usize];
+                    let effects: Vec<Effect> = match &f.spell {
+                        Some(sp) if !sp.modes.is_empty() => sp.modes[(*mode as usize).min(sp.modes.len() - 1)].1.clone(),
+                        Some(sp) => sp.effects.clone(),
+                        None => vec![],
+                    };
+                    if !self.targets_ok(view, &effects, targets) || self_harm(&effects, view, defs) {
+                        continue;
+                    }
+                    // Spells whose only effects need targets we must not hit are skipped above;
+                    // stubbed spells (no script) are still cast to use mana.
+                    let mv = f.mana_cost.mana_value() as i32 + *x as i32;
+                    let mut s = 10 + mv * 2 + *self.plan.card_priorities.get(&d.name).unwrap_or(&0) * 2;
+                    let mut why = vec![format!("mv {mv}")];
+                    if (tag(d, "ramp") || tag(d, "land_ramp") || tag(d, "cost_reducer")) && turn <= 5 {
+                        s += 8;
+                        why.push("early ramp".into());
+                    }
+                    if o.zone == Zone::Command {
+                        s += 4;
+                        why.push("commander".into());
+                    }
+                    if f.type_line.has(CardType::Creature) {
+                        s += 1;
+                    }
+                    s += self.target_value(view, defs, targets);
+                    (s, why.join(", "))
+                }
+                Action::Activate { source, ability, targets } => {
+                    let Some(o) = self.obj(view, *source) else { continue };
+                    let d = &defs[o.def as usize];
+                    let key = (view.turn, source.0, *ability);
+                    if *self.activations.get(&key).unwrap_or(&0) >= 2 {
+                        continue;
+                    }
+                    match d.faces[0].activated.get(*ability as usize) {
+                        Some(ActivatedDef::Equip { .. }) => {
+                            let Some(Target::Object(t)) = targets.first() else { continue };
+                            let Some(to) = self.obj(view, *t) else { continue };
+                            if view.step != Step::Main1 || to.summoning_sick {
+                                continue;
+                            }
+                            (5 + to.power, format!("equip onto {}", to.name))
+                        }
+                        Some(ActivatedDef::Ability(ab)) => {
+                            if !self.targets_ok(view, &ab.effects, targets) || self_harm(&ab.effects, view, defs) {
+                                continue;
+                            }
+                            let mut s = 0;
+                            for e in &ab.effects {
+                                s += match e {
+                                    Effect::Draw { who: PlayerRef::You, .. } => 4,
+                                    Effect::CreateToken { .. } => 3,
+                                    Effect::AddCounters { .. } => 2,
+                                    Effect::Search { .. } => 4,
+                                    Effect::DamageTarget { .. } | Effect::DamagePlayers { .. } | Effect::LoseLife { who: PlayerRef::EachOpponent, .. } => 2,
+                                    _ => 0,
+                                };
+                            }
+                            if ab.cost.discard_self {
+                                // Cycling: only when the card is far from castable.
+                                let mv = d.front().mana_cost.mana_value() as i32;
+                                if mv <= self.my_lands(view, defs) as i32 + 2 {
+                                    continue;
+                                }
+                            }
+                            // Don't sacrifice a mana source for value while still developing mana.
+                            let is_mana_source = !d.front().mana_abilities.is_empty();
+                            if ab.cost.sacrifice_self && is_mana_source && (self.my_lands(view, defs) < 7 || view.mana_available < 8) {
+                                continue;
+                            }
+                            if s <= 0 {
+                                continue;
+                            }
+                            (s, ab.text.clone())
+                        }
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            };
+            if best.as_ref().map(|b| score > b.0).unwrap_or(true) {
+                best = Some((score, i, why));
+            }
+        }
+        if let Some((s, i, why)) = best {
+            if let Action::Activate { source, ability, .. } = &acts[i] {
+                *self.activations.entry((view.turn, source.0, *ability)).or_default() += 1;
+            }
+            let name = match &acts[i] {
+                Action::Cast { card, .. } => self.obj(view, *card).map(|o| o.name.clone()).unwrap_or_default(),
+                Action::Activate { source, .. } => self.obj(view, *source).map(|o| o.name.clone()).unwrap_or_default(),
+                _ => String::new(),
+            };
+            return Choice { index: i, reason: Some(format!("{} (score {s}: {why})", name)) };
+        }
+        Choice { index: pass, reason: None }
+    }
+
+    fn hand_color_needs(&self, view: &InfoSetView, defs: &[CardDef]) -> mtg_cards::Colors {
+        let mut c = mtg_cards::Colors::NONE;
+        for o in view.my_hand.iter().chain(view.command.iter().filter(|o| o.owner == view.me)) {
+            c = c.union(defs[o.def as usize].front().mana_cost.colors());
+        }
+        c
+    }
+
+    fn attack(&self, view: &InfoSetView, defs: &[CardDef], acts: &[Action], me: PlayerId) -> Choice {
+        // Attack the living opponent with the lowest life with every creature with power > 0,
+        // unless the defender has an untapped creature that would block and kill it for free.
+        let opp = view.players.iter().filter(|p| p.id != me && !p.lost).min_by_key(|p| (p.life, p.id)).map(|p| p.id);
+        let blockers: Vec<&ObjectView> = view.battlefield.iter().filter(|o| Some(o.controller) == opp && !o.tapped && defs[o.def as usize].front().type_line.has(CardType::Creature)).collect();
+        for (i, a) in acts.iter().enumerate() {
+            if let Action::Attack { attacker, target: AttackTarget::Player(p) } = a {
+                if Some(*p) != opp {
+                    continue;
+                }
+                let Some(o) = self.obj(view, *attacker) else { continue };
+                if o.power <= 0 {
+                    continue;
+                }
+                let bad_block = blockers.iter().any(|b| b.power >= o.toughness && b.toughness > o.power);
+                if bad_block {
+                    continue;
+                }
+                return Choice { index: i, reason: Some(format!("attack with {} ({} power)", o.name, o.power)) };
+            }
+        }
+        // Forced attackers (must attack) or nothing left: finish if allowed, else first attack.
+        match acts.iter().position(|a| *a == Action::FinishDeclaration) {
+            Some(i) => Choice { index: i, reason: None },
+            None => Choice { index: 0, reason: Some("forced attack".into()) },
+        }
+    }
+
+    fn block(&self, view: &InfoSetView, acts: &[Action]) -> Choice {
+        let incoming: i32 = view.combat.as_ref().map(|c| c.attackers.iter().filter(|a| !a.blocked).filter_map(|a| self.obj(view, a.id)).map(|o| o.power.max(0)).sum()).unwrap_or(0);
+        let life = view.players[view.me as usize].life;
+        let mut best: Option<(i32, usize)> = None;
+        for (i, a) in acts.iter().enumerate() {
+            if let Action::Block { blocker, attacker } = a {
+                let (Some(b), Some(at)) = (self.obj(view, *blocker), self.obj(view, *attacker)) else { continue };
+                let kills = b.power >= at.toughness;
+                let survives = b.toughness > at.power;
+                let v = if kills && survives {
+                    100 + at.power
+                } else if incoming >= life {
+                    50 + at.power - b.power
+                } else if kills && b.power <= at.power {
+                    10
+                } else {
+                    continue;
+                };
+                if best.map(|x| v > x.0).unwrap_or(true) {
+                    best = Some((v, i));
+                }
+            }
+        }
+        match best {
+            Some((_, i)) => Choice { index: i, reason: Some("block".into()) },
+            None => Choice { index: acts.iter().position(|a| *a == Action::FinishDeclaration).unwrap_or(0), reason: None },
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pick(&self, view: &InfoSetView, defs: &[CardDef], acts: &[Action], purpose: &str, picked: u32, min: u32, max: u32) -> Choice {
+        let finish = acts.iter().position(|a| *a == Action::FinishDeclaration);
+        let lands_total = self.my_lands(view, defs) + view.my_hand.iter().filter(|o| is_land_def(&defs[o.def as usize])).count();
+        let options: Vec<(usize, &ObjectView)> = acts.iter().enumerate().filter_map(|(i, a)| if let Action::Pick(o) = a { self.obj(view, *o).map(|x| (i, x)) } else { None }).collect();
+        if options.is_empty() {
+            return Choice { index: finish.unwrap_or(0), reason: None };
+        }
+        let score = |o: &ObjectView| -> i32 {
+            let d = &defs[o.def as usize];
+            match purpose {
+                "search" => {
+                    if is_land_def(d) {
+                        let need = self.hand_color_needs(view, defs);
+                        let have = self.produced_colors(view, defs);
+                        10 + 5 * def_colors(d).intersect(need).iter().filter(|c| !have.contains(*c)).count() as i32 + def_colors(d).count() as i32
+                    } else {
+                        10 + *self.plan.card_priorities.get(&d.name).unwrap_or(&0) * 3 + d.front().mana_cost.mana_value().min(6) as i32
+                    }
+                }
+                "sacrifice" => -(d.front().mana_cost.mana_value() as i32) - if o.power > 0 { o.power } else { 0 } + 0,
+                "put a land onto the battlefield" => 10,
+                _ if purpose.starts_with("scry") || purpose.starts_with("surveil") => {
+                    // Pick = send away. Send lands when flooding, expensive spells when short on lands.
+                    if is_land_def(d) {
+                        if lands_total >= 6 {
+                            10
+                        } else {
+                            -10
+                        }
+                    } else if d.front().mana_cost.mana_value() as usize > lands_total + 3 {
+                        5
+                    } else {
+                        -5
+                    }
+                }
+                // discard / put on top: pick the least useful card
+                _ => -self.keep_value(view, defs, o, lands_total),
+            }
+        };
+        let is_scry = purpose.starts_with("scry") || purpose.starts_with("surveil");
+        let mut best = options[0];
+        let mut best_s = score(best.1);
+        for &(i, o) in &options[1..] {
+            let s = score(o);
+            if s > best_s {
+                best = (i, o);
+                best_s = s;
+            }
+        }
+        if picked >= min && (is_scry && best_s <= 0) {
+            return Choice { index: finish.unwrap_or(0), reason: Some("keep the rest".into()) };
+        }
+        let _ = max;
+        Choice { index: best.0, reason: Some(format!("{purpose}: {}", best.1.name)) }
+    }
+}
+
+fn def_colors(d: &CardDef) -> mtg_cards::Colors {
+    let mut c = mtg_cards::Colors::NONE;
+    for f in &d.faces {
+        for m in &f.mana_abilities {
+            match &m.prod {
+                ManaProd::Fixed(v) => v.iter().filter_map(|t| t.color()).for_each(|x| c.insert(x)),
+                ManaProd::OneOf(s) => s.iter().filter_map(|t| t.color()).for_each(|x| c.insert(x)),
+                _ => c = mtg_cards::Colors::ALL,
+            }
+        }
+    }
+    c
+}
+
+impl Pilot for HeuristicPilot {
+    fn name(&self) -> &'static str {
+        "heuristic"
+    }
+    fn version(&self) -> &'static str {
+        PILOT_VERSION
+    }
+    fn choose(&mut self, ctx: &PilotContext) -> Choice {
+        let c = self.choose_impl(ctx);
+        debug_assert!(c.index < ctx.actions.len());
+        Choice { index: c.index.min(ctx.actions.len() - 1), reason: c.reason }
+    }
+}

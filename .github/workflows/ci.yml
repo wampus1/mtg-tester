@@ -1,0 +1,17 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Unit, scenario, primitive and fuzz tests
+        run: cargo test --release --workspace
+        env:
+          FUZZ_GAMES: "300"
+      - name: Fuzz 1,000 random-action games with invariant checks (fixture card pool)
+        run: cargo run --release -p mtg-sim --example fuzz_stats -- fixtures/cards-mini.json.gz 1000 | tee fuzz.txt && grep -q " 0 invariant violations" fuzz.txt

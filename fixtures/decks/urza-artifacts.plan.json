@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "generated_by": "plan-v1 (generated from tags; review and edit)",
+  "deck_id": "871b9678c56b9646",
+  "deck_name": "urza-artifacts",
+  "commanders": [
+    "Urza, Lord High Artificer"
+  ],
+  "archetypes": [
+    [
+      "artifacts",
+      1.0
+    ],
+    [
+      "tokens",
+      1.0
+    ],
+    [
+      "aggro/midrange creatures",
+      0.4797979797979797
+    ]
+  ],
+  "commander_role": "engine",
+  "key_engines": [
+    "Sai, Master Thopterist",
+    "Whirler Rogue",
+    "Emry, Lurker of the Loch",
+    "Etherium Sculptor",
+    "Foundry Inspector",
+    "Efficient Construction",
+    "Myr Battlesphere",
+    "Urza, Lord High Artificer"
+  ],
+  "win_conditions": [
+    "combat damage",
+    "candidates: Wurmcoil Engine"
+  ],
+  "mana": {
+    "lands": 33,
+    "ramp_pieces": 14,
+    "average_mv_nonland": 2.79,
+    "pips": {
+      "U": 44
+    },
+    "sources": {
+      "B": 4,
+      "C": 11,
+      "G": 4,
+      "R": 4,
+      "U": 32,
+      "W": 4
+    }
+  },
+  "mulligan": {
+    "min_lands": 2,
+    "max_lands": 5,
+    "keep_any_after": 2,
+    "need_play_by_mv": 3,
+    "must_have_any_of": []
+  },
+  "card_priorities": {
+    "Arcane Signet": 4,
+    "Brainstorm": 1,
+    "Chromatic Sphere": 5,
+    "Chromatic Star": 5,
+    "Coalition Relic": 4,
+    "Efficient Construction": 3,
+    "Emry, Lurker of the Loch": 6,
+    "Etherium Sculptor": 6,
+    "Everflowing Chalice": 4,
+    "Fellwar Stone": 4,
+    "Foundry Inspector": 6,
+    "Gilded Lotus": 4,
+    "Grim Monolith": 4,
+    "Ichor Wellspring": 1,
+    "Mind Stone": 5,
+    "Mishra's Bauble": 1,
+    "Myr Battlesphere": 3,
+    "Mystic Remora": 1,
+    "Padeem, Consul of Innovation": 1,
+    "Paradise Mantle": 4,
+    "Ponder": 1,
+    "Preordain": 1,
+    "Rhystic Study": 1,
+    "Sai, Master Thopterist": 4,
+    "Skullclamp": 1,
+    "Sol Ring": 4,
+    "Tezzeret, Artifice Master": 1,
+    "Thopter Spy Network": 1,
+    "Thought Vessel": 4,
+    "Thoughtcast": 1,
+    "Thran Dynamo": 4,
+    "Urza's Bauble": 1,
+    "Urza, Lord High Artificer": 3,
+    "Whirler Rogue": 3,
+    "Worn Powerstone": 4
+  },
+  "hold_up": [
+    "Counterspell",
+    "Negate",
+    "Swan Song"
+  ],
+  "evidence": [
+    "33 lands, 14 ramp pieces, average nonland mana value 2.79",
+    "tag densities: artifacts 41%, creatures 19%, token makers 13%, instants/sorceries 15%, interaction 5%",
+    "mulligan land range 2-5 from land count 33",
+    "archetype scores are tag-density heuristics (tags-v1), not a classifier trained on data"
+  ],
+  "user_edited": false
+}

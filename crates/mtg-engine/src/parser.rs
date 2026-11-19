@@ -195,8 +195,12 @@ fn token_spec(desc: &str) -> Option<TokenSpec> {
     }
     let subtypes: Vec<String> = c[4].split_whitespace().map(cap).collect();
     let mut keywords = vec![];
-    if let Some(k) = kws {
-        let k = k.trim().trim_matches('"');
+    let mut text = String::new();
+    if let Some(k) = kws.filter(|k| k.trim().starts_with('"')) {
+        // Quoted ability: becomes the token's rules text.
+        text = k.trim().trim_matches('"').replace("this token", "~").replace("this creature", "~");
+    } else if let Some(k) = kws {
+        let k = k.trim();
         for part in k.replace(" and ", ", ").split(',') {
             let p = part.trim();
             if p.is_empty() {
@@ -213,7 +217,7 @@ fn token_spec(desc: &str) -> Option<TokenSpec> {
     }
     tl.push_str("Creature — ");
     tl.push_str(&subtypes.join(" "));
-    Some(TokenSpec { name: subtypes.join(" "), power: c[1].parse().ok(), toughness: c[2].parse().ok(), type_line: tl, colors, keywords, text: String::new() })
+    Some(TokenSpec { name: subtypes.join(" "), power: c[1].parse().ok(), toughness: c[2].parse().ok(), type_line: tl, colors, keywords, text })
 }
 
 static PREDEFINED: Lazy<Vec<TokenSpec>> = Lazy::new(|| {

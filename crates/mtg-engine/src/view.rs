@@ -55,6 +55,10 @@ pub struct InfoSetView {
     pub stack: Vec<ObjectView>,
     pub pending: Pending,
     pub combat: Option<Combat>,
+    /// Objects the player may see because a pending choice offers them (e.g. cards found in a search).
+    pub choice_objects: Vec<ObjectView>,
+    /// Untapped mana units available to this player right now.
+    pub mana_available: u32,
 }
 
 impl GameState {
@@ -111,6 +115,11 @@ impl GameState {
             stack: self.stack_objects().map(|id| self.object_view(id)).collect(),
             pending: if self.pending.player() == Some(me) { self.pending.clone() } else { Pending::None },
             combat: self.combat.clone(),
+            choice_objects: match &self.pending {
+                Pending::Choose { player, options, .. } if *player == me => options.iter().filter(|&&id| self.try_obj(id).is_some()).map(|&id| self.object_view(id)).collect(),
+                _ => vec![],
+            },
+            mana_available: if self.alive(me) { self.mana_available(me) } else { 0 },
         }
     }
 

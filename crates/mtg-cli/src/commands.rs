@@ -28,6 +28,28 @@ enum Cmd {
     Import(ImportArgs),
     /// Validate a deck for Commander legality
     Validate(ImportArgs),
+    /// Generate the Plan Profile for a deck (editable JSON)
+    Plan {
+        input: String,
+        #[arg(long = "commander")]
+        commanders: Vec<String>,
+        /// Output file (default: <deck>.plan.json next to the deck)
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
+    /// Run a goldfish experiment
+    Run(RunArgs),
+    /// Print the report of a finished run
+    Report { run_dir: PathBuf },
+    /// Re-simulate one game of a run and print it step by step with pilot reasoning
+    Replay {
+        run_dir: PathBuf,
+        #[arg(long)]
+        game: usize,
+        /// Show every engine event, not only the main ones
+        #[arg(long)]
+        all: bool,
+    },
     /// Card implementation coverage: for a deck (fidelity report) or the whole card pool
     Coverage {
         /// Deck file or URL; omit for the whole card pool
@@ -38,17 +60,45 @@ enum Cmd {
 }
 
 #[derive(clap::Args)]
-struct ImportArgs {
-    input: String,
+pub struct ImportArgs {
+    pub input: String,
     /// Commander name(s), overrides detection
     #[arg(long = "commander")]
-    commanders: Vec<String>,
+    pub commanders: Vec<String>,
     /// Write the resolved deck as JSON to this file
     #[arg(long, short)]
-    out: Option<PathBuf>,
+    pub out: Option<PathBuf>,
     /// Treat warnings as errors (validate)
     #[arg(long)]
-    strict: bool,
+    pub strict: bool,
+}
+
+#[derive(clap::Args)]
+pub struct RunArgs {
+    /// Deck file or URL (omit when using --manifest)
+    pub input: Option<String>,
+    /// Re-run an existing manifest exactly
+    #[arg(long)]
+    pub manifest: Option<PathBuf>,
+    #[arg(long = "commander")]
+    pub commanders: Vec<String>,
+    #[arg(long, default_value_t = 1000)]
+    pub games: usize,
+    #[arg(long, default_value_t = 1)]
+    pub seed: u64,
+    #[arg(long, default_value_t = 3)]
+    pub opponents: usize,
+    #[arg(long, default_value_t = 20)]
+    pub turns: u32,
+    /// Plan Profile file (default: generate)
+    #[arg(long)]
+    pub plan: Option<PathBuf>,
+    /// Unsupported-card policy: stub (default) or strict
+    #[arg(long, default_value = "stub")]
+    pub policy: String,
+    /// Output directory (default: runs/<deck>-<seed>)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -176,6 +226,35 @@ pub fn run() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Plan { input, commanders, out } => {
+            let db = load_db(&cli.snapshot)?;
+            let (deck, _) = import(&db, &ImportArgs { input: input.clone(), commanders: commanders.clone(), out: None, strict: false })?;
+            let mut table = mtg_sim::decks::DefTable::default();
+            let loaded = mtg_sim::decks::load_deck(&db, &deck, &mut table, mtg_sim::decks::UnsupportedPolicy::Stub)?;
+            let plan = mtg_sim::plan::generate(&deck.id, &deck.name, &table.defs, &loaded.commanders, &loaded.library);
+            let path = out.clone().unwrap_or_else(|| PathBuf::from(format!("{}.plan.json", input.trim_end_matches(".txt"))));
+            std::fs::write(&path, serde_json::to_string_pretty(&plan)?)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&plan)?);
+            } else {
+                println!("Plan Profile (generated; edit and save to override) -> {}", path.display());
+                println!("  archetypes: {}", plan.archetypes.iter().map(|(a, s)| format!("{a} {s:.2}")).collect::<Vec<_>>().join(", "));
+                println!("  commander role: {}", plan.commander_role);
+                println!("  key engines: {}", plan.key_engines.join(", "));
+                println!("  win conditions: {}", plan.win_conditions.join("; "));
+                println!("  mulligan: keep {}-{} lands with a play of mana value <= {}", plan.mulligan.min_lands, plan.mulligan.max_lands, plan.mulligan.need_play_by_mv);
+                for e in &plan.evidence {
+                    println!("  evidence: {e}");
+                }
+            }
+            Ok(())
+        }
+        Cmd::Run(a) => crate::run::run(&cli.snapshot, a, cli.json),
+        Cmd::Report { run_dir } => {
+            print!("{}", std::fs::read_to_string(run_dir.join("report.md")).with_context(|| format!("no report.md in {}", run_dir.display()))?);
+            Ok(())
+        }
+        Cmd::Replay { run_dir, game, all } => crate::run::replay(&cli.snapshot, run_dir, *game, *all, cli.json),
         Cmd::Coverage { input, top } => {
             let db = load_db(&cli.snapshot)?;
             match input {

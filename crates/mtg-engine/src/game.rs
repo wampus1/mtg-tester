@@ -152,6 +152,13 @@ impl GameState {
         }
     }
 
+    /// Record a pilot's reasoning for its next decision (only when events are recorded).
+    pub fn annotate(&mut self, player: PlayerId, reason: String) {
+        if self.config.record_events {
+            self.emit(EventKind::PilotReason { player, reason });
+        }
+    }
+
     pub(crate) fn warn(&mut self, msg: String) {
         if !self.warnings.contains(&msg) {
             self.warnings.push(msg.clone());

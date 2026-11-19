@@ -1,5 +1,12 @@
 //! Pilots, scenarios, simulation orchestrator and analytics.
 pub mod decks;
 pub mod fidelity;
+pub mod goldfish;
+pub mod manifest;
+pub mod metrics;
+pub mod report;
+pub mod stats;
+pub mod heuristic;
+pub mod plan;
 pub mod pilot;
 pub mod runner;
