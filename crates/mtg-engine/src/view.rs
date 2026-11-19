@@ -122,11 +122,14 @@ impl GameState {
     /// Restore a snapshot. `defs` must be the definition set the snapshot was created with.
     pub fn restore(json: &str, defs: Arc<Vec<CardDef>>) -> Result<GameState, String> {
         let mut st: GameState = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        let ids: Vec<String> = defs.iter().map(|d| d.oracle_id.clone()).collect();
-        if ids != st.def_ids {
+        let saved_tokens = std::mem::take(&mut st.token_defs);
+        st.defs = defs;
+        // Token definitions are derived from the card definitions; rebuild them.
+        st.register_tokens();
+        let ids: Vec<String> = st.defs.iter().map(|d| d.oracle_id.clone()).collect();
+        if ids != st.def_ids || st.token_defs != saved_tokens {
             return Err("card definitions do not match the snapshot".into());
         }
-        st.defs = defs;
         Ok(st)
     }
 
