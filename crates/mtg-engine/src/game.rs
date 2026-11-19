@@ -33,8 +33,14 @@ impl GameState {
             action_log: vec![],
             warnings: vec![],
             declined_commander_moves: vec![],
+            resolving: None,
+            pending_triggers: vec![],
+            eot_pumps: vec![],
+            token_defs: BTreeMap::new(),
             config,
         };
+        st.register_tokens();
+        st.def_ids = st.defs.iter().map(|d| d.oracle_id.clone()).collect();
         if st.config.randomize_seats {
             let mut seats = st.seats.clone();
             st.rng.shuffle("seating", &mut seats);
@@ -122,6 +128,7 @@ impl GameState {
                 x: 0,
                 targets: vec![],
                 cast_from: None,
+                mode: 0,
             },
         );
         id
@@ -217,6 +224,7 @@ impl GameState {
         }
         self.objects.remove(&id);
         self.declined_commander_moves.retain(|&x| x != id);
+        self.eot_pumps.retain(|e| e.object != id);
         let new = self.create_object(old.def, old.owner, to);
         {
             let o = self.obj_mut(new);
@@ -238,6 +246,9 @@ impl GameState {
         if self.config.record_events {
             let name = self.defs[old.def as usize].name.clone();
             self.emit(EventKind::ZoneChange { old: id, new, name, from, to });
+        }
+        if from == Zone::Battlefield && matches!(to, Zone::Graveyard(_)) {
+            self.on_dies(&old, new);
         }
         new
     }
@@ -392,6 +403,7 @@ impl GameState {
         self.turn.actions_this_turn = 0;
         for pl in self.players.iter_mut() {
             pl.lands_played = 0;
+            pl.land_plays_allowed = 1;
             pl.cards_drawn_this_turn = 0;
             pl.spells_cast_this_turn = 0;
         }
@@ -424,6 +436,7 @@ impl GameState {
         if self.config.record_events {
             self.emit(EventKind::StepStart { step });
         }
+        self.on_step(step);
         let ap = self.turn.active;
         self.flow = Flow::Priority;
         match step {
@@ -469,6 +482,7 @@ impl GameState {
                     o.damage = 0;
                     o.deathtouch_damaged = false;
                 }
+                self.eot_pumps.clear();
                 self.flow = Flow::StepEnd;
             }
             _ => {}
@@ -521,7 +535,14 @@ impl GameState {
                 }
                 Flow::StepStart => self.begin_step(),
                 Flow::Priority => {
+                    if self.resolving.is_some() {
+                        self.continue_resolution();
+                        continue;
+                    }
                     if self.run_sbas() {
+                        continue;
+                    }
+                    if self.stack_triggers() {
                         continue;
                     }
                     if self.result.is_some() {
@@ -542,6 +563,10 @@ impl GameState {
                 }
                 Flow::StepEnd => {
                     if self.run_sbas() {
+                        continue;
+                    }
+                    if !self.pending_triggers.is_empty() {
+                        self.flow = Flow::Priority;
                         continue;
                     }
                     self.end_step();

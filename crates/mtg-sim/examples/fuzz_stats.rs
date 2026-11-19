@@ -33,7 +33,7 @@ fn main() {
             let n = setups.len();
             let config = GameConfig { seed, max_turns: 40, randomize_seats: true, ..Default::default() };
             let mut pilots: Vec<Box<dyn Pilot>> = (0..n).map(|i| Box::new(RandomPilot::new(seed * 7 + i as u64)) as Box<dyn Pilot>).collect();
-            play(config, table.freeze(), setups, &mut pilots, &RunOptions { check_invariants: true })
+            play(config, table.freeze(), setups, &mut pilots, &RunOptions { check_invariants: std::env::var("CHECK").map(|v| v != "0").unwrap_or(true) })
         })
         .collect();
     let dt = t0.elapsed();

@@ -44,10 +44,11 @@ pub enum Keyword {
     CantBeBlocked,
     DoesntUntap,
     Changeling,
+    CantBlock,
 }
 
 impl Keyword {
-    pub const ALL: [Keyword; 20] = [
+    pub const ALL: [Keyword; 21] = [
         Keyword::Flying,
         Keyword::Reach,
         Keyword::FirstStrike,
@@ -68,6 +69,7 @@ impl Keyword {
         Keyword::CantBeBlocked,
         Keyword::DoesntUntap,
         Keyword::Changeling,
+        Keyword::CantBlock,
     ];
     pub fn parse(s: &str) -> Option<Keyword> {
         Some(match s.trim().to_ascii_lowercase().as_str() {
@@ -130,6 +132,12 @@ pub struct ManaAbilityDef {
     pub tap: bool,
     pub life: u32,
     pub prod: ManaProd,
+    /// Sacrifice the source as part of the cost (Treasure).
+    #[serde(default)]
+    pub sacrifice: bool,
+    /// "Tap an untapped artifact you control: Add {U}": the cost taps other permanents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap_others: Option<(u32, crate::script::Selector)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -154,6 +162,8 @@ pub enum StaticDef {
 pub enum ActivatedDef {
     /// Attach to target creature you control; sorcery speed.
     Equip { cost: ManaCost },
+    /// Generic activated ability from the DSL.
+    Ability(crate::script::AbilityDef),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +195,22 @@ pub struct FaceDef {
     pub activated: Vec<ActivatedDef>,
     pub enters_tapped: bool,
     pub enchant: Option<Filter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell: Option<crate::script::SpellDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<crate::script::TriggerDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cost_reductions: Vec<crate::script::CostReduction>,
+    /// Characteristic-defining P/T: each equal to the number of matching permanents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cda_count: Option<crate::script::Selector>,
+    /// "+1/+1 for each matching permanent".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pump_per: Option<crate::script::Selector>,
+    #[serde(default)]
+    pub etb_plus_counters: i32,
+    #[serde(default)]
+    pub must_attack: bool,
     pub lines: Vec<LineReport>,
 }
 
@@ -225,7 +251,7 @@ impl CardDef {
     }
 }
 
-pub const COMPILER_VERSION: &str = "parser-v0";
+pub const COMPILER_VERSION: &str = "parser-v1";
 
 static REMINDER: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s*\([^)]*\)").unwrap());
 static SELF_REF: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bthis (creature|artifact|land|enchantment|equipment|aura|permanent|vehicle|planeswalker|card|spell)\b").unwrap());
@@ -323,18 +349,10 @@ fn parse_filter(words: &str, other: bool) -> Option<Filter> {
     Some(f)
 }
 
-enum Parsed {
-    Keywords(KeywordSet),
-    Mana(ManaAbilityDef, Option<String>),
-    EntersTapped(Option<String>),
-    Static(StaticDef),
-    Activated(ActivatedDef),
-    Enchant(Filter),
-    DeckBuilding,
-    Approx(String),
-}
+use crate::parser::Parsed;
 
-fn parse_line(line: &str) -> Option<Vec<Parsed>> {
+/// v0 templates: keywords, simple mana abilities, enters tapped, attach/anthem statics, equip, enchant.
+pub(crate) fn parse_line_v0(line: &str) -> Option<Vec<Parsed>> {
     let l = line.trim();
     if let Some(c) = MANA_LINE.captures(l) {
         let life: u32 = c.get(1).map(|m| m.as_str().parse().unwrap_or(0)).unwrap_or(0);
@@ -343,7 +361,7 @@ fn parse_line(line: &str) -> Option<Vec<Parsed>> {
         if pain && note.is_none() {
             note = Some("1 damage to you modeled as paying 1 life".into());
         }
-        return Some(vec![Parsed::Mana(ManaAbilityDef { tap: true, life: life + pain as u32, prod }, note)]);
+        return Some(vec![Parsed::Mana(ManaAbilityDef { tap: true, life: life + pain as u32, prod, sacrifice: false, tap_others: None }, note)]);
     }
     if ETB_TAPPED.is_match(l) {
         return Some(vec![Parsed::EntersTapped(None)]);
@@ -393,7 +411,7 @@ fn parse_line(line: &str) -> Option<Vec<Parsed>> {
             out.push(Parsed::Keywords(s));
         } else if EQUIP.is_match(p) {
             let cost = ManaCost::parse(p[5..].trim()).ok()?;
-            out.push(Parsed::Activated(ActivatedDef::Equip { cost }));
+            out.push(Parsed::Equip(cost));
         } else if let Some(c) = ENCHANT.captures(p) {
             let what = c[1].to_ascii_lowercase();
             let mut f = Filter::default();
@@ -462,6 +480,13 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         activated: vec![],
         enters_tapped: false,
         enchant: None,
+        spell: None,
+        triggers: vec![],
+        cost_reductions: vec![],
+        cda_count: None,
+        pump_per: None,
+        etb_plus_counters: 0,
+        must_attack: false,
         lines: vec![],
     };
     let (p, pok) = parse_pt(&f.power);
@@ -482,15 +507,45 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         }
         if !types.is_empty() {
             let prod = if types.len() == 1 { ManaProd::Fixed(types) } else { ManaProd::OneOf(ManaTypeSet::of(&types)) };
-            fd.mana_abilities.push(ManaAbilityDef { tap: true, life: 0, prod });
+            fd.mana_abilities.push(ManaAbilityDef { tap: true, life: 0, prod, sacrifice: false, tap_others: None });
         }
     }
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
+    let is_spell_face = fd.type_line.has(CardType::Instant) || fd.type_line.has(CardType::Sorcery);
+    let lines: Vec<&str> = text.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let lower = line.to_lowercase();
+        // Modal spells: "Choose one —" followed by "• mode" lines.
+        if is_spell_face && (lower == "choose one —" || lower == "choose one or both —" || lower == "choose two —") {
+            let choose = if lower == "choose two —" { 2 } else { 1 };
+            let mut j = i + 1;
+            let mut modes = vec![];
+            let mut ok = true;
+            while j < lines.len() && lines[j].starts_with('•') {
+                let m = lines[j].trim_start_matches('•').trim().to_lowercase();
+                let mut t = vec![];
+                match crate::parser::effects(&m, &mut t) {
+                    Some(e) => modes.push((t, e)),
+                    None => ok = false,
+                }
+                j += 1;
+            }
+            let block: Vec<String> = lines[i..j].iter().map(|s| s.to_string()).collect();
+            if ok && !modes.is_empty() {
+                let sp = fd.spell.get_or_insert(crate::script::SpellDef { targets: vec![], effects: vec![], modes: vec![], choose: 0 });
+                sp.modes = modes;
+                sp.choose = if lower == "choose one or both —" { 1 } else { choose };
+                let st = if lower == "choose one or both —" || choose == 2 { LineStatus::Approximated("modal spell: exactly one mode is chosen".into()) } else { LineStatus::Implemented };
+                fd.lines.push(LineReport { text: block.join(" "), status: st });
+            } else {
+                fd.lines.push(LineReport { text: block.join(" "), status: LineStatus::Unparsed });
+            }
+            i = j;
             continue;
         }
-        let status = match parse_line(line) {
+        let parsed = parse_line_v0(line).or_else(|| crate::parser::line(&lower, is_spell_face));
+        let status = match parsed {
             None => LineStatus::Unparsed,
             Some(items) => {
                 let mut st = LineStatus::Implemented;
@@ -510,16 +565,44 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
                             }
                         }
                         Parsed::Static(s) => fd.statics.push(s),
-                        Parsed::Activated(a) => fd.activated.push(a),
+                        Parsed::Equip(cost) => fd.activated.push(ActivatedDef::Equip { cost }),
                         Parsed::Enchant(e) => fd.enchant = Some(e),
-                        Parsed::DeckBuilding => {}
+                        Parsed::DeckBuilding | Parsed::NoOp => {}
                         Parsed::Approx(n) => st = LineStatus::Approximated(n),
+                        Parsed::Spell(sp) => {
+                            let cur = fd.spell.get_or_insert(crate::script::SpellDef { targets: vec![], effects: vec![], modes: vec![], choose: 0 });
+                            let off = cur.targets.len() as u8;
+                            let mut effs = sp.effects;
+                            crate::script::offset_targets(&mut effs, off);
+                            cur.targets.extend(sp.targets);
+                            cur.effects.extend(effs);
+                        }
+                        Parsed::Trigger(t) => {
+                            if contains_may(&t.effects) {
+                                st = LineStatus::Approximated("optional ('you may') effects are always performed".into());
+                            }
+                            fd.triggers.push(t)
+                        }
+                        Parsed::Ability(a) => fd.activated.push(ActivatedDef::Ability(a)),
+                        Parsed::CostReduction(c) => fd.cost_reductions.push(c),
+                        Parsed::Cda(sel) => fd.cda_count = Some(sel),
+                        Parsed::SelfPumpPer(sel) => fd.pump_per = Some(sel),
+                        Parsed::EtbCounters(n) => fd.etb_plus_counters += n,
+                        Parsed::MustAttack => fd.must_attack = true,
                     }
                 }
                 st
             }
         };
         fd.lines.push(LineReport { text: line.to_string(), status });
+        i += 1;
+    }
+    // A CDA line fixes the "*" P/T note.
+    if fd.cda_count.is_some() {
+        if let Some(l) = fd.lines.iter_mut().find(|l| l.text.starts_with("P/T ")) {
+            l.status = LineStatus::Implemented;
+        }
+        notes.retain(|n| !n.contains("characteristic-defining"));
     }
     // Auras without a parsed enchant restriction cannot be cast correctly.
     if fd.type_line.has_sub("Aura") && fd.enchant.is_none() {
@@ -590,4 +673,8 @@ pub fn compile(card: &Card) -> CardDef {
         is_token: card.is_token,
         script: COMPILER_VERSION.into(),
     }
+}
+
+fn contains_may(effs: &[crate::script::Effect]) -> bool {
+    effs.iter().any(|e| matches!(e, crate::script::Effect::May { .. }))
 }

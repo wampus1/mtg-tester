@@ -39,6 +39,9 @@ pub enum EventKind {
     Decision { player: PlayerId, action: String },
     CapHit { cap: String, limit: u64 },
     Warning { message: String },
+    TriggerQueued { source: ObjectId, name: String, text: String },
+    TokenCreated { token: ObjectId, name: String, player: PlayerId },
+    EffectApplied { source_name: String, effect: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

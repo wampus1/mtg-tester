@@ -28,6 +28,13 @@ enum Cmd {
     Import(ImportArgs),
     /// Validate a deck for Commander legality
     Validate(ImportArgs),
+    /// Card implementation coverage: for a deck (fidelity report) or the whole card pool
+    Coverage {
+        /// Deck file or URL; omit for the whole card pool
+        input: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        top: usize,
+    },
 }
 
 #[derive(clap::Args)]
@@ -166,6 +173,55 @@ pub fn run() -> Result<()> {
             } else {
                 print!("{}", report.to_text());
                 println!("Deck '{}' id {}: {} commander(s), {} main deck cards, {} unresolved", deck.name, deck.id, deck.commanders.len(), deck.main_count(), deck.unresolved.len());
+            }
+            Ok(())
+        }
+        Cmd::Coverage { input, top } => {
+            let db = load_db(&cli.snapshot)?;
+            match input {
+                Some(i) => {
+                    let (deck, _) = import(&db, &ImportArgs { input: i.clone(), commanders: vec![], out: None, strict: false })?;
+                    let mut table = mtg_sim::decks::DefTable::default();
+                    let loaded = mtg_sim::decks::load_deck(&db, &deck, &mut table, mtg_sim::decks::UnsupportedPolicy::Stub)?;
+                    let mut cards = vec![];
+                    for &c in &loaded.commanders {
+                        cards.push((&table.defs[c as usize], 1, true));
+                    }
+                    let mut counts: std::collections::BTreeMap<u32, u32> = Default::default();
+                    for &c in &loaded.library {
+                        *counts.entry(c).or_default() += 1;
+                    }
+                    for (c, n) in counts {
+                        cards.push((&table.defs[c as usize], n, false));
+                    }
+                    let r = mtg_sim::fidelity::deck_report(&cards, None, &loaded.removed, "stub");
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&r)?);
+                    } else {
+                        print!("{}", r.to_text(*top));
+                    }
+                }
+                None => {
+                    let defs: Vec<(mtg_engine::CardDef, Option<u32>)> = db
+                        .cards()
+                        .iter()
+                        .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal)
+                        .map(|c| (mtg_engine::behavior::compile(c), c.edhrec_rank))
+                        .collect();
+                    let cov = mtg_sim::fidelity::pool_coverage(&defs, *top);
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&cov)?);
+                    } else {
+                        println!("Coverage of {} commander-legal cards ({}):", cov.cards, cov.compiler);
+                        for (k, v) in &cov.by_tier {
+                            println!("  tier {k}: {v} cards ({:.1}%), {:.1}% popularity-weighted", 100.0 * *v as f64 / cov.cards as f64, cov.popularity_weighted.get(k).unwrap_or(&0.0));
+                        }
+                        println!("Most common inert rules-text templates:");
+                        for (t, n) in &cov.top_inert_templates {
+                            println!("  {n:>6}  {t}");
+                        }
+                    }
+                }
             }
             Ok(())
         }

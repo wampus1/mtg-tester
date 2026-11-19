@@ -244,6 +244,18 @@ impl GameState {
         if n <= 0 {
             return;
         }
+        if self.try_obj(src).is_none() {
+            // Source left the game (last known information not tracked): plain damage.
+            match t {
+                DamageTarget::Player(p) => self.change_life(p, -n, "damage"),
+                DamageTarget::Object(o) => {
+                    if self.try_obj(o).map(|x| x.zone == Zone::Battlefield).unwrap_or(false) {
+                        self.obj_mut(o).damage += n;
+                    }
+                }
+            }
+            return;
+        }
         let ch = self.chars(src);
         let src_name = ch.name.clone();
         let infect = ch.keywords.has(Keyword::Infect);
@@ -264,6 +276,7 @@ impl GameState {
                     self.change_life(p, -n, if combat { "combat damage" } else { "damage" });
                 }
                 if combat {
+                    self.on_combat_damage_to_player(src);
                     if let Some(key) = self.try_obj(src).and_then(|o| o.commander) {
                         let e = self.player_mut(p).commander_damage.entry(key).or_insert(0);
                         *e += n;

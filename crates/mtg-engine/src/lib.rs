@@ -10,13 +10,16 @@
 pub mod actions;
 pub mod behavior;
 pub mod combat;
+pub mod effects;
 pub mod events;
 pub mod game;
 pub mod invariants;
 pub mod layers;
 pub mod mana;
+pub mod parser;
 pub mod rng;
 pub mod sba;
+pub mod script;
 pub mod state;
 pub mod testkit;
 pub mod view;

@@ -24,7 +24,7 @@ fn std_defs() -> Defs {
         card("Blade", "{1}", "Artifact — Equipment", "Equipped creature gets +2/+0.\nEquip {1}", None),
         card("Banner", "{3}", "Artifact", "Creatures you control get +1/+1.", None),
         card("Big X", "{X}{G}", "Creature — Ooze", "", Some(("1", "1"))),
-        card("Inert Sorcery", "{G}", "Sorcery", "Target player draws two cards.", None),
+        card("Inert Sorcery", "{G}", "Sorcery", "Exchange control of two target creatures.", None),
     ])
 }
 
@@ -81,7 +81,7 @@ fn land_per_turn_and_summoning_sickness() {
     let land = find(&st.legal_actions(), |a| matches!(a, Action::PlayLand { .. })).unwrap().clone();
     st.apply(land).unwrap();
     let bears = in_hand(&st, 0, "Grizzly Bears").unwrap();
-    st.apply(Action::Cast { card: bears, face: 0, x: 0, targets: vec![] }).unwrap();
+    st.apply(Action::Cast { card: bears, face: 0, x: 0, targets: vec![], mode: 0 }).unwrap();
     st.apply(Action::PassPriority).unwrap(); // resolves (single active player)
     let b = on_battlefield(&st, "Grizzly Bears")[0];
     assert!(st.summoning_sick(b));
@@ -100,7 +100,7 @@ fn commander_tax_and_return() {
     let land = find(&st.legal_actions(), |a| matches!(a, Action::PlayLand { .. })).unwrap().clone();
     st.apply(land).unwrap();
     let cmd = st.zones.command[0];
-    st.apply(Action::Cast { card: cmd, face: 0, x: 0, targets: vec![] }).unwrap();
+    st.apply(Action::Cast { card: cmd, face: 0, x: 0, targets: vec![], mode: 0 }).unwrap();
     st.apply(Action::PassPriority).unwrap();
     let c = on_battlefield(&st, "Big Commander")[0];
     // Kill it directly (no removal spells exist yet): mark lethal damage and run SBAs.

@@ -42,6 +42,17 @@ impl GameState {
         if o.zone != Zone::Battlefield {
             return c;
         }
+        // 7a: characteristic-defining abilities.
+        if let Some(sel) = &f.cda_count {
+            let n = self.count_matching(sel, o.controller, Some(id));
+            c.power = n;
+            c.toughness = n;
+        }
+        if let Some(sel) = &f.pump_per {
+            let n = self.count_matching(sel, o.controller, Some(id));
+            c.power += n;
+            c.toughness += n;
+        }
         // Gather static effects from permanents, ordered by source timestamp.
         let mut srcs: Vec<(u64, ObjectId)> = self.zones.battlefield.iter().map(|&s| (self.obj(s).timestamp, s)).collect();
         srcs.sort();
@@ -63,6 +74,10 @@ impl GameState {
                     }
                 }
             }
+        }
+        for e in self.eot_pumps.iter().filter(|e| e.object == id) {
+            c.keywords = c.keywords.union(e.keywords);
+            pt_mods.push((e.power, e.toughness));
         }
         for (p, t) in pt_mods {
             c.power += p;

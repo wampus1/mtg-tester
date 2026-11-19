@@ -13,12 +13,13 @@ pub enum Action {
     Bottom(ObjectId),
     PassPriority,
     PlayLand { card: ObjectId, face: u8 },
-    Cast { card: ObjectId, face: u8, x: u32, targets: Vec<Target> },
+    Cast { card: ObjectId, face: u8, x: u32, targets: Vec<Target>, mode: u8 },
     Activate { source: ObjectId, ability: u8, targets: Vec<Target> },
     Attack { attacker: ObjectId, target: AttackTarget },
     Block { blocker: ObjectId, attacker: ObjectId },
     FinishDeclaration,
     ChooseOption(u32),
+    Pick(ObjectId),
     Discard(ObjectId),
     Concede,
 }
@@ -37,57 +38,91 @@ impl GameState {
     // ---------- mana ----------
 
     pub fn mana_sources(&self, p: PlayerId) -> Vec<ManaSource> {
-        let mut out = vec![];
+        self.mana_sources_meta(p, &[]).0
+    }
+
+    /// Mana sources for the solver, plus per-option metadata (sacrifice?, tap?).
+    /// `exclude`: permanents that must not be used (e.g. the source of an ability being paid for).
+    pub fn mana_sources_meta(&self, p: PlayerId, exclude: &[ObjectId]) -> (Vec<ManaSource>, Vec<Vec<(bool, bool)>>) {
+        let mut out: Vec<ManaSource> = vec![];
+        let mut meta: Vec<Vec<(bool, bool)>> = vec![];
+        let colors = ManaTypeSet::of(&ManaType::COLORS);
+        let prod_slots = |prod: &ManaProd| -> Option<(Vec<OutputSlot>, bool)> {
+            Some(match prod {
+                ManaProd::Fixed(v) => (v.iter().map(|t| OutputSlot { choices: ManaTypeSet::of(&[*t]) }).collect(), false),
+                ManaProd::OneOf(s) => (vec![OutputSlot { choices: *s }], false),
+                ManaProd::AnyOneColor(n) => (vec![OutputSlot { choices: colors }; *n as usize], true),
+                ManaProd::AnyCombination(n) => (vec![OutputSlot { choices: colors }; *n as usize], false),
+                ManaProd::CommanderIdentity => {
+                    let ids: Vec<ManaType> = self.player(p).commander_identity.iter().map(ManaType::from_color).collect();
+                    if ids.is_empty() {
+                        return None;
+                    }
+                    (vec![OutputSlot { choices: ManaTypeSet::of(&ids) }], false)
+                }
+            })
+        };
+        // Abilities granted by other permanents: "Tap an untapped artifact you control: Add {U}."
+        let mut granted: Vec<(ObjectId, crate::behavior::ManaAbilityDef)> = vec![];
         for id in self.battlefield_of(p) {
+            for m in &self.face_of(id).mana_abilities {
+                if let Some((1, _)) = &m.tap_others {
+                    granted.push((id, m.clone()));
+                }
+            }
+        }
+        for id in self.battlefield_of(p).collect::<Vec<_>>() {
+            if exclude.contains(&id) {
+                continue;
+            }
             let o = self.obj(id);
-            if o.tapped {
-                continue;
-            }
             let f = self.face_of(id);
-            if f.mana_abilities.is_empty() {
-                continue;
-            }
             let creature = f.type_line.has(CardType::Creature);
-            if creature && self.summoning_sick(id) {
-                continue;
-            }
             let mut options = vec![];
+            let mut om = vec![];
             for m in &f.mana_abilities {
-                if !m.tap {
+                if m.tap_others.is_some() {
                     continue;
                 }
-                let colors = ManaTypeSet::of(&ManaType::COLORS);
-                let (slots, same) = match &m.prod {
-                    ManaProd::Fixed(v) => (v.iter().map(|t| OutputSlot { choices: ManaTypeSet::of(&[*t]) }).collect(), false),
-                    ManaProd::OneOf(s) => (vec![OutputSlot { choices: *s }], false),
-                    ManaProd::AnyOneColor(n) => (vec![OutputSlot { choices: colors }; *n as usize], true),
-                    ManaProd::AnyCombination(n) => (vec![OutputSlot { choices: colors }; *n as usize], false),
-                    ManaProd::CommanderIdentity => {
-                        let ids: Vec<ManaType> = self.player(p).commander_identity.iter().map(ManaType::from_color).collect();
-                        if ids.is_empty() {
-                            continue;
-                        }
-                        (vec![OutputSlot { choices: ManaTypeSet::of(&ids) }], false)
-                    }
-                };
+                if m.tap && (o.tapped || (creature && self.summoning_sick(id))) {
+                    continue;
+                }
+                let Some((slots, same)) = prod_slots(&m.prod) else { continue };
                 if m.life > 0 && self.player(p).life <= m.life as i32 {
-                    // Paying life is allowed down to 0 but the solver avoids suicidal payments.
                     continue;
                 }
                 let flex: u32 = slots.iter().map(|s: &OutputSlot| s.choices.count()).max().unwrap_or(1);
-                options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 });
+                let sac_harm = if m.sacrifice { 2.0 } else { 0.0 };
+                options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 + sac_harm });
+                om.push((m.sacrifice, m.tap));
+            }
+            if !o.tapped {
+                for (gsrc, m) in &granted {
+                    let (_, sel) = m.tap_others.as_ref().unwrap();
+                    if self.matches(sel, p, Some(*gsrc), id) {
+                        if let Some((slots, same)) = prod_slots(&m.prod) {
+                            options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.05 });
+                            om.push((false, true));
+                        }
+                    }
+                }
             }
             if options.is_empty() {
                 continue;
             }
             let base = if creature { 2.5 } else if f.type_line.has(CardType::Land) { 1.0 } else { 1.2 };
             out.push(ManaSource { id: id.0, options, base_harm: base, snow: f.type_line.has_super(Supertype::Snow) });
+            meta.push(om);
         }
-        out
+        (out, meta)
     }
 
     pub fn find_payment(&self, p: PlayerId, cost: &ManaCost) -> Option<mana::Payment> {
-        let sources = self.mana_sources(p);
+        self.find_payment_excluding(p, cost, &[])
+    }
+
+    pub fn find_payment_excluding(&self, p: PlayerId, cost: &ManaCost, exclude: &[ObjectId]) -> Option<mana::Payment> {
+        let sources = self.mana_sources_meta(p, exclude).0;
         let avail: usize = self.player(p).pool.len() + sources.iter().map(|s| s.options.iter().map(|o| o.slots.len()).max().unwrap_or(0)).sum::<usize>();
         let min_units = cost.symbols.iter().filter(|s| !matches!(s, mtg_cards::ManaSymbol::Phyrexian(_) | mtg_cards::ManaSymbol::HybridPhyrexian(..) | mtg_cards::ManaSymbol::X)).map(|s| match s {
             mtg_cards::ManaSymbol::Generic(n) => *n as usize,
@@ -104,12 +139,24 @@ impl GameState {
         (self.player(p).pool.len() + self.mana_sources(p).iter().map(|s| s.options.iter().map(|o| o.slots.len()).max().unwrap_or(0)).sum::<usize>()) as u32
     }
 
-    fn pay(&mut self, p: PlayerId, pay: &mana::Payment) {
+    pub(crate) fn pay(&mut self, p: PlayerId, pay: &mana::Payment) {
+        self.pay_excluding(p, pay, &[])
+    }
+
+    pub(crate) fn pay_excluding(&mut self, p: PlayerId, pay: &mana::Payment, exclude: &[ObjectId]) {
+        let (srcs, meta) = self.mana_sources_meta(p, exclude);
         let mut sources = vec![];
         let mut produced = vec![];
+        let mut sacrifice = vec![];
         for a in &pay.activations {
             let id = ObjectId(a.source);
-            self.obj_mut(id).tapped = true;
+            let (sac, tap) = srcs.iter().position(|s| s.id == a.source).and_then(|i| meta[i].get(a.option).copied()).unwrap_or((false, true));
+            if tap {
+                self.obj_mut(id).tapped = true;
+            }
+            if sac {
+                sacrifice.push(id);
+            }
             sources.push(id);
             let snow = self.face_of(id).type_line.has_super(Supertype::Snow);
             for t in &a.produced {
@@ -125,6 +172,10 @@ impl GameState {
             } else if let Some(i) = pool.units.iter().position(|x| x.ty == u.ty) {
                 pool.units.remove(i);
             }
+        }
+        for id in sacrifice {
+            let owner = self.obj(id).owner;
+            self.move_to(id, Zone::Graveyard(owner), false);
         }
         let life = pay.phyrexian_life + pay.ability_life;
         if life > 0 {
@@ -151,7 +202,7 @@ impl GameState {
     pub fn spell_cost(&self, _p: PlayerId, card: ObjectId, face: u8, x: u32) -> ManaCost {
         let o = self.obj(card);
         let d = &self.defs[o.def as usize];
-        let mut cost = d.faces[face as usize].mana_cost.with_x(x);
+        let mut cost = self.apply_cost_reductions(o.controller, card, face, d.faces[face as usize].mana_cost.with_x(x));
         if o.zone == Zone::Command {
             if let Some((owner, idx)) = o.commander {
                 cost = cost.plus_generic(2 * self.player(owner).commander_casts[idx as usize]);
@@ -217,12 +268,23 @@ impl GameState {
                 } else {
                     vec![0]
                 };
-                let target_sets: Vec<Vec<Target>> = if f.type_line.has_sub("Aura") {
-                    self.aura_targets(p, card, face).into_iter().map(|t| vec![t]).collect()
+                // (mode, target sets) pairs
+                let mut mode_targets: Vec<(u8, Vec<Vec<Target>>)> = vec![];
+                if f.type_line.has_sub("Aura") {
+                    mode_targets.push((0, self.aura_targets(p, card, face).into_iter().map(|t| vec![t]).collect()));
+                } else if let Some(sp) = &f.spell {
+                    if sp.modes.is_empty() {
+                        mode_targets.push((0, if sp.targets.is_empty() { vec![vec![]] } else { self.target_combos(p, &sp.targets, Some(card)) }));
+                    } else {
+                        for (mi, (specs, _)) in sp.modes.iter().enumerate() {
+                            mode_targets.push((mi as u8, if specs.is_empty() { vec![vec![]] } else { self.target_combos(p, specs, Some(card)) }));
+                        }
+                    }
                 } else {
-                    vec![vec![]]
-                };
-                if target_sets.is_empty() {
+                    mode_targets.push((0, vec![vec![]]));
+                }
+                mode_targets.retain(|(_, t)| !t.is_empty());
+                if mode_targets.is_empty() {
                     continue;
                 }
                 for x in xs {
@@ -231,8 +293,10 @@ impl GameState {
                         // Larger X will not be payable either.
                         break;
                     }
-                    for t in &target_sets {
-                        out.push(Action::Cast { card, face, x, targets: t.clone() });
+                    for (mode, sets) in &mode_targets {
+                        for t in sets {
+                            out.push(Action::Cast { card, face, x, targets: t.clone(), mode: *mode });
+                        }
                     }
                 }
             }
@@ -257,11 +321,62 @@ impl GameState {
         }
     }
 
+    /// Can the non-mana costs of an ability be paid now? Returns permanents to tap for `tap_others`.
+    pub(crate) fn ability_costs_ok(&self, p: PlayerId, src: ObjectId, a: &crate::script::AbilityDef) -> Option<Vec<ObjectId>> {
+        let o = self.obj(src);
+        if a.cost.tap && (o.tapped || (self.is_creature(src) && self.summoning_sick(src))) {
+            return None;
+        }
+        if a.cost.pay_life > 0 && self.player(p).life < a.cost.pay_life as i32 {
+            return None;
+        }
+        let mut taps = vec![];
+        if let Some((n, sel)) = &a.cost.tap_others {
+            let mut cands: Vec<ObjectId> = self.battlefield_of(p).filter(|&id| id != src && !self.obj(id).tapped && self.matches(sel, p, Some(src), id)).collect();
+            // Prefer permanents without mana abilities.
+            cands.sort_by_key(|&id| (!self.face_of(id).mana_abilities.is_empty(), id));
+            if cands.len() < *n as usize {
+                return None;
+            }
+            taps = cands[..*n as usize].to_vec();
+        }
+        if let Some(m) = &a.cost.mana {
+            let mut excl = taps.clone();
+            if a.cost.tap || a.cost.sacrifice_self {
+                excl.push(src);
+            }
+            self.find_payment_excluding(p, m, &excl)?;
+        }
+        Some(taps)
+    }
+
     fn activate_actions(&self, p: PlayerId, out: &mut Vec<Action>) {
         let sorcery_ok = self.can_sorcery_speed(p);
+        // Abilities that work from the hand (cycling).
+        for &card in self.hand(p) {
+            for (i, a) in self.face_of(card).activated.iter().enumerate() {
+                if let ActivatedDef::Ability(ab) = a {
+                    if ab.zone == crate::script::AbilityZone::Hand && (!ab.sorcery_speed || sorcery_ok) && self.ability_costs_ok(p, card, ab).is_some() {
+                        let combos = if ab.targets.is_empty() { vec![vec![]] } else { self.target_combos(p, &ab.targets, Some(card)) };
+                        for t in combos {
+                            out.push(Action::Activate { source: card, ability: i as u8, targets: t });
+                        }
+                    }
+                }
+            }
+        }
         for src in self.battlefield_of(p).collect::<Vec<_>>() {
             for (i, a) in self.face_of(src).activated.iter().enumerate() {
                 match a {
+                    ActivatedDef::Ability(ab) => {
+                        if ab.zone != crate::script::AbilityZone::Battlefield || (ab.sorcery_speed && !sorcery_ok) || self.ability_costs_ok(p, src, ab).is_none() {
+                            continue;
+                        }
+                        let combos = if ab.targets.is_empty() { vec![vec![]] } else { self.target_combos(p, &ab.targets, Some(src)) };
+                        for t in combos {
+                            out.push(Action::Activate { source: src, ability: i as u8, targets: t });
+                        }
+                    }
                     ActivatedDef::Equip { cost } => {
                         if !sorcery_ok || self.find_payment(p, cost).is_none() {
                             continue;
@@ -301,8 +416,11 @@ impl GameState {
                 self.activate_actions(p, &mut out);
             }
             Pending::DeclareAttackers { player } => {
-                out.push(Action::FinishDeclaration);
                 let combat = self.combat.as_ref().unwrap();
+                let must_missing = self.potential_attackers(*player).into_iter().any(|id| self.face_of(id).must_attack && !combat.attackers.iter().any(|a| a.id == id));
+                if !must_missing {
+                    out.push(Action::FinishDeclaration);
+                }
                 let targets = self.attack_targets(*player);
                 for id in self.potential_attackers(*player) {
                     if combat.attackers.iter().any(|a| a.id == id) {
@@ -348,6 +466,27 @@ impl GameState {
                 for &c in self.hand(*player) {
                     out.push(Action::Discard(c));
                 }
+            }
+            Pending::Choose { options, picked, min, max, .. } => {
+                if picked.len() as u32 >= *min {
+                    out.push(Action::FinishDeclaration);
+                }
+                if (picked.len() as u32) < *max {
+                    for &o in options {
+                        if !picked.contains(&o) {
+                            out.push(Action::Pick(o));
+                        }
+                    }
+                }
+            }
+            Pending::ChooseTargets { options, .. } => {
+                for i in 0..options.len() {
+                    out.push(Action::ChooseOption(i as u32));
+                }
+            }
+            Pending::YesNo { .. } => {
+                out.push(Action::ChooseOption(1));
+                out.push(Action::ChooseOption(0));
             }
         }
         out
@@ -405,9 +544,10 @@ impl GameState {
                 self.obj_mut(new).face = face;
                 self.enter_battlefield(new, p);
                 self.emit(EventKind::LandPlayed { player: p, card: new, name });
+                self.on_enter(new);
                 self.turn.passes = 0;
             }
-            (Pending::Priority { .. }, Action::Cast { card, face, x, targets }) => self.cast(p, card, face, x, targets),
+            (Pending::Priority { .. }, Action::Cast { card, face, x, targets, mode }) => self.cast(p, card, face, x, targets, mode),
             (Pending::Priority { .. }, Action::Activate { source, ability, targets }) => {
                 let a = self.face_of(source).activated[ability as usize].clone();
                 match a {
@@ -417,6 +557,39 @@ impl GameState {
                         let name = self.name(source);
                         self.emit(EventKind::AbilityActivated { player: p, source, name, ability: format!("Equip {cost}") });
                         self.zones.stack.push(StackItem::Ability(AbilityOnStack { source, controller: p, kind: AbilityKind::Equip, targets }));
+                    }
+                    ActivatedDef::Ability(ab) => {
+                        let taps = self.ability_costs_ok(p, source, &ab).expect("legal ability must be payable");
+                        let (def, face) = (self.obj(source).def, self.obj(source).face);
+                        let mut excl = taps.clone();
+                        if ab.cost.tap || ab.cost.sacrifice_self {
+                            excl.push(source);
+                        }
+                        if let Some(m) = &ab.cost.mana {
+                            let pay = self.find_payment_excluding(p, m, &excl).expect("payable");
+                            self.pay_excluding(p, &pay, &excl);
+                        }
+                        if ab.cost.tap {
+                            self.obj_mut(source).tapped = true;
+                        }
+                        for t in taps {
+                            self.obj_mut(t).tapped = true;
+                        }
+                        if ab.cost.pay_life > 0 {
+                            self.change_life(p, -(ab.cost.pay_life as i32), "paid life");
+                        }
+                        let name = self.name(source);
+                        self.emit(EventKind::AbilityActivated { player: p, source, name, ability: ab.text.clone() });
+                        if ab.cost.sacrifice_self {
+                            let owner = self.obj(source).owner;
+                            self.move_to(source, Zone::Graveyard(owner), false);
+                        }
+                        if ab.cost.discard_self {
+                            let name = self.name(source);
+                            self.move_to(source, Zone::Graveyard(p), false);
+                            self.emit(EventKind::Discard { player: p, card: source, name });
+                        }
+                        self.zones.stack.push(StackItem::Ability(AbilityOnStack { source, controller: p, kind: AbilityKind::Activated { def, face, index: ability as u16 }, targets }));
                     }
                 }
                 self.turn.passes = 0;
@@ -432,6 +605,7 @@ impl GameState {
                 };
                 self.combat.as_mut().unwrap().attackers.push(AttackerInfo { id: attacker, target, blocked: false, blockers: vec![] });
                 self.emit(EventKind::Attack { attacker, name, target: tname });
+                self.on_attack(attacker);
                 self.pending = Pending::DeclareAttackers { player: p };
             }
             (Pending::DeclareAttackers { .. }, Action::FinishDeclaration) => {
@@ -479,13 +653,26 @@ impl GameState {
                     self.pending = Pending::Discard { player: p, remaining: remaining - 1 };
                 }
             }
+            (Pending::Choose { player, purpose, options, min, max, mut picked }, Action::Pick(o)) => {
+                picked.push(o);
+                if picked.len() as u32 >= max {
+                    self.finish_choice(picked);
+                } else {
+                    self.pending = Pending::Choose { player, purpose, options, min, max, picked };
+                }
+            }
+            (Pending::Choose { picked, .. }, Action::FinishDeclaration) => self.finish_choice(picked),
+            (Pending::ChooseTargets { trigger, options, .. }, Action::ChooseOption(i)) => {
+                self.push_trigger(trigger, options[i as usize].clone());
+            }
+            (Pending::YesNo { .. }, Action::ChooseOption(i)) => self.answer_may(i == 1),
             (pending, action) => panic!("apply_unchecked: action {action:?} does not fit pending {pending:?}"),
         }
         self.check_caps();
         self.advance();
     }
 
-    fn cast(&mut self, p: PlayerId, card: ObjectId, face: u8, x: u32, targets: Vec<Target>) {
+    fn cast(&mut self, p: PlayerId, card: ObjectId, face: u8, x: u32, targets: Vec<Target>, mode: u8) {
         let from = self.obj(card).zone;
         let cost = self.spell_cost(p, card, face, x);
         let pay = self.find_payment(p, &cost).expect("legal cast must be payable");
@@ -504,10 +691,12 @@ impl GameState {
             o.targets = targets;
             o.controller = p;
             o.cast_from = Some(from);
+            o.mode = mode;
         }
         self.pay(p, &pay);
         self.player_mut(p).spells_cast_this_turn += 1;
         self.emit(EventKind::SpellCast { player: p, card: new, name, cost: cost.to_string(), mana_value: mv, from, x });
+        self.on_cast(p, new);
         self.turn.passes = 0;
         if self.zones.stack.len() as u32 > self.config.caps.stack_depth {
             self.cap_hit("stack_depth", self.config.caps.stack_depth as u64);
@@ -563,15 +752,36 @@ impl GameState {
                             self.emit(EventKind::Attach { attachment: new, to: *t });
                         }
                     }
+                    self.on_enter(new);
                 } else {
-                    // Non-permanent spell: effects run here (inert for stubbed cards).
                     self.emit(EventKind::Resolve { card: id, name });
-                    self.move_to(id, Zone::Graveyard(o.owner), false);
+                    match &f.spell {
+                        Some(sp) => {
+                            let (specs, effects) = if sp.modes.is_empty() { (sp.targets.clone(), sp.effects.clone()) } else { sp.modes[(o.mode as usize).min(sp.modes.len() - 1)].clone() };
+                            self.begin_resolution(id, o.def, o.controller, &specs, o.targets.clone(), o.x, effects, Some(id));
+                            self.continue_resolution();
+                        }
+                        None => {
+                            // Stubbed spell: no effect.
+                            self.move_to(id, Zone::Graveyard(o.owner), false);
+                        }
+                    }
                 }
             }
             StackItem::Ability(ab) => {
                 self.zones.stack.pop();
                 match ab.kind {
+                    AbilityKind::Triggered { def, face, index } => {
+                        let t = self.defs[def as usize].faces[face as usize].triggers[index as usize].clone();
+                        self.begin_resolution(ab.source, def, ab.controller, &t.targets, ab.targets.clone(), 0, t.effects, None);
+                        self.continue_resolution();
+                    }
+                    AbilityKind::Activated { def, face, index } => {
+                        if let ActivatedDef::Ability(a) = self.defs[def as usize].faces[face as usize].activated[index as usize].clone() {
+                            self.begin_resolution(ab.source, def, ab.controller, &a.targets, ab.targets.clone(), 0, a.effects, None);
+                            self.continue_resolution();
+                        }
+                    }
                     AbilityKind::Equip => {
                         let ok_src = self.try_obj(ab.source).map(|s| s.zone == Zone::Battlefield && s.controller == ab.controller).unwrap_or(false);
                         if let Some(Target::Object(t)) = ab.targets.first() {
@@ -603,6 +813,9 @@ impl GameState {
         }
         if let Some(d) = f.defense {
             o.counters.insert(CounterKind::Defense, d);
+        }
+        if f.etb_plus_counters > 0 {
+            *o.counters.entry(CounterKind::PlusOne).or_insert(0) += f.etb_plus_counters;
         }
     }
 }

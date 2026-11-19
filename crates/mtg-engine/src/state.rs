@@ -132,12 +132,16 @@ pub struct GameObject {
     pub x: u32,
     pub targets: Vec<Target>,
     pub cast_from: Option<Zone>,
+    #[serde(default)]
+    pub mode: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Target {
     Object(ObjectId),
     Player(PlayerId),
+    /// No target chosen for an optional ("up to one") target, or a target that became illegal.
+    None,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -163,6 +167,10 @@ pub struct AbilityOnStack {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AbilityKind {
     Equip,
+    /// Triggered ability `index` of face `face` of definition `def`.
+    Triggered { def: DefIdx, face: u8, index: u16 },
+    /// Activated ability `index` (into `FaceDef::activated`).
+    Activated { def: DefIdx, face: u8, index: u16 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,6 +265,11 @@ pub enum Pending {
     DeclareBlockers { player: PlayerId },
     AssignDamage { player: PlayerId, attacker: ObjectId, options: Vec<Vec<(DamageTarget, i32)>> },
     CommanderToCommandZone { player: PlayerId, object: ObjectId },
+    /// Pick objects one at a time (`Action::Pick`), then `FinishDeclaration` once `min` are picked.
+    Choose { player: PlayerId, purpose: String, options: Vec<ObjectId>, min: u32, max: u32, picked: Vec<ObjectId> },
+    /// Choose targets for a triggered ability being put on the stack.
+    ChooseTargets { player: PlayerId, trigger: PendingTrigger, options: Vec<Vec<Target>> },
+    YesNo { player: PlayerId, prompt: String },
     LegendRule { player: PlayerId, candidates: Vec<ObjectId> },
     Discard { player: PlayerId, remaining: u32 },
     GameOver,
@@ -266,10 +279,56 @@ impl Pending {
     pub fn player(&self) -> Option<PlayerId> {
         use Pending::*;
         match self {
-            Mulligan { player } | Bottom { player, .. } | Priority { player } | DeclareAttackers { player } | DeclareBlockers { player } | AssignDamage { player, .. } | CommanderToCommandZone { player, .. } | LegendRule { player, .. } | Discard { player, .. } => Some(*player),
+            Mulligan { player } | Bottom { player, .. } | Priority { player } | DeclareAttackers { player } | DeclareBlockers { player } | AssignDamage { player, .. } | CommanderToCommandZone { player, .. } | LegendRule { player, .. } | Discard { player, .. } | Choose { player, .. } | ChooseTargets { player, .. } | YesNo { player, .. } => Some(*player),
             None | GameOver => Option::None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingTrigger {
+    pub source: ObjectId,
+    pub def: DefIdx,
+    pub face: u8,
+    pub controller: PlayerId,
+    pub index: u16,
+}
+
+/// What to do with the objects picked in a `Pending::Choose`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Awaiting {
+    Search { to: crate::script::SearchDest, player: PlayerId },
+    Discard { player: PlayerId },
+    Sacrifice { player: PlayerId },
+    PutOnTop { player: PlayerId },
+    Scry { player: PlayerId, cards: Vec<ObjectId> },
+    Surveil { player: PlayerId, cards: Vec<ObjectId> },
+    LandFromHand { player: PlayerId, tapped: bool },
+    May { effects: Vec<crate::script::Effect> },
+}
+
+/// An ability or spell in the middle of resolving (resumable across decisions).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Resolution {
+    pub source: ObjectId,
+    pub def: DefIdx,
+    pub controller: PlayerId,
+    pub targets: Vec<Target>,
+    pub x: u32,
+    /// Remaining effects, next at the end; each optionally bound to a concrete player.
+    pub queue: Vec<(crate::script::Effect, Option<PlayerId>)>,
+    pub previous: Vec<ObjectId>,
+    /// The spell object to move to the graveyard when done.
+    pub spell: Option<ObjectId>,
+    pub awaiting: Option<Awaiting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EotPump {
+    pub object: ObjectId,
+    pub power: i32,
+    pub toughness: i32,
+    pub keywords: KeywordSet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,6 +458,11 @@ pub struct GameState {
     /// Commanders whose owner declined to move them to the command zone (rule 903.9a); the
     /// choice is not offered again until the object changes zones.
     pub declined_commander_moves: Vec<ObjectId>,
+    pub resolving: Option<Resolution>,
+    pub pending_triggers: Vec<PendingTrigger>,
+    pub eot_pumps: Vec<EotPump>,
+    /// Token definitions by token key (appended to `defs` at game start).
+    pub token_defs: BTreeMap<String, DefIdx>,
 }
 
 impl std::fmt::Debug for GameState {
