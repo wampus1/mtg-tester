@@ -1,0 +1,20 @@
+[package]
+name = "mtg-engine"
+description = "Deterministic Commander rules engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mtg-cards = { path = "../mtg-cards", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+regex.workspace = true
+once_cell.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

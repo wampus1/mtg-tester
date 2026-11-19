@@ -1,0 +1,18 @@
+[package]
+name = "mtg-sim"
+description = "Pilots, scenarios, orchestrator and analytics"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mtg-cards = { path = "../mtg-cards", default-features = false }
+mtg-engine = { path = "../mtg-engine" }
+serde.workspace = true
+serde_json.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+rayon.workspace = true
+anyhow.workspace = true
+flate2.workspace = true
+sha2.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "mtg-cli"
+description = "Command-line interface"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mtg"
+path = "src/main.rs"
+
+[dependencies]
+mtg-cards = { path = "../mtg-cards" }
+mtg-engine = { path = "../mtg-engine" }
+mtg-sim = { path = "../mtg-sim" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
