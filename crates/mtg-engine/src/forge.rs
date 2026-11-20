@@ -640,10 +640,19 @@ impl<'a> Tx<'a> {
         }
         let p = params(body);
         let api = p.get("AB").or(p.get("SP")).or(p.get("DB"))?.clone();
+        if !p.contains_key("AB")
+            && ["IsPresent", "PlayerTurn", "CheckSVar"]
+                .iter()
+                .any(|k| p.contains_key(*k))
+        {
+            // Activation restrictions are only translated for activated abilities.
+            fail("restriction on a spell or sub-ability");
+            return None;
+        }
         let mut out = vec![];
         let tgt;
         macro_rules! allow {
-            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
+            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
         }
         match api.as_str() {
             "Draw" => {
@@ -784,7 +793,24 @@ impl<'a> Tx<'a> {
             }
             "Discard" => {
                 allow!("NumCards", "Mode");
+                if p.get("Mode").map(|m| m == "Hand").unwrap_or(false) {
+                    // "Discards their hand."
+                    tgt = self.add_target(&p)?;
+                    out.push(Effect::Discard {
+                        who: self.player(&p, tgt)?,
+                        n: Amount::N(99),
+                    });
+                    if let Some(sub) = p.get("SubAbility") {
+                        let body = self.face.svars.get(sub)?.clone();
+                        out.extend(self.effects(&body, depth + 1)?);
+                    }
+                    return Some(out);
+                }
                 if p.get("Mode").map(|m| m != "TgtChoose").unwrap_or(false) {
+                    fail(format!(
+                        "discard mode {}",
+                        p.get("Mode").cloned().unwrap_or_default()
+                    ));
                     return None;
                 }
                 tgt = self.add_target(&p)?;
@@ -797,8 +823,17 @@ impl<'a> Tx<'a> {
                 allow!("SacValid", "Amount");
                 tgt = self.add_target(&p)?;
                 let sv = p.get("SacValid").map(|s| s.as_str()).unwrap_or("Card.Self");
-                if sv == "Card.Self" || sv == "Self" {
-                    return None; // self-sacrifice as an effect is not a DSL primitive yet
+                if sv == "Card.Self"
+                    || sv == "Self"
+                    || (p.get("Defined").map(|d| d == "Self").unwrap_or(false)
+                        && !p.contains_key("SacValid"))
+                {
+                    out.push(Effect::SacrificeObj { what: ObjRef::This });
+                    if let Some(sub) = p.get("SubAbility") {
+                        let body = self.face.svars.get(sub)?.clone();
+                        out.extend(self.effects(&body, depth + 1)?);
+                    }
+                    return Some(out);
                 }
                 out.push(Effect::Sacrifice {
                     who: self.player(&p, tgt)?,
@@ -2568,6 +2603,7 @@ fn keyword_line(
             }],
             text: "Prowess".into(),
             modes: vec![],
+            once_per_turn: false,
         }),
         "Ward" => return Some(LineStatus::Approximated("ward is not enforced".into())),
         "Kicker" => {
@@ -2707,6 +2743,7 @@ fn keyword_line(
                     effects,
                     text: format!("Chapter {}", i + 1),
                     modes: vec![],
+                    once_per_turn: false,
                 });
             }
             fd.saga_chapters = n;
@@ -2869,6 +2906,20 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                         "trigger ChangesZone {o}->{d} {}",
                         v.split('.').next().unwrap_or(v)
                     ));
+                    return None;
+                }
+            }
+        }
+        "ChangesZoneAll" if p.get("ActivationLimit").map(|s| s == "1").unwrap_or(false) => {
+            let vcs = p.get("ValidCards")?;
+            match (
+                p.get("Origin").map(|s| s.as_str()).unwrap_or("Any"),
+                p.get("Destination")?.as_str(),
+            ) {
+                (_, "Battlefield") => TriggerEvent::Enters(valid(vcs)?),
+                ("Battlefield", "Graveyard") => TriggerEvent::Dies(valid(vcs)?),
+                (o, d) => {
+                    fail(format!("trigger ChangesZoneAll {o}->{d}"));
                     return None;
                 }
             }
@@ -3575,6 +3626,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "Execute",
                         "ValidActivatingPlayer",
                         "Number",
+                        "ValidCards",
+                        "ActivationLimit",
                         "ValidSource",
                         "ValidTarget",
                         "CombatDamage",
@@ -3692,6 +3745,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         effects: e2,
                         text: desc(&p, v),
                         modes: vec![],
+                        once_per_turn: false,
                     });
                 }
                 let mut st = LineStatus::Implemented;
@@ -3713,6 +3767,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     effects: effs,
                     text: desc(&p, v),
                     modes: trig_modes,
+                    once_per_turn: p.get("ActivationLimit").map(|s| s == "1").unwrap_or(false),
                 });
                 Some(st)
             })(),
@@ -3838,6 +3893,22 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     }
                 };
                 let mut cost = cost;
+                if p.get("PlayerTurn").map(|s| s == "True").unwrap_or(false) {
+                    cost.activate_if = Some(Condition::YourTurn);
+                }
+                if p.contains_key("IsPresent") {
+                    let mut q: BTreeMap<String, String> = BTreeMap::new();
+                    for k in ["IsPresent", "PresentCompare"] {
+                        if let Some(v) = p.get(k) {
+                            q.insert(k.to_string(), v.clone());
+                        }
+                    }
+                    if cost.activate_if.is_some() {
+                        fail("several activation restrictions");
+                        return None;
+                    }
+                    cost.activate_if = condition(&q, ff)?;
+                }
                 if p.contains_key("CheckSVar") {
                     let mut q: BTreeMap<String, String> = BTreeMap::new();
                     for k in ["CheckSVar", "SVarCompare"] {

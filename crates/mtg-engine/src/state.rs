@@ -712,6 +712,9 @@ pub struct GameState {
     /// Objects the next resolution starts with as "previous" (delayed triggers' remembered objects).
     #[serde(default)]
     pub next_previous: Vec<ObjectId>,
+    /// Once-per-turn triggers that fired: (source, trigger index, turn number).
+    #[serde(default)]
+    pub trigger_uses: Vec<(ObjectId, u16, u32)>,
     /// Control changes that end at cleanup: (object, previous controller).
     #[serde(default)]
     pub control_until_eot: Vec<(ObjectId, PlayerId)>,

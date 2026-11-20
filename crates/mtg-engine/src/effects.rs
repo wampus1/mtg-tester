@@ -579,6 +579,18 @@ impl GameState {
                 return;
             }
         }
+        if self.defs[def as usize].faces[face as usize].triggers[index].once_per_turn {
+            let turn = self.turn.number;
+            if self
+                .trigger_uses
+                .iter()
+                .any(|u| u.0 == source && u.1 == index as u16 && u.2 == turn)
+            {
+                return;
+            }
+            self.trigger_uses.retain(|u| u.2 == turn);
+            self.trigger_uses.push((source, index as u16, turn));
+        }
         let text = self.defs[def as usize].faces[face as usize].triggers[index]
             .text
             .clone();
@@ -1669,6 +1681,16 @@ impl GameState {
                                 lib.push(x);
                             }
                         }
+                    }
+                }
+            }
+            Effect::SacrificeObj { what } => {
+                for o in self.objects_of(&what, r) {
+                    if self.obj(o).zone == Zone::Battlefield
+                        && self.obj(o).controller == r.controller
+                    {
+                        let owner = self.obj(o).owner;
+                        self.move_to(o, Zone::Graveyard(owner), false);
                     }
                 }
             }

@@ -268,6 +268,10 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Sacrifice the objects (the source itself, or defined permanents you control).
+    SacrificeObj {
+        what: ObjRef,
+    },
     /// Each object in `a` fights each in `b` (they deal damage equal to their power to each other).
     Fight {
         a: ObjRef,
@@ -634,6 +638,9 @@ pub struct TriggerDef {
     pub targets: Vec<TargetSpec>,
     pub effects: Vec<Effect>,
     pub text: String,
+    /// "This ability triggers only once each turn."
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub once_per_turn: bool,
     /// Modal trigger ("choose one —"): the mode is chosen when the trigger is put on the stack;
     /// each mode has its own targets and effects (`targets`/`effects` are then empty).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -892,6 +899,7 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        SacrificeObj { what } => format!("sacrifice {what:?}"),
         Fight { a, b } => format!("{a:?} fights {b:?}"),
         Attach { what, to } => format!("attach {what:?} to {to:?}"),
         PutOnLibrary { what, top } => format!(
@@ -1013,6 +1021,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | CopyToken { what, .. }
             | GainControl { what, .. }
             | PutOnLibrary { what, .. }
+            | SacrificeObj { what }
             | AddNamedCounters { what, .. } => obj(what, k),
             PumpBy {
                 what,
