@@ -1559,6 +1559,119 @@ impl GameState {
                     effects,
                 });
             }
+            Effect::Fight { a, b } => {
+                let xs: Vec<ObjectId> = self
+                    .objects_of(&a, r)
+                    .into_iter()
+                    .filter(|&o| self.obj(o).zone == Zone::Battlefield && self.is_creature(o))
+                    .collect();
+                let ys: Vec<ObjectId> = self
+                    .objects_of(&b, r)
+                    .into_iter()
+                    .filter(|&o| self.obj(o).zone == Zone::Battlefield && self.is_creature(o))
+                    .collect();
+                for &x in &xs {
+                    for &y in &ys {
+                        if x == y {
+                            continue;
+                        }
+                        let (px, py) = (self.chars(x).power.max(0), self.chars(y).power.max(0));
+                        self.deal_damage(x, DamageTarget::Object(y), px, false);
+                        self.deal_damage(y, DamageTarget::Object(x), py, false);
+                    }
+                }
+            }
+            Effect::Attach { what, to } => {
+                let ts: Vec<ObjectId> = self
+                    .objects_of(&to, r)
+                    .into_iter()
+                    .filter(|&o| self.obj(o).zone == Zone::Battlefield)
+                    .collect();
+                if let Some(&t) = ts.first() {
+                    for w in self.objects_of(&what, r) {
+                        if self.obj(w).zone != Zone::Battlefield || w == t {
+                            continue;
+                        }
+                        let equip = self.face_of(w).type_line.has_sub("Equipment");
+                        if equip && !self.is_creature(t) {
+                            continue;
+                        }
+                        let ts2 = self.new_timestamp();
+                        let o = self.obj_mut(w);
+                        o.attached_to = Some(t);
+                        o.timestamp = ts2;
+                        self.bf_version += 1;
+                        self.emit(EventKind::Attach {
+                            attachment: w,
+                            to: t,
+                        });
+                    }
+                }
+            }
+            Effect::PutOnLibrary { what, top } => {
+                for o in self.objects_of(&what, r) {
+                    if self.obj(o).zone != Zone::Battlefield {
+                        continue;
+                    }
+                    let owner = self.obj(o).owner;
+                    let n = self.move_to(o, Zone::Library(owner), top);
+                    if !top {
+                        // move_to with `false` puts it on top too in some paths: ensure bottom.
+                        let lib = &mut self.zones.library[owner as usize];
+                        if let Some(pos) = lib.iter().position(|&c| c == n) {
+                            let c = lib.remove(pos);
+                            lib.push(c);
+                        }
+                    }
+                }
+            }
+            Effect::DigUntil {
+                filter,
+                found_to,
+                rest_to,
+            } => {
+                let p = r.controller;
+                let mut revealed = vec![];
+                let mut found = None;
+                while let Some(&top) = self.zones.library[p as usize].first() {
+                    if self.matches_base(&filter, p, Some(r.source), top) {
+                        found = Some(top);
+                        break;
+                    }
+                    let n = self.move_to(top, Zone::Exile, false);
+                    revealed.push(n);
+                }
+                r.previous.clear();
+                if let Some(c) = found {
+                    let n = match found_to.as_str() {
+                        "hand" => self.move_to(c, Zone::Hand(p), false),
+                        "graveyard" => self.move_to(c, Zone::Graveyard(p), false),
+                        _ => {
+                            let n = self.move_to(c, Zone::Battlefield, false);
+                            self.enter_battlefield(n, p);
+                            self.on_enter(n);
+                            n
+                        }
+                    };
+                    r.previous.push(n);
+                }
+                for c in revealed {
+                    match rest_to.as_str() {
+                        "graveyard" => {
+                            self.move_to(c, Zone::Graveyard(p), false);
+                        }
+                        "exile" => {}
+                        _ => {
+                            let n = self.move_to(c, Zone::Library(p), false);
+                            let lib = &mut self.zones.library[p as usize];
+                            if let Some(pos) = lib.iter().position(|&x| x == n) {
+                                let x = lib.remove(pos);
+                                lib.push(x);
+                            }
+                        }
+                    }
+                }
+            }
             Effect::Proliferate => {
                 let me = r.controller;
                 for id in self.zones.battlefield.clone() {

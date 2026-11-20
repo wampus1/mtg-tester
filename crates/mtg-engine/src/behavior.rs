@@ -374,6 +374,9 @@ pub struct FaceDef {
     /// "As this enters, choose a creature type" ("type") or "a color" ("color").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etb_choose: Option<String>,
+    /// "You may have this enter as a copy of a permanent matching the selector."
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etb_clone: Option<crate::script::Selector>,
     /// "This spell can't be countered."
     #[serde(default)]
     pub cant_be_countered: bool,
@@ -759,6 +762,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         saga_chapters: 0,
         etb_choose: None,
         cant_be_countered: false,
+        etb_clone: None,
         must_attack: false,
         flashback: None,
         alt_costs: vec![],

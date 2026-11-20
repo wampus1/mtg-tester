@@ -1784,6 +1784,22 @@ impl GameState {
 
     /// Set up a permanent that just entered the battlefield.
     pub(crate) fn enter_battlefield(&mut self, id: ObjectId, controller: PlayerId) {
+        // Clones: enter as a copy of the best matching permanent (highest mana value).
+        if let Some(sel) = self.face_of(id).etb_clone.clone() {
+            let best = self
+                .zones
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|&o| o != id && self.matches(&sel, controller, Some(id), o))
+                .max_by_key(|&o| (self.face_of(o).mana_cost.mana_value(), std::cmp::Reverse(o)));
+            if let Some(b) = best {
+                let (d, f) = (self.obj(b).def, self.obj(b).face);
+                let o = self.obj_mut(id);
+                o.def = d;
+                o.face = f;
+            }
+        }
         // The face may have been set after the zone change: invalidate the static-source cache.
         self.bf_version += 1;
         let f = self.face_of(id).clone();

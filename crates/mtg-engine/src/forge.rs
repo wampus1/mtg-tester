@@ -1105,6 +1105,84 @@ impl<'a> Tx<'a> {
                     effects,
                 });
             }
+            "Fight" => {
+                allow!();
+                // The defined fighter (often the parent's target) is resolved before this
+                // ability's own target is added.
+                let a = self.obj(&p, None)?;
+                tgt = self.add_target(&p)?;
+                let b = match tgt {
+                    Some(t) => ObjRef::Target(t),
+                    None => {
+                        fail("fight without a target");
+                        return None;
+                    }
+                };
+                out.push(Effect::Fight { a, b });
+            }
+            "Attach" => {
+                allow!("Object");
+                let what = match p.get("Object").map(|s| s.as_str()) {
+                    None | Some("Self") => ObjRef::This,
+                    Some("Targeted") | Some("ParentTarget") => {
+                        ObjRef::Target(self.targets.len().checked_sub(1)? as u8)
+                    }
+                    Some(o) => {
+                        fail(format!("attach object {o}"));
+                        return None;
+                    }
+                };
+                tgt = self.add_target(&p)?;
+                let to = self.obj(&p, tgt)?;
+                out.push(Effect::Attach { what, to });
+            }
+            "DigUntil" => {
+                allow!(
+                    "Valid",
+                    "FoundDestination",
+                    "RevealedDestination",
+                    "RevealedLibraryPosition",
+                    "RevealRandomOrder",
+                    "RememberFound",
+                    "ValidDescription"
+                );
+                if p.get("Amount").is_some() {
+                    fail("DigUntil amount");
+                    return None;
+                }
+                let found_to = match p
+                    .get("FoundDestination")
+                    .map(|s| s.as_str())
+                    .unwrap_or("Hand")
+                {
+                    "Hand" => "hand",
+                    "Battlefield" => "battlefield",
+                    "Graveyard" => "graveyard",
+                    d => {
+                        fail(format!("DigUntil found to {d}"));
+                        return None;
+                    }
+                };
+                let rest_to = match (
+                    p.get("RevealedDestination")
+                        .map(|s| s.as_str())
+                        .unwrap_or("Graveyard"),
+                    p.get("RevealedLibraryPosition").map(|s| s.as_str()),
+                ) {
+                    ("Library", Some("-1")) | ("Library", None) => "bottom",
+                    ("Graveyard", _) => "graveyard",
+                    ("Exile", _) => "exile",
+                    (d, _) => {
+                        fail(format!("DigUntil rest to {d}"));
+                        return None;
+                    }
+                };
+                out.push(Effect::DigUntil {
+                    filter: valid(p.get("Valid").map(|s| s.as_str()).unwrap_or("Card"))?,
+                    found_to: found_to.into(),
+                    rest_to: rest_to.into(),
+                });
+            }
             "TargetOnly" => {
                 // Only chooses targets; the sub-abilities act on them ("Defined$ Targeted").
                 allow!();
@@ -1124,8 +1202,9 @@ impl<'a> Tx<'a> {
                     what: self.obj(&p, tgt)?,
                 });
             }
-            "Animate" => {
+            "Animate" | "AnimateAll" => {
                 allow!(
+                    "ValidCards",
                     "Power",
                     "Toughness",
                     "Types",
@@ -1136,8 +1215,12 @@ impl<'a> Tx<'a> {
                     "RemoveCreatureTypes",
                     "AddAllCreatureTypes"
                 );
-                tgt = self.add_target(&p)?;
-                let what = self.obj(&p, tgt)?;
+                let what = if api == "AnimateAll" {
+                    ObjRef::Each(valid(p.get("ValidCards")?)?)
+                } else {
+                    tgt = self.add_target(&p)?;
+                    self.obj(&p, tgt)?
+                };
                 let num = |k: &str| -> Option<Option<i32>> {
                     match p.get(k) {
                         None => Some(None),
@@ -1530,6 +1613,21 @@ impl<'a> Tx<'a> {
                                 _ => SearchDest::Battlefield { tapped: false },
                             };
                             out.push(Effect::ReturnFromGraveyard { target: t, to });
+                        }
+                        ("Battlefield", "Library") => {
+                            let top = match p.get("LibraryPosition").map(|s| s.as_str()) {
+                                None | Some("0") => true,
+                                Some("-1") => false,
+                                Some(x) => {
+                                    fail(format!("library position {x}"));
+                                    return None;
+                                }
+                            };
+                            let t = self.add_target(&p)??;
+                            out.push(Effect::PutOnLibrary {
+                                what: ObjRef::Target(t),
+                                top,
+                            });
                         }
                         ("Graveyard", "Exile") => {
                             let mut q = p.clone();
@@ -2506,6 +2604,33 @@ fn keyword_line(
                 }
             }
         }
+        "ETBReplacement" if arg.starts_with("Copy:") => {
+            // "You may have this enter as a copy of ...": a plain Clone with Choices only.
+            let name = arg.split(':').nth(1).unwrap_or("");
+            let sv = params(fd_svars.get(name)?);
+            let extra = sv.keys().any(|k| {
+                ![
+                    "DB",
+                    "Choices",
+                    "SpellDescription",
+                    "StackDescription",
+                    "ChoiceTitle",
+                ]
+                .contains(&k.as_str())
+            });
+            if sv.get("DB").map(|s| s != "Clone").unwrap_or(true) || extra {
+                fail("clone variant");
+                return None;
+            }
+            fd.etb_clone = Some(valid(
+                sv.get("Choices")
+                    .map(|s| s.as_str())
+                    .unwrap_or("Creature.Other"),
+            )?);
+            return Some(LineStatus::Approximated(
+                "the copied permanent is chosen by a fixed rule: the highest mana value".into(),
+            ));
+        }
         "ETBReplacement" => {
             let what = match arg {
                 "Other:ChooseCT" => "type",
@@ -3411,6 +3536,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.saga_chapters = 0;
     fd.etb_choose = None;
     fd.cant_be_countered = false;
+    fd.etb_clone = None;
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();

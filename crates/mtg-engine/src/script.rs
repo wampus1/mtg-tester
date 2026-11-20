@@ -268,6 +268,28 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Each object in `a` fights each in `b` (they deal damage equal to their power to each other).
+    Fight {
+        a: ObjRef,
+        b: ObjRef,
+    },
+    /// Attach the Aura/Equipment `what` to the permanent `to`.
+    Attach {
+        what: ObjRef,
+        to: ObjRef,
+    },
+    /// Put permanents on top (or at the bottom) of their owners' libraries.
+    PutOnLibrary {
+        what: ObjRef,
+        top: bool,
+    },
+    /// Reveal cards from the top of your library until one matches; it goes to `found_to`
+    /// ("hand", "battlefield", "graveyard"); the rest go to `rest_to` ("bottom", "graveyard", "exile").
+    DigUntil {
+        filter: Selector,
+        found_to: String,
+        rest_to: String,
+    },
     /// Create a delayed triggered ability: at the beginning of `step` ("end", "end_combat",
     /// "upkeep") of this turn or the next, do `effects` (with `remember` as "previous").
     Delayed {
@@ -870,6 +892,13 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        Fight { a, b } => format!("{a:?} fights {b:?}"),
+        Attach { what, to } => format!("attach {what:?} to {to:?}"),
+        PutOnLibrary { what, top } => format!(
+            "put {what:?} on the {} of its owner's library",
+            if *top { "top" } else { "bottom" }
+        ),
+        DigUntil { found_to, .. } => format!("reveal cards until a match; put it into {found_to}"),
         Delayed { step, effects, .. } => format!(
             "at the beginning of the next {step}: {}",
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")
@@ -983,6 +1012,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Regenerate { what }
             | CopyToken { what, .. }
             | GainControl { what, .. }
+            | PutOnLibrary { what, .. }
             | AddNamedCounters { what, .. } => obj(what, k),
             PumpBy {
                 what,
@@ -1002,6 +1032,14 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 ..
             } => obj(what, k),
             May { effects } | If { effects, .. } => offset_targets(effects, k),
+            Fight { a, b } => {
+                obj(a, k);
+                obj(b, k);
+            }
+            Attach { what, to } => {
+                obj(what, k);
+                obj(to, k);
+            }
             Unless { payer, effects, .. } => {
                 pl(payer, k);
                 offset_targets(effects, k)
