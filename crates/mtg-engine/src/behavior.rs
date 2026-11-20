@@ -285,6 +285,22 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// "If a permanent entering causes a triggered ability of a permanent you control to
+    /// trigger, that ability triggers an additional time" (Panharmonicon).
+    ExtraTrigger {
+        /// The entering permanent.
+        cause: crate::script::Selector,
+        /// The permanent whose ability triggers.
+        by: crate::script::Selector,
+    },
+    /// "You may cast matching spells as though they had flash."
+    FlashFor(crate::script::Selector),
+    /// "You may play N additional lands on each of your turns" (`all`: each player may).
+    ExtraLandPlays {
+        n: u32,
+        #[serde(default)]
+        all: bool,
+    },
     /// You may play lands / cast spells from another zone (Crucible of Worlds, Courser of Kruphix).
     MayPlayFrom {
         /// "graveyard" or "library_top".

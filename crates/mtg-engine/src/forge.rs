@@ -3656,9 +3656,65 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
         {
             fd.must_attack = true;
         }
+        "Panharmonicon" => {
+            known_or_fail(
+                p,
+                &[
+                    "Mode",
+                    "ValidMode",
+                    "ValidCard",
+                    "ValidCause",
+                    "Destination",
+                ],
+            )?;
+            if p.get("ValidMode").map(|s| s.as_str()) != Some("ChangesZone,ChangesZoneAll")
+                || p.get("Destination").map(|s| s.as_str()) != Some("Battlefield")
+            {
+                fail("static Panharmonicon");
+                return None;
+            }
+            fd.statics.push(StaticDef::ExtraTrigger {
+                cause: valid(
+                    p.get("ValidCause")
+                        .map(|s| s.as_str())
+                        .unwrap_or("Permanent"),
+                )?,
+                by: valid(p.get("ValidCard")?)?,
+            });
+        }
+        "CastWithFlash" => {
+            known_or_fail(
+                p,
+                &["Mode", "ValidCard", "ValidSA", "Caster", "AffectedZone"],
+            )?;
+            if p.get("Caster").map(|s| s != "You").unwrap_or(true)
+                || p.get("ValidSA").map(|s| s != "Spell").unwrap_or(false)
+            {
+                fail("static CastWithFlash");
+                return None;
+            }
+            fd.statics
+                .push(StaticDef::FlashFor(valid(p.get("ValidCard")?)?));
+        }
         m if m != "Continuous" && m != "ReduceCost" => {
             fail(format!("static {m}"));
             return None;
+        }
+        "Continuous" if p.contains_key("AdjustLandPlays") => {
+            known_or_fail(p, &["Mode", "Affected", "AdjustLandPlays"])?;
+            let all = match p.get("Affected").map(|s| s.as_str()) {
+                Some("You") => false,
+                Some("Player") => true,
+                _ => {
+                    fail("param AdjustLandPlays");
+                    return None;
+                }
+            };
+            let Some(n) = p.get("AdjustLandPlays").and_then(|s| s.parse().ok()) else {
+                fail("param AdjustLandPlays");
+                return None;
+            };
+            fd.statics.push(StaticDef::ExtraLandPlays { n, all });
         }
         "Continuous"
             if p.get("SetMaxHandSize")

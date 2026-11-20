@@ -107,7 +107,7 @@ impl GameState {
                         .collect(),
                     commander_tax: p.commander_casts.iter().map(|c| 2 * c).collect(),
                     lands_played: p.lands_played,
-                    land_plays_allowed: p.land_plays_allowed,
+                    land_plays_allowed: self.land_plays_allowed(p.id),
                     turns_taken: p.turns_taken,
                 })
                 .collect(),

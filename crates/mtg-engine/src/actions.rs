@@ -627,6 +627,23 @@ impl GameState {
         }
         let sorcery_ok = self.can_sorcery_speed(p);
         let avail = self.mana_available(p);
+        let flash_for: Vec<(ObjectId, crate::script::Selector)> = if sorcery_ok {
+            vec![]
+        } else {
+            self.static_sources()
+                .into_iter()
+                .filter(|&s| self.obj(s).controller == p)
+                .flat_map(|s| {
+                    self.face_of(s)
+                        .statics
+                        .iter()
+                        .filter_map(move |st| match st {
+                            crate::behavior::StaticDef::FlashFor(sel) => Some((s, sel.clone())),
+                            _ => None,
+                        })
+                })
+                .collect()
+        };
         for card in candidates {
             let d = self.def_of(card);
             for face in d.playable_faces() {
@@ -634,7 +651,11 @@ impl GameState {
                 if f.type_line.has(CardType::Land) || !f.mana_cost.exists {
                     continue;
                 }
-                let instant = f.type_line.has(CardType::Instant) || f.keywords.has(Keyword::Flash);
+                let instant = f.type_line.has(CardType::Instant)
+                    || f.keywords.has(Keyword::Flash)
+                    || flash_for
+                        .iter()
+                        .any(|(s, sel)| self.matches(sel, p, Some(*s), card));
                 if !instant && !sorcery_ok {
                     continue;
                 }
@@ -782,12 +803,26 @@ impl GameState {
         out
     }
 
+    /// Land plays allowed this turn, including additional plays from static abilities.
+    pub fn land_plays_allowed(&self, p: PlayerId) -> u32 {
+        let mut n = self.player(p).land_plays_allowed;
+        for s in self.static_sources() {
+            for st in &self.face_of(s).statics {
+                if let crate::behavior::StaticDef::ExtraLandPlays { n: k, all } = st {
+                    if *all || self.obj(s).controller == p {
+                        n += k;
+                    }
+                }
+            }
+        }
+        n
+    }
+
     fn land_actions(&self, p: PlayerId, out: &mut Vec<Action>) {
         if !self.can_sorcery_speed(p) {
             return;
         }
-        let pl = self.player(p);
-        if pl.lands_played >= pl.land_plays_allowed {
+        if self.player(p).lands_played >= self.land_plays_allowed(p) {
             return;
         }
         let mut cards: Vec<ObjectId> = self.hand(p).to_vec();

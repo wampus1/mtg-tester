@@ -626,19 +626,22 @@ impl GameState {
             self.trigger_uses.retain(|u| u.2 == turn);
             self.trigger_uses.push((source, index as u16, turn));
         }
-        let text = tdef.text.clone();
-        let name = self.defs[def as usize].name.clone();
-        self.emit(EventKind::TriggerQueued { source, name, text });
-        self.pending_triggers.push(PendingTrigger {
-            source,
-            def,
-            face,
-            controller,
-            index: index as u16,
-            event_player,
-            event_object: self.event_object_ctx,
-            granted,
-        });
+        let times = 1 + self.extra_etb_triggers(source, controller, &tdef.event);
+        for _ in 0..times {
+            let text = tdef.text.clone();
+            let name = self.defs[def as usize].name.clone();
+            self.emit(EventKind::TriggerQueued { source, name, text });
+            self.pending_triggers.push(PendingTrigger {
+                source,
+                def,
+                face,
+                controller,
+                index: index as u16,
+                event_player,
+                event_object: self.event_object_ctx,
+                granted: granted.clone(),
+            });
+        }
     }
 
     pub(crate) fn scan_triggers_pub(
@@ -735,6 +738,7 @@ impl GameState {
         }
         let ctrl = self.obj(entered).controller;
         let is_land = self.face_of(entered).type_line.has(CardType::Land);
+        let prev = self.event_object_ctx.replace(entered);
         self.scan_triggers_ctx(
             |st, src, ev| match ev {
                 TriggerEvent::EntersSelf => src == entered,
@@ -748,6 +752,44 @@ impl GameState {
             },
             Some(ctrl),
         );
+        self.event_object_ctx = prev;
+    }
+
+    /// Additional times an entering permanent makes this trigger trigger (Panharmonicon).
+    fn extra_etb_triggers(
+        &self,
+        source: ObjectId,
+        controller: PlayerId,
+        ev: &TriggerEvent,
+    ) -> usize {
+        if !matches!(
+            ev,
+            TriggerEvent::EntersSelf | TriggerEvent::Enters(_) | TriggerEvent::LandfallYours
+        ) {
+            return 0;
+        }
+        let Some(e) = self.event_object_ctx.filter(|&e| self.try_obj(e).is_some()) else {
+            return 0;
+        };
+        if self.try_obj(source).is_none() {
+            return 0;
+        }
+        let mut n = 0;
+        for s in self.static_sources() {
+            if self.obj(s).controller != controller {
+                continue;
+            }
+            for st in &self.face_of(s).statics {
+                if let crate::behavior::StaticDef::ExtraTrigger { cause, by } = st {
+                    if self.matches(by, controller, Some(s), source)
+                        && self.matches(cause, controller, Some(s), e)
+                    {
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n.min(8)
     }
 
     /// A permanent left the battlefield to its owner's graveyard ("dies" if it was a creature).

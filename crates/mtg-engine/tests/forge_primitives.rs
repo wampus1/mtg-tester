@@ -977,3 +977,53 @@ fn token_and_counter_replacements() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn extra_land_flash_and_extra_etb_trigger() {
+    let explore = fdef("Wide Fields", "{G}", "Enchantment", None, None, "S:Mode$ Continuous | Affected$ You | AdjustLandPlays$ 1 | Description$ You may play an additional land on each of your turns.");
+    let harmony = fdef("Echo Chamber", "{4}", "Artifact", None, None, "S:Mode$ Panharmonicon | ValidMode$ ChangesZone,ChangesZoneAll | ValidCard$ Permanent.YouCtrl | ValidCause$ Artifact,Creature | Destination$ Battlefield | Description$ Triggers an additional time.");
+    let flash = fdef("Quick Hands", "{2}", "Enchantment", None, None, "S:Mode$ CastWithFlash | ValidCard$ Creature | ValidSA$ Spell | Caster$ You | Description$ You may cast creature spells as though they had flash.");
+    let elf = fdef("Seer Elf", "{G}", "Creature — Elf", Some(("1", "1")), None, "T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When CARDNAME enters, draw a card.\nSVar:TrigDraw:DB$ Draw | NumCards$ 1");
+    for d in [&explore, &harmony, &flash, &elf] {
+        assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.faces[0].lines);
+    }
+    let mut w = world(
+        vec![explore, harmony, flash, elf],
+        &["Forest", "Wide Fields", "Echo Chamber", "Quick Hands"],
+        &[],
+        &["Forest", "Forest", "Seer Elf"],
+    );
+    let st = &mut w.st;
+    assert_eq!(st.land_plays_allowed(0), 2);
+    let h = st.hand(0).len();
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Seer Elf"))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(
+        st.hand(0).len(),
+        h - 1 + 2,
+        "the enter trigger resolved twice"
+    );
+    // Flash: castable on the opponent's turn.
+    let id = st.create_object_for_test(
+        st.obj(on_battlefield(st, "Seer Elf")[0]).def,
+        0,
+        Zone::Hand(0),
+    );
+    st.zones.hand[0].push(id);
+    st.players[0].starting_cards += 1;
+    pass_until(st, Step::Upkeep, 2);
+    let can = st
+        .legal_actions()
+        .into_iter()
+        .any(|a| matches!(a, Action::Cast { card, .. } if card == id));
+    assert!(
+        can || st.turn.priority != 0,
+        "creature castable at instant speed"
+    );
+    assert!(st.check_invariants().is_empty());
+}

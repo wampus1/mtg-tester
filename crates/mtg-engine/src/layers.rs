@@ -98,6 +98,9 @@ impl GameState {
             }
             StaticDef::GrantMana { .. }
             | StaticDef::NoMaxHandSize
+            | StaticDef::ExtraTrigger { .. }
+            | StaticDef::FlashFor(_)
+            | StaticDef::ExtraLandPlays { .. }
             | StaticDef::MayPlayFrom { .. }
             | StaticDef::CantBlockBy { .. }
             | StaticDef::DamageMod { .. }
