@@ -48,6 +48,8 @@ fn main() {
         match std::env::var("AB").as_deref() {
             Ok("phase") => off.plan.phase_weight = 0.0,
             Ok("learned") => off.plan.use_learned = false,
+            Ok("ranker") => off.plan.use_ranker = false,
+            Ok("search") => m.plan.search.enabled = true,
             Ok("all") => {
                 off.plan.tag_brain = false;
                 off.plan.phase_weight = 0.0;

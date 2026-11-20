@@ -51,6 +51,21 @@ enum Cmd {
         #[arg(long)]
         from_stats: Option<PathBuf>,
     },
+    /// Train the learned ranker from look-ahead search on reference decks
+    TrainRanker {
+        #[arg(long, default_value_t = 30)]
+        commanders: usize,
+        #[arg(long, default_value_t = 12)]
+        games_per_deck: usize,
+        /// Commanders to exclude (hold-out decks for evaluation)
+        #[arg(long = "exclude")]
+        exclude: Vec<String>,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Output (default: $MTG_TESTER_DATA/ranker.json)
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
     /// Local web UI: runs, reports, replay viewer, deck import
     Serve {
         #[arg(long, default_value = "127.0.0.1:8080")]
@@ -188,6 +203,9 @@ pub struct RunArgs {
     /// Output directory (default: runs/<deck>-<seed>)
     #[arg(long, short)]
     pub out: Option<PathBuf>,
+    /// Look-ahead search on close calls (slower, stronger play)
+    #[arg(long)]
+    pub search: bool,
 }
 
 #[derive(clap::Args)]
@@ -681,6 +699,114 @@ pub fn run() -> Result<()> {
             top.sort_by(|a, b| b.score.abs().partial_cmp(&a.score.abs()).unwrap());
             for r in top.iter().take(25) {
                 println!("  {:+.2}  {}", r.score, r.why);
+            }
+            Ok(())
+        }
+        Cmd::TrainRanker {
+            commanders,
+            games_per_deck,
+            exclude,
+            seed,
+            out,
+        } => {
+            let db = load_db(&cli.snapshot)?;
+            let forge = mtg_sim::scripts::default_forge();
+            let excl: Vec<String> = exclude
+                .iter()
+                .map(|e| mtg_cards::db::normalize_name(e))
+                .collect();
+            let mut cmds: Vec<_> = db
+                .cards()
+                .iter()
+                .filter(|c| {
+                    c.commander.can_be_commander
+                        && c.commander_legality == mtg_cards::model::Legality::Legal
+                        && c.edhrec_rank.is_some()
+                })
+                .collect();
+            cmds.sort_by_key(|c| c.edhrec_rank.unwrap());
+            let (mut train, mut test) = (vec![], vec![]);
+            let mut used = 0;
+            for c in cmds {
+                if used >= *commanders {
+                    break;
+                }
+                if excl
+                    .iter()
+                    .any(|e| mtg_cards::db::normalize_name(&c.name).starts_with(e.as_str()))
+                {
+                    continue;
+                }
+                let Ok(deck) = mtg_sim::decks::reference_deck(&db, &c.name) else {
+                    continue;
+                };
+                let mut t = mtg_sim::decks::DefTable::with_forge(forge.clone());
+                let Ok(l) = mtg_sim::decks::load_deck(
+                    &db,
+                    &deck,
+                    &mut t,
+                    mtg_sim::decks::UnsupportedPolicy::Stub,
+                ) else {
+                    continue;
+                };
+                let plan = mtg_sim::plan::generate(
+                    &deck.id,
+                    &deck.name,
+                    &t.defs,
+                    &l.commanders,
+                    &l.library,
+                );
+                let defs = t.freeze();
+                used += 1;
+                let s = mtg_sim::search::collect_samples(
+                    defs,
+                    &l.commanders,
+                    &l.library,
+                    &plan,
+                    *games_per_deck,
+                    seed.wrapping_add(used as u64 * 1000),
+                );
+                // Every fifth deck is held out to measure the fit.
+                if used % 5 == 0 {
+                    test.extend(s);
+                } else {
+                    train.extend(s);
+                }
+                eprintln!(
+                    "{used}: {} ({} training samples, {} test samples)",
+                    c.name,
+                    train.len(),
+                    test.len()
+                );
+            }
+            let w = mtg_sim::ranker::train(&train, 6, 0.05, 0.01);
+            let (mse_tr, acc_tr, _) = mtg_sim::ranker::evaluate(&w, &train);
+            let (mse_te, acc_te, n_te) = mtg_sim::ranker::evaluate(&w, &test);
+            let zero = std::collections::BTreeMap::new();
+            let (mse0, _, _) = mtg_sim::ranker::evaluate(&zero, &test);
+            let notes = vec![
+                format!("{} training and {} test samples from {used} reference decks", train.len(), test.len()),
+                format!("training: mean squared error {mse_tr:.3}, sign accuracy {:.1}%", acc_tr * 100.0),
+                format!("test: mean squared error {mse_te:.3} (always-zero baseline {mse0:.3}), sign accuracy {:.1}% on {n_te} clear cases", acc_te * 100.0),
+            ];
+            for n in &notes {
+                println!("{n}");
+            }
+            let r = mtg_sim::ranker::Ranker {
+                version: "ranker-1".into(),
+                margin: 0.3,
+                weights: w,
+                notes,
+            };
+            let path = out
+                .clone()
+                .unwrap_or_else(|| mtg_cards::data_dir().join("ranker.json"));
+            std::fs::write(&path, serde_json::to_string_pretty(&r)?)?;
+            println!("{} weights -> {}", r.weights.len(), path.display());
+            let mut top: Vec<_> = r.weights.iter().collect();
+            top.sort_by(|a, b| b.1.abs().partial_cmp(&a.1.abs()).unwrap());
+            for (k, v) in top.iter().take(20) {
+                println!("  {v:+.3}  {k}");
             }
             Ok(())
         }

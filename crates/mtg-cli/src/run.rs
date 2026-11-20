@@ -184,6 +184,9 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
                 m.scenario.disruption = Some(mtg_sim::opponents::preset(p)?.0);
                 m.scenario_kind = "pod-scripted".into();
             }
+            if a.search {
+                m.plan.search.enabled = true;
+            }
             let stem = Path::new(&input)
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())

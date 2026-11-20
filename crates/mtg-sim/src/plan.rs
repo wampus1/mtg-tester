@@ -63,6 +63,37 @@ pub struct PlanProfile {
     /// Use learned knowledge (learned rules and learned phase values) if present.
     #[serde(default = "yes")]
     pub use_learned: bool,
+    /// Use the learned ranker (when to deviate from the heuristic's top play), if present.
+    #[serde(default = "yes")]
+    pub use_ranker: bool,
+    /// Look-ahead search on close calls (slow; off by default).
+    #[serde(default)]
+    pub search: SearchSettings,
+}
+
+/// Settings for look-ahead search on close calls.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SearchSettings {
+    pub enabled: bool,
+    /// Candidates whose heuristic score is within this margin of the best are searched.
+    pub margin: f64,
+    pub candidates: usize,
+    /// Determinized play-outs per candidate (the library is reshuffled each time).
+    pub determinizations: usize,
+    /// At most this many searched decisions per game.
+    pub max_per_game: usize,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        SearchSettings {
+            enabled: false,
+            margin: 6.0,
+            candidates: 4,
+            determinizations: 3,
+            max_per_game: 40,
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -289,5 +320,7 @@ pub fn generate(
         tag_brain_assist: 0.3,
         phase_weight: 1.0,
         use_learned: true,
+        use_ranker: true,
+        search: SearchSettings::default(),
     }
 }

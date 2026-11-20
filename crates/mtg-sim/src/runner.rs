@@ -48,11 +48,14 @@ pub fn play(
         let view = st.view_for(p);
         // Use the game's definitions: token definitions are appended at game start.
         let gdefs = st.defs.clone();
-        let choice = pilots[p as usize].choose(&PilotContext {
-            view: &view,
-            defs: &gdefs,
-            actions: &actions,
-        });
+        let choice = pilots[p as usize].choose_in(
+            &st,
+            &PilotContext {
+                view: &view,
+                defs: &gdefs,
+                actions: &actions,
+            },
+        );
         if let Some(r) = choice.reason.clone() {
             st.annotate(p, r);
         }

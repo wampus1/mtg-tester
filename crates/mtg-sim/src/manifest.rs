@@ -106,7 +106,15 @@ pub fn run(
         .into_par_iter()
         .map(|i| {
             let seed = m.game_seed(i);
-            let mut pilot = HeuristicPilot::new(m.plan.clone());
+            let mut pilot: Box<dyn crate::pilot::Pilot> = if m.plan.search.enabled {
+                Box::new(crate::search::SearchPilot::new(
+                    m.plan.clone(),
+                    seed,
+                    m.scenario.turn_limit,
+                ))
+            } else {
+                Box::new(HeuristicPilot::new(m.plan.clone()))
+            };
             let defs = defs.clone();
             let keep = keep_events_for.contains(&i);
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -117,7 +125,7 @@ pub fn run(
                     &loaded.commanders,
                     &loaded.library,
                     &m.scenario,
-                    &mut pilot,
+                    pilot.as_mut(),
                     keep,
                 )
             }));

@@ -233,11 +233,15 @@ pub fn play_game(
             samples.push(sample(&st, &actions));
         }
         let view = st.view_for(p);
-        let c = pilot.choose(&PilotContext {
-            view: &view,
-            defs: &st.defs.clone(),
-            actions: &actions,
-        });
+        let gdefs = st.defs.clone();
+        let c = pilot.choose_in(
+            &st,
+            &PilotContext {
+                view: &view,
+                defs: &gdefs,
+                actions: &actions,
+            },
+        );
         if let Some(r) = c.reason {
             st.annotate(p, r);
         }

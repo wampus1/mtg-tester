@@ -378,7 +378,7 @@ fn import_result(db: &mtg_cards::CardDb, text: &str) -> String {
     page(
         "Import deck",
         &format!(
-            "<h1>Resolution report</h1><p>Format {}, commander {}. {} main deck cards, {} unresolved. Saved as <code>{}</code>.</p><form method=post action='/run'><input type=hidden name=deck value='{}'><div class=row><label>Games <input name=games type=number value=1000 min=10 max=20000></label><label>Seed <input name=seed type=number value=1></label><label>Opponents <select name=preset><option value=''>goldfish (passive)</option><option>casual</option><option>mid</option><option>high</option><option>cedh</option></select></label><button class=primary>Run</button></div></form>\
+            "<h1>Resolution report</h1><p>Format {}, commander {}. {} main deck cards, {} unresolved. Saved as <code>{}</code>.</p><form method=post action='/run'><input type=hidden name=deck value='{}'><div class=row><label>Games <input name=games type=number value=1000 min=10 max=20000></label><label>Seed <input name=seed type=number value=1></label><label>Opponents <select name=preset><option value=''>goldfish (passive)</option><option>casual</option><option>mid</option><option>high</option><option>cedh</option></select></label><label><input type=checkbox name=search> Look-ahead search (stronger play, about 20x slower)</label><button class=primary>Run</button></div></form>\
              <h2>Validation: {}</h2><ul>{}</ul><h2>Lines</h2><table><tr><th class=num>Line</th><th>Status</th><th>Board</th><th>Input</th><th>Card</th><th>Note</th></tr>{}</table><h2>Fidelity</h2><pre>{}</pre>",
             esc(&rep.format_detected),
             esc(&rep.commander_detection),
@@ -492,6 +492,7 @@ pub fn serve_opts(snapshot: &Option<PathBuf>, addr: &str, runs: &Path, open: boo
                     preset,
                     policy: "stub".into(),
                     out: Some(out.clone()),
+                    search: form_field(&body, "search").is_some(),
                 };
                 match crate::run::run(snapshot, &args, true) {
                     Ok(()) => Response::from_string("").with_status_code(303).with_header(

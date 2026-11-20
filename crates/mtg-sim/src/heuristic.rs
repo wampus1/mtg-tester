@@ -50,6 +50,12 @@ pub struct HeuristicPilot {
     /// Decisions led by the tag brain (low understanding) vs. assisted.
     pub brain_led: u32,
     pub brain_assisted: u32,
+    /// Scores of the candidate plays of the last spell/ability decision: (action index, score).
+    pub last_scores: Vec<(usize, f64)>,
+    /// Learned ranker that decides when to deviate from the heuristic's top play.
+    ranker: Option<std::sync::Arc<crate::ranker::Ranker>>,
+    /// Decisions where the ranker overrode the heuristic.
+    pub ranker_overrides: u32,
 }
 
 static PW: std::sync::OnceLock<std::sync::Arc<crate::phase::PhaseWeights>> =
@@ -87,16 +93,24 @@ pub fn pilot_version() -> String {
     h.update(serde_json::to_vec(&kb.rules).unwrap_or_default());
     let learned = kb.rules.iter().filter(|r| r.source == "learned").count();
     format!(
-        "{PILOT_VERSION}+kb:{}({} rules, {} learned)+pw:{}",
+        "{PILOT_VERSION}+kb:{}({} rules, {} learned)+pw:{}+rk:{}",
         mtg_cards::scryfall::hex16(&h.finalize()),
         kb.rules.len(),
         learned,
-        phase_weights().fingerprint()
+        phase_weights().fingerprint(),
+        crate::ranker::Ranker::load_default()
+            .map(|r| r.fingerprint())
+            .unwrap_or("none".into())
     )
 }
 
 impl HeuristicPilot {
     pub fn new(plan: PlanProfile) -> Self {
+        let ranker = if plan.use_ranker {
+            crate::ranker::Ranker::load_default()
+        } else {
+            None
+        };
         let kb = if plan.use_learned {
             KB.get_or_init(|| std::sync::Arc::new(crate::tagbrain::KnowledgeBase::load_default()))
                 .clone()
@@ -117,6 +131,9 @@ impl HeuristicPilot {
             tag_cache: Default::default(),
             brain_led: 0,
             brain_assisted: 0,
+            last_scores: vec![],
+            ranker,
+            ranker_overrides: 0,
         }
     }
 
@@ -447,6 +464,7 @@ impl HeuristicPilot {
     }
 
     fn choose_impl(&mut self, ctx: &PilotContext) -> Choice {
+        self.last_scores.clear();
         let view = ctx.view;
         let defs = ctx.defs;
         let acts = ctx.actions;
@@ -913,8 +931,49 @@ impl HeuristicPilot {
                 }
                 _ => continue,
             };
+            self.last_scores.push((i, score as f64));
             if best.as_ref().map(|b| score > b.0).unwrap_or(true) {
                 best = Some((score, i, why));
+            }
+        }
+        // Learned ranker: deviate from the heuristic's top play when the model predicts a gain.
+        if let (Some(rk), Some((_, h, _))) = (self.ranker.clone(), best.as_ref()) {
+            let h = *h;
+            let pass = acts.iter().position(|a| *a == Action::PassPriority);
+            let mut cands: Vec<usize> = self.last_scores.iter().map(|x| x.0).collect();
+            if let Some(p) = pass {
+                cands.push(p);
+            }
+            let tagf = |i: u32| self.tags(defs, i);
+            let fh = crate::ranker::features(view, defs, &acts[h], &tagf);
+            let mut top = (rk.margin, h);
+            for &c in &cands {
+                if c == h {
+                    continue;
+                }
+                let fc = crate::ranker::features(view, defs, &acts[c], &tagf);
+                let gain = rk.predict_gain(&fc, &fh);
+                if gain > top.0 {
+                    top = (gain, c);
+                }
+            }
+            if top.1 != h {
+                self.ranker_overrides += 1;
+                let gain = top.0;
+                let i = top.1;
+                if acts[i] == Action::PassPriority {
+                    return Choice {
+                        index: i,
+                        reason: Some(format!(
+                            "pass (ranker: predicted {gain:+.2} turns over the heuristic's play)"
+                        )),
+                    };
+                }
+                best = Some((
+                    best.as_ref().unwrap().0,
+                    i,
+                    format!("ranker: predicted {gain:+.2} turns over the heuristic's play"),
+                ));
             }
         }
         if let Some((s, i, why)) = best {

@@ -22,6 +22,11 @@ pub trait Pilot: Send {
     fn name(&self) -> &'static str;
     fn version(&self) -> &'static str;
     fn choose(&mut self, ctx: &PilotContext) -> Choice;
+    /// Choose with access to the full game state (for search pilots, which simulate ahead on
+    /// determinized copies; hidden information is re-randomized before it is used).
+    fn choose_in(&mut self, _st: &mtg_engine::GameState, ctx: &PilotContext) -> Choice {
+        self.choose(ctx)
+    }
 }
 
 /// Uniformly random legal actions. Used for fuzzing; never for reported results.
