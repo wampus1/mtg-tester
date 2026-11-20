@@ -48,6 +48,11 @@ fn main() {
     for r in &recs {
         actions += r.actions;
         violations += r.invariant_violations.len();
+        if matches!(&r.result.outcome, GameOutcome::Draw { reason } if reason.contains("cap")) {
+            let tail: Vec<String> = r.action_log.iter().rev().take(6).map(|(p, a)| format!("{p}:{a:?}")).collect();
+            let acts: Vec<String> = r.events.iter().rev().filter_map(|e| if let EventKind::AbilityActivated { name, ability, .. } = &e.kind { Some(format!("{name}: {ability}")) } else { None }).take(3).collect();
+            eprintln!("cap seed {}: last actions {:?}; last abilities {:?}", r.seed, tail, acts);
+        }
         if !r.invariant_violations.is_empty() {
             eprintln!("seed {}: {:?}", r.seed, &r.invariant_violations[..r.invariant_violations.len().min(3)]);
         }

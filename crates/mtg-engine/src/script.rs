@@ -166,6 +166,13 @@ pub enum Effect {
     PutFromHandOnTop { n: u32 },
     /// "You may" wrapper.
     May { effects: Vec<Effect> },
+    /// Look at the top N cards, put up to `take` matching cards into your hand, the rest on the
+    /// bottom (or into the graveyard).
+    Dig { n: u32, take: u32, filter: Selector, rest_to_graveyard: bool },
+    /// Return N permanents you control matching the selector to their owner's hand (you choose).
+    ReturnChosen { filter: Selector, n: u32 },
+    /// Put N counters of a named kind on objects (charge, quest, ...).
+    AddNamedCounters { what: ObjRef, counter: String, n: Amount },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,12 +193,31 @@ pub enum TriggerEvent {
     EndStepYours,
     /// Draw step / "whenever you draw a card" not yet.
     LandfallYours,
+    /// At the beginning of each player's upkeep.
+    UpkeepEach,
+    /// At the beginning of combat on your turn.
+    BeginCombatYours,
+    /// A creature you control matching the selector deals combat damage to a player.
+    CombatDamageToPlayer(Selector),
+}
+
+/// A condition checked on the battlefield from the controller's point of view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Condition {
+    /// The number of permanents matching the selector is within [min, max].
+    Present { filter: Selector, min: u32, #[serde(default, skip_serializing_if = "Option::is_none")] max: Option<u32> },
+    /// It is the controller's turn.
+    YourTurn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerDef {
     pub event: TriggerEvent,
+    /// Intervening "if" clause: checked when the trigger event happens and on resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
     #[serde(default)]
     pub targets: Vec<TargetSpec>,
     pub effects: Vec<Effect>,
@@ -208,6 +234,12 @@ pub struct CostDef {
     pub discard_self: bool,
     /// Tap N untapped permanents you control matching the selector (not {T}).
     pub tap_others: Option<(u32, Selector)>,
+    /// Sacrifice N other permanents you control matching the selector.
+    pub sacrifice_other: Option<(u32, Selector)>,
+    /// Planeswalker loyalty cost: +N or -N loyalty counters (once per turn, sorcery speed).
+    pub loyalty: Option<i32>,
+    /// Discard N cards (any) as a cost.
+    pub discard_cards: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +324,9 @@ pub fn describe(e: &Effect) -> String {
         ReturnFromGraveyard { to, .. } => format!("return target card from graveyard to {to:?}"),
         PutFromHandOnTop { n } => format!("put {n} card(s) from hand on top"),
         May { effects } => format!("may: {}", effects.iter().map(describe).collect::<Vec<_>>().join(", ")),
+        Dig { n, take, .. } => format!("look at the top {n}, take up to {take}"),
+        ReturnChosen { n, .. } => format!("return {n} permanent(s) you control to hand"),
+        AddNamedCounters { what, counter, n } => format!("put {} {counter} counter(s) on {what:?}", amt(n)),
     }
 }
 
@@ -315,7 +350,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
         match e {
             Draw { who, .. } | Discard { who, .. } | GainLife { who, .. } | LoseLife { who, .. } | DamagePlayers { who, .. } | Sacrifice { who, .. } | Mill { who, .. } => pl(who, k),
             DamageTarget { target, .. } | CounterSpell { target } | ReturnFromGraveyard { target, .. } => *target += k,
-            Destroy { what } | Exile { what } | Bounce { what } | Tap { what } | Untap { what } | AddCounters { what, .. } | Pump { what, .. } => obj(what, k),
+            Destroy { what } | Exile { what } | Bounce { what } | Tap { what } | Untap { what } | AddCounters { what, .. } | Pump { what, .. } | AddNamedCounters { what, .. } => obj(what, k),
             May { effects } => offset_targets(effects, k),
             _ => {}
         }

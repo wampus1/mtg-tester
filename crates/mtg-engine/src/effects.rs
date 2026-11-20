@@ -256,6 +256,11 @@ impl GameState {
     // ---------- triggers ----------
 
     fn queue_trigger(&mut self, source: ObjectId, def: DefIdx, face: u8, controller: PlayerId, index: usize) {
+        if let Some(c) = &self.defs[def as usize].faces[face as usize].triggers[index].condition {
+            if !self.condition_holds(c, controller, self.try_obj(source).map(|_| source)) {
+                return;
+            }
+        }
         let text = self.defs[def as usize].faces[face as usize].triggers[index].text.clone();
         let name = self.defs[def as usize].name.clone();
         self.emit(EventKind::TriggerQueued { source, name, text });
@@ -336,7 +341,15 @@ impl GameState {
     }
 
     pub(crate) fn on_combat_damage_to_player(&mut self, source: ObjectId) {
-        self.scan_triggers(|_, src, ev| matches!(ev, TriggerEvent::CombatDamageToPlayerSelf) && src == source);
+        if self.try_obj(source).is_none() {
+            return;
+        }
+        let sc = self.obj(source).controller;
+        self.scan_triggers(|st, src, ev| match ev {
+            TriggerEvent::CombatDamageToPlayerSelf => src == source,
+            TriggerEvent::CombatDamageToPlayer(sel) => st.obj(src).controller == sc && st.matches(sel, sc, Some(src), source),
+            _ => false,
+        });
     }
 
     pub(crate) fn on_step(&mut self, step: Step) {
@@ -344,6 +357,8 @@ impl GameState {
         self.scan_triggers(|st, src, ev| match ev {
             TriggerEvent::UpkeepYours => step == Step::Upkeep && st.obj(src).controller == ap,
             TriggerEvent::EndStepYours => step == Step::End && st.obj(src).controller == ap,
+            TriggerEvent::UpkeepEach => step == Step::Upkeep,
+            TriggerEvent::BeginCombatYours => step == Step::BeginCombat && st.obj(src).controller == ap,
             _ => false,
         });
     }
@@ -390,6 +405,15 @@ impl GameState {
 
     // ---------- resolution ----------
 
+    /// Where a spell goes when it leaves the stack: exile if it was cast with flashback.
+    pub(crate) fn spell_exit_zone(&self, spell: ObjectId) -> Zone {
+        let o = self.obj(spell);
+        match o.cast_from {
+            Some(Zone::Graveyard(_)) => Zone::Exile,
+            _ => Zone::Graveyard(o.owner),
+        }
+    }
+
     pub(crate) fn begin_resolution(&mut self, source: ObjectId, def: DefIdx, controller: PlayerId, specs: &[TargetSpec], targets: Vec<Target>, x: u32, effects: Vec<Effect>, spell: Option<ObjectId>) {
         // Rule 608.2b: check targets; if all are illegal, the spell/ability doesn't resolve.
         let src = self.try_obj(source).map(|_| source);
@@ -409,8 +433,8 @@ impl GameState {
             let name = self.defs[def as usize].name.clone();
             self.emit(EventKind::Fizzle { card: source, name });
             if let Some(sp) = spell {
-                let owner = self.obj(sp).owner;
-                self.move_to(sp, Zone::Graveyard(owner), false);
+                let z = self.spell_exit_zone(sp);
+                self.move_to(sp, z, false);
             }
             return;
         }
@@ -472,8 +496,8 @@ impl GameState {
             let Some((e, bound)) = r.queue.pop() else {
                 if let Some(sp) = r.spell {
                     if self.try_obj(sp).map(|o| o.zone == Zone::Stack).unwrap_or(false) {
-                        let owner = self.obj(sp).owner;
-                        self.move_to(sp, Zone::Graveyard(owner), false);
+                        let z = self.spell_exit_zone(sp);
+                        self.move_to(sp, z, false);
                     }
                 }
                 return;
@@ -603,8 +627,8 @@ impl GameState {
             Effect::CounterSpell { target } => {
                 if let Some(Target::Object(o)) = r.targets.get(target as usize).copied() {
                     if self.try_obj(o).map(|x| x.zone == Zone::Stack).unwrap_or(false) {
-                        let owner = self.obj(o).owner;
-                        self.move_to(o, Zone::Graveyard(owner), false);
+                        let z = self.spell_exit_zone(o);
+                        self.move_to(o, z, false);
                     }
                 }
             }
@@ -695,6 +719,24 @@ impl GameState {
                 let hand = self.hand(p).to_vec();
                 self.choose(r, p, "put cards from hand on top of library", hand, n, n, Awaiting::PutOnTop { player: p });
             }
+            Effect::Dig { n, take, filter, rest_to_graveyard } => {
+                let p = r.controller;
+                let cards: Vec<ObjectId> = self.library(p).iter().copied().take(n as usize).collect();
+                let opts: Vec<ObjectId> = cards.iter().copied().filter(|&c| self.matches(&filter, p, None, c)).collect();
+                self.choose(r, p, "dig: pick cards to put into your hand", opts, 0, take, Awaiting::Dig { player: p, cards, rest_to_graveyard });
+            }
+            Effect::ReturnChosen { filter, n } => {
+                let p = r.controller;
+                let opts: Vec<ObjectId> = self.battlefield_of(p).filter(|&id| self.matches(&filter, p, Some(r.source), id)).collect();
+                self.choose(r, p, "return to hand", opts, n, n, Awaiting::ReturnToHand { player: p });
+            }
+            Effect::AddNamedCounters { what, counter, n } => {
+                let n = self.amount(&n, r);
+                let kind = CounterKind::Other((crate::rng::fnv1a64(&counter) & 0xffff) as u16);
+                for o in self.objects_of(&what, r) {
+                    *self.obj_mut(o).counters.entry(kind).or_insert(0) += n;
+                }
+            }
             Effect::May { effects } => {
                 r.awaiting = Some(Awaiting::May { effects });
                 self.pending = Pending::YesNo { player: r.controller, prompt: "optional effect".into() };
@@ -781,6 +823,26 @@ impl GameState {
                         self.obj_mut(n).tapped = true;
                     }
                     self.on_enter(n);
+                }
+            }
+            Some(Awaiting::Dig { player, cards, rest_to_graveyard }) => {
+                for c in &cards {
+                    if picked.contains(c) {
+                        self.move_to(*c, Zone::Hand(player), false);
+                    } else if rest_to_graveyard {
+                        self.move_to(*c, Zone::Graveyard(player), false);
+                    } else {
+                        let lib = &mut self.zones.library[player as usize];
+                        lib.retain(|x| x != c);
+                        lib.push(*c);
+                    }
+                }
+            }
+            Some(Awaiting::ReturnToHand { player }) => {
+                for c in picked {
+                    let owner = self.obj(c).owner;
+                    let _ = player;
+                    self.move_to(c, Zone::Hand(owner), false);
                 }
             }
             Some(Awaiting::May { .. }) | None => {}

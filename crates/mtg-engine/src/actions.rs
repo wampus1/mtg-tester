@@ -24,6 +24,14 @@ pub enum Action {
     Concede,
 }
 
+/// Concrete choices for paying an ability's non-mana costs.
+#[derive(Debug, Clone, Default)]
+pub struct CostPlan {
+    pub taps: Vec<ObjectId>,
+    pub sacs: Vec<ObjectId>,
+    pub discards: Vec<ObjectId>,
+}
+
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum ActionError {
     #[error("game is over")]
@@ -64,13 +72,50 @@ impl GameState {
         };
         // Abilities granted by other permanents: "Tap an untapped artifact you control: Add {U}."
         let mut granted: Vec<(ObjectId, crate::behavior::ManaAbilityDef)> = vec![];
+        // Static grants: "Lands you control have '{T}: Add one mana of any color.'"
+        let mut static_grants: Vec<(ObjectId, crate::script::Selector, crate::behavior::ManaAbilityDef)> = vec![];
         for id in self.battlefield_of(p) {
             for m in &self.face_of(id).mana_abilities {
                 if let Some((1, _)) = &m.tap_others {
                     granted.push((id, m.clone()));
                 }
             }
+            for st in &self.face_of(id).statics {
+                if let crate::behavior::StaticDef::GrantMana { filter, ability } = st {
+                    static_grants.push((id, filter.clone(), ability.clone()));
+                }
+            }
         }
+        // Color scarcity: demand from pips in hand and command zone vs. sources on the battlefield.
+        // Using a scarce color for generic mana is penalized, so colors stay available.
+        let mut demand = [0f64; 5];
+        let mut supply = [0f64; 5];
+        for &c in self.hand(p).iter().chain(self.zones.command.iter().filter(|&&c| self.obj(c).owner == p)) {
+            let mc = &self.face_of(c).mana_cost;
+            for col in mtg_cards::Color::ALL {
+                demand[col as usize] += mc.pips(col) as f64;
+            }
+        }
+        for id in self.battlefield_of(p) {
+            for m in &self.face_of(id).mana_abilities {
+                if let Some((slots, _)) = prod_slots(&m.prod) {
+                    for col in mtg_cards::Color::ALL {
+                        if slots.iter().any(|sl| sl.choices.contains(ManaType::from_color(col))) {
+                            supply[col as usize] += 1.0;
+                        }
+                    }
+                }
+            }
+        }
+        let scarcity = |slots: &[OutputSlot]| -> f64 {
+            let mut best = 0.0f64;
+            for col in mtg_cards::Color::ALL {
+                if slots.iter().any(|sl| sl.choices.contains(ManaType::from_color(col))) && demand[col as usize] > 0.0 {
+                    best = best.max(demand[col as usize] / supply[col as usize].max(1.0));
+                }
+            }
+            0.2 * best.min(3.0)
+        };
         for id in self.battlefield_of(p).collect::<Vec<_>>() {
             if exclude.contains(&id) {
                 continue;
@@ -93,8 +138,18 @@ impl GameState {
                 }
                 let flex: u32 = slots.iter().map(|s: &OutputSlot| s.choices.count()).max().unwrap_or(1);
                 let sac_harm = if m.sacrifice { 2.0 } else { 0.0 };
-                options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 + sac_harm });
+                let sc = scarcity(&slots);
+                options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 + sac_harm + sc });
                 om.push((m.sacrifice, m.tap));
+            }
+            for (gsrc, sel, m) in &static_grants {
+                if self.matches(sel, p, Some(*gsrc), id) && !(m.tap && (o.tapped || (creature && self.summoning_sick(id)))) {
+                    if let Some((slots, same)) = prod_slots(&m.prod) {
+                        let flex: u32 = slots.iter().map(|s: &OutputSlot| s.choices.count()).max().unwrap_or(1);
+                        options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 });
+                        om.push((m.sacrifice, m.tap));
+                    }
+                }
             }
             if !o.tapped {
                 for (gsrc, m) in &granted {
@@ -202,7 +257,11 @@ impl GameState {
     pub fn spell_cost(&self, _p: PlayerId, card: ObjectId, face: u8, x: u32) -> ManaCost {
         let o = self.obj(card);
         let d = &self.defs[o.def as usize];
-        let mut cost = self.apply_cost_reductions(o.controller, card, face, d.faces[face as usize].mana_cost.with_x(x));
+        let base = match (o.zone, &d.faces[face as usize].flashback) {
+            (Zone::Graveyard(_), Some(fb)) => fb.with_x(x),
+            _ => d.faces[face as usize].mana_cost.with_x(x),
+        };
+        let mut cost = self.apply_cost_reductions(o.controller, card, face, base);
         if o.zone == Zone::Command {
             if let Some((owner, idx)) = o.commander {
                 cost = cost.plus_generic(2 * self.player(owner).commander_casts[idx as usize]);
@@ -242,6 +301,8 @@ impl GameState {
     fn cast_actions(&self, p: PlayerId, out: &mut Vec<Action>) {
         let mut candidates: Vec<ObjectId> = self.hand(p).to_vec();
         candidates.extend(self.zones.command.iter().copied().filter(|&c| self.obj(c).owner == p && self.obj(c).commander.is_some()));
+        // Flashback: cast from your graveyard.
+        candidates.extend(self.zones.graveyard[p as usize].iter().copied().filter(|&c| self.face_of(c).flashback.is_some()));
         let sorcery_ok = self.can_sorcery_speed(p);
         let avail = self.mana_available(p);
         for card in candidates {
@@ -321,8 +382,10 @@ impl GameState {
         }
     }
 
-    /// Can the non-mana costs of an ability be paid now? Returns permanents to tap for `tap_others`.
-    pub(crate) fn ability_costs_ok(&self, p: PlayerId, src: ObjectId, a: &crate::script::AbilityDef) -> Option<Vec<ObjectId>> {
+    /// Can the non-mana costs of an ability be paid now? Returns the permanents to tap and
+    /// sacrifice and the cards to discard. Choices of which permanents/cards pay a cost are made
+    /// by a fixed rule (least valuable first); compiled cards with such costs are tier B.
+    pub(crate) fn ability_costs_ok(&self, p: PlayerId, src: ObjectId, a: &crate::script::AbilityDef) -> Option<CostPlan> {
         let o = self.obj(src);
         if a.cost.tap && (o.tapped || (self.is_creature(src) && self.summoning_sick(src))) {
             return None;
@@ -330,24 +393,54 @@ impl GameState {
         if a.cost.pay_life > 0 && self.player(p).life < a.cost.pay_life as i32 {
             return None;
         }
-        let mut taps = vec![];
+        if let Some(l) = a.cost.loyalty {
+            if o.zone != Zone::Battlefield || o.loyalty_turn == self.turn.number || !self.can_sorcery_speed(p) {
+                return None;
+            }
+            let cur = *o.counters.get(&CounterKind::Loyalty).unwrap_or(&0);
+            if cur + l < 0 {
+                return None;
+            }
+        }
+        let value = |id: ObjectId| -> (bool, u32, i32, ObjectId) {
+            let f = self.face_of(id);
+            (!self.obj(id).is_token, f.mana_cost.mana_value(), if f.type_line.has(CardType::Creature) { self.chars(id).power } else { 0 }, id)
+        };
+        let mut plan = CostPlan::default();
         if let Some((n, sel)) = &a.cost.tap_others {
             let mut cands: Vec<ObjectId> = self.battlefield_of(p).filter(|&id| id != src && !self.obj(id).tapped && self.matches(sel, p, Some(src), id)).collect();
-            // Prefer permanents without mana abilities.
             cands.sort_by_key(|&id| (!self.face_of(id).mana_abilities.is_empty(), id));
             if cands.len() < *n as usize {
                 return None;
             }
-            taps = cands[..*n as usize].to_vec();
+            plan.taps = cands[..*n as usize].to_vec();
+        }
+        if let Some((n, sel)) = &a.cost.sacrifice_other {
+            let mut cands: Vec<ObjectId> = self.battlefield_of(p).filter(|&id| id != src && self.matches(sel, p, Some(src), id) && self.obj(id).commander.is_none()).collect();
+            cands.sort_by_key(|&id| value(id));
+            if cands.len() < *n as usize {
+                return None;
+            }
+            plan.sacs = cands[..*n as usize].to_vec();
+        }
+        if a.cost.discard_cards > 0 {
+            let mut cands: Vec<ObjectId> = self.hand(p).iter().copied().filter(|&c| c != src).collect();
+            // Discard the most expensive card first (least likely to be cast soon).
+            cands.sort_by_key(|&c| (std::cmp::Reverse(self.face_of(c).mana_cost.mana_value()), c));
+            if cands.len() < a.cost.discard_cards as usize {
+                return None;
+            }
+            plan.discards = cands[..a.cost.discard_cards as usize].to_vec();
         }
         if let Some(m) = &a.cost.mana {
-            let mut excl = taps.clone();
+            let mut excl = plan.taps.clone();
+            excl.extend(plan.sacs.iter().copied());
             if a.cost.tap || a.cost.sacrifice_self {
                 excl.push(src);
             }
             self.find_payment_excluding(p, m, &excl)?;
         }
-        Some(taps)
+        Some(plan)
     }
 
     fn activate_actions(&self, p: PlayerId, out: &mut Vec<Action>) {
@@ -559,9 +652,11 @@ impl GameState {
                         self.zones.stack.push(StackItem::Ability(AbilityOnStack { source, controller: p, kind: AbilityKind::Equip, targets }));
                     }
                     ActivatedDef::Ability(ab) => {
-                        let taps = self.ability_costs_ok(p, source, &ab).expect("legal ability must be payable");
+                        let plan = self.ability_costs_ok(p, source, &ab).expect("legal ability must be payable");
+                        let taps = plan.taps.clone();
                         let (def, face) = (self.obj(source).def, self.obj(source).face);
                         let mut excl = taps.clone();
+                        excl.extend(plan.sacs.iter().copied());
                         if ab.cost.tap || ab.cost.sacrifice_self {
                             excl.push(source);
                         }
@@ -577,6 +672,21 @@ impl GameState {
                         }
                         if ab.cost.pay_life > 0 {
                             self.change_life(p, -(ab.cost.pay_life as i32), "paid life");
+                        }
+                        if let Some(l) = ab.cost.loyalty {
+                            let turn = self.turn.number;
+                            let o = self.obj_mut(source);
+                            *o.counters.entry(CounterKind::Loyalty).or_insert(0) += l;
+                            o.loyalty_turn = turn;
+                        }
+                        for sac in plan.sacs {
+                            let owner = self.obj(sac).owner;
+                            self.move_to(sac, Zone::Graveyard(owner), false);
+                        }
+                        for dc in plan.discards {
+                            let name = self.name(dc);
+                            self.move_to(dc, Zone::Graveyard(p), false);
+                            self.emit(EventKind::Discard { player: p, card: dc, name });
                         }
                         let name = self.name(source);
                         self.emit(EventKind::AbilityActivated { player: p, source, name, ability: ab.text.clone() });
@@ -763,7 +873,8 @@ impl GameState {
                         }
                         None => {
                             // Stubbed spell: no effect.
-                            self.move_to(id, Zone::Graveyard(o.owner), false);
+                            let z = self.spell_exit_zone(id);
+                            self.move_to(id, z, false);
                         }
                     }
                 }
@@ -773,6 +884,12 @@ impl GameState {
                 match ab.kind {
                     AbilityKind::Triggered { def, face, index } => {
                         let t = self.defs[def as usize].faces[face as usize].triggers[index as usize].clone();
+                        if let Some(c) = &t.condition {
+                            let src = self.try_obj(ab.source).map(|_| ab.source);
+                            if !self.condition_holds(c, ab.controller, src) {
+                                return; // intervening "if" no longer true: does nothing
+                            }
+                        }
                         self.begin_resolution(ab.source, def, ab.controller, &t.targets, ab.targets.clone(), 0, t.effects, None);
                         self.continue_resolution();
                     }

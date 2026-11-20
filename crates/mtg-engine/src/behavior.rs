@@ -156,6 +156,12 @@ pub enum StaticDef {
     Attached { power: i32, toughness: i32, keywords: KeywordSet },
     /// Bonus to every permanent matching a filter.
     Anthem { filter: Filter, power: i32, toughness: i32, keywords: KeywordSet },
+    /// A static that applies only while a condition holds ("as long as ...").
+    Conditional { condition: crate::script::Condition, inner: Box<StaticDef> },
+    /// Permanents you control matching the selector have an extra mana ability.
+    GrantMana { filter: crate::script::Selector, ability: ManaAbilityDef },
+    /// You have no maximum hand size.
+    NoMaxHandSize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,6 +217,9 @@ pub struct FaceDef {
     pub etb_plus_counters: i32,
     #[serde(default)]
     pub must_attack: bool,
+    /// Flashback cost: may be cast from the graveyard for this cost, then exiled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flashback: Option<ManaCost>,
     pub lines: Vec<LineReport>,
 }
 
@@ -487,6 +496,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         pump_per: None,
         etb_plus_counters: 0,
         must_attack: false,
+        flashback: None,
         lines: vec![],
     };
     let (p, pok) = parse_pt(&f.power);
@@ -589,6 +599,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
                         Parsed::SelfPumpPer(sel) => fd.pump_per = Some(sel),
                         Parsed::EtbCounters(n) => fd.etb_plus_counters += n,
                         Parsed::MustAttack => fd.must_attack = true,
+                        Parsed::Flashback(c) => fd.flashback = Some(c),
                     }
                 }
                 st

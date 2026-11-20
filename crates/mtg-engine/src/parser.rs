@@ -541,6 +541,7 @@ pub enum Parsed {
     SelfPumpPer(Selector),
     EtbCounters(i32),
     MustAttack,
+    Flashback(ManaCost),
     NoOp,
 }
 
@@ -670,6 +671,7 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
         }
         "prowess" => {
             return Some(vec![Parsed::Trigger(TriggerDef {
+                condition: None,
                 event: TriggerEvent::YouCast(Selector { not_types: vec![CardType::Creature], ..Default::default() }),
                 targets: vec![],
                 effects: vec![Effect::Pump { what: ObjRef::This, power: 1, toughness: 1, keywords: vec![] }],
@@ -677,6 +679,10 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
             })])
         }
         _ => {}
+    }
+    re!(FLASHBACK, r"^flashback (\{[^ ]+)$");
+    if let Some(c) = FLASHBACK.captures(l) {
+        return Some(vec![Parsed::Flashback(ManaCost::parse(&c[1].to_ascii_uppercase()).ok()?)]);
     }
     // Cycling {N}: activated from hand.
     re!(CYCLING, r"^cycling (\{[^ ]+)$");
@@ -732,7 +738,7 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
             if optional_wrap {
                 effs = vec![Effect::May { effects: effs }];
             }
-            return Some(vec![Parsed::Trigger(TriggerDef { event: ev, targets, effects: effs, text: l.into() })]);
+            return Some(vec![Parsed::Trigger(TriggerDef { condition: None, event: ev, targets, effects: effs, text: l.into() })]);
         }
         return None;
     }

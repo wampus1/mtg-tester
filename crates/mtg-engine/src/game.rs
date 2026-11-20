@@ -134,6 +134,7 @@ impl GameState {
                 targets: vec![],
                 cast_from: None,
                 mode: 0,
+                loyalty_turn: 0,
             },
         );
         id
@@ -182,10 +183,10 @@ impl GameState {
         if o.zone != Zone::Stack {
             return false;
         }
-        let owner = o.owner;
         let name = self.name(spell);
         self.emit(EventKind::External { actor, action: "counter".into(), target: name });
-        self.move_to(spell, Zone::Graveyard(owner), false);
+        let z = self.spell_exit_zone(spell);
+        self.move_to(spell, z, false);
         true
     }
 
@@ -543,7 +544,8 @@ impl GameState {
             Step::Cleanup => {
                 let hand = self.hand(ap).len() as u32;
                 let max = self.player(ap).max_hand_size;
-                if hand > max {
+                let unlimited = self.battlefield_of(ap).any(|id| self.face_of(id).statics.iter().any(|s| matches!(s, crate::behavior::StaticDef::NoMaxHandSize)));
+                if hand > max && !unlimited {
                     self.pending = Pending::Discard { player: ap, remaining: hand - max };
                 }
                 for id in self.zones.battlefield.clone() {

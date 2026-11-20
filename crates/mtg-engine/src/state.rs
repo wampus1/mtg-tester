@@ -134,6 +134,9 @@ pub struct GameObject {
     pub cast_from: Option<Zone>,
     #[serde(default)]
     pub mode: u8,
+    /// Turn number in which a loyalty ability of this permanent was last activated.
+    #[serde(default)]
+    pub loyalty_turn: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -304,6 +307,8 @@ pub enum Awaiting {
     Scry { player: PlayerId, cards: Vec<ObjectId> },
     Surveil { player: PlayerId, cards: Vec<ObjectId> },
     LandFromHand { player: PlayerId, tapped: bool },
+    Dig { player: PlayerId, cards: Vec<ObjectId>, rest_to_graveyard: bool },
+    ReturnToHand { player: PlayerId },
     May { effects: Vec<crate::script::Effect> },
 }
 

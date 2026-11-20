@@ -26,6 +26,40 @@ impl GameState {
         f.subtypes.iter().all(|s| tf.type_line.has_sub(s) || (changeling && tf.type_line.has(CardType::Creature)))
     }
 
+    fn apply_static(&self, st: &StaticDef, s: ObjectId, id: ObjectId, c: &mut Chars, pt_mods: &mut Vec<(i32, i32)>) {
+        match st {
+            StaticDef::Attached { power, toughness, keywords } => {
+                if self.obj(s).attached_to == Some(id) {
+                    c.keywords = c.keywords.union(*keywords);
+                    pt_mods.push((*power, *toughness));
+                }
+            }
+            StaticDef::Anthem { filter, power, toughness, keywords } => {
+                if self.filter_matches(filter, s, id) {
+                    c.keywords = c.keywords.union(*keywords);
+                    pt_mods.push((*power, *toughness));
+                }
+            }
+            StaticDef::Conditional { condition, inner } => {
+                if self.condition_holds(condition, self.obj(s).controller, Some(s)) {
+                    self.apply_static(inner, s, id, c, pt_mods);
+                }
+            }
+            StaticDef::GrantMana { .. } | StaticDef::NoMaxHandSize => {}
+        }
+    }
+
+    /// Evaluate a condition from `me`'s point of view (printed types; no layer recursion).
+    pub fn condition_holds(&self, cond: &crate::script::Condition, me: PlayerId, src: Option<ObjectId>) -> bool {
+        match cond {
+            crate::script::Condition::Present { filter, min, max } => {
+                let n = self.count_matching(filter, me, src) as u32;
+                n >= *min && max.map(|m| n <= m).unwrap_or(true)
+            }
+            crate::script::Condition::YourTurn => self.turn.active == me,
+        }
+    }
+
     /// Permanents with static abilities, sorted by timestamp.
     pub fn static_sources(&self) -> Vec<ObjectId> {
         if let Some((v, list)) = self.static_cache.borrow().as_ref() {
@@ -72,20 +106,7 @@ impl GameState {
         let mut pt_mods: Vec<(i32, i32)> = vec![];
         for s in srcs {
             for st in &self.face_of(s).statics {
-                match st {
-                    StaticDef::Attached { power, toughness, keywords } => {
-                        if self.obj(s).attached_to == Some(id) {
-                            c.keywords = c.keywords.union(*keywords);
-                            pt_mods.push((*power, *toughness));
-                        }
-                    }
-                    StaticDef::Anthem { filter, power, toughness, keywords } => {
-                        if self.filter_matches(filter, s, id) {
-                            c.keywords = c.keywords.union(*keywords);
-                            pt_mods.push((*power, *toughness));
-                        }
-                    }
-                }
+                self.apply_static(st, s, id, &mut c, &mut pt_mods);
             }
         }
         for e in self.eot_pumps.iter().filter(|e| e.object == id) {
