@@ -1439,6 +1439,43 @@ impl GameState {
                     }
                 }
             }
+            Effect::GainControl {
+                what,
+                until_eot,
+                untap,
+                haste,
+            } => {
+                let me = r.controller;
+                let turn = self.turn.number;
+                for o in self.objects_of(&what, r) {
+                    if self.obj(o).zone != Zone::Battlefield {
+                        continue;
+                    }
+                    let prev = self.obj(o).controller;
+                    if prev != me {
+                        if until_eot {
+                            self.control_until_eot.push((o, prev));
+                        }
+                        let ob = self.obj_mut(o);
+                        ob.controller = me;
+                        ob.controlled_since = turn;
+                    }
+                    if untap {
+                        self.obj_mut(o).tapped = false;
+                    }
+                    if haste {
+                        let mut ks = KeywordSet::default();
+                        ks.insert(Keyword::Haste);
+                        self.eot_pumps.push(EotPump {
+                            object: o,
+                            power: 0,
+                            toughness: 0,
+                            keywords: ks,
+                        });
+                    }
+                }
+                self.bf_version += 1;
+            }
             Effect::Proliferate => {
                 let me = r.controller;
                 for id in self.zones.battlefield.clone() {

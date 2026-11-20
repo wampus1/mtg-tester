@@ -51,6 +51,7 @@ impl GameState {
             animations: vec![],
             temp_effects: vec![],
             at_end_step: vec![],
+            control_until_eot: vec![],
             playable_exile: vec![],
             token_defs: BTreeMap::new(),
             bf_version: 0,
@@ -786,6 +787,21 @@ impl GameState {
                     o.regen_shields = 0;
                 }
                 self.eot_pumps.clear();
+                if !self.control_until_eot.is_empty() {
+                    let turn = self.turn.number;
+                    for (id, prev) in std::mem::take(&mut self.control_until_eot) {
+                        if self
+                            .try_obj(id)
+                            .map(|o| o.zone == Zone::Battlefield)
+                            .unwrap_or(false)
+                        {
+                            let o = self.obj_mut(id);
+                            o.controller = prev;
+                            o.controlled_since = turn;
+                        }
+                    }
+                    self.bf_version += 1;
+                }
                 if !self.playable_exile.is_empty() {
                     // Permissions end: "this turn" at this cleanup; "until the end of your next
                     // turn" at the cleanup of that player's next turn; others while exiled.

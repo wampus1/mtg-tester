@@ -268,6 +268,16 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Gain control of objects (until end of turn, or permanently); optionally untap them and
+    /// give them haste until end of turn.
+    GainControl {
+        what: ObjRef,
+        until_eot: bool,
+        #[serde(default)]
+        untap: bool,
+        #[serde(default)]
+        haste: bool,
+    },
     /// Exile the top N cards of your library; you may play them: duration 0 = this turn,
     /// 1 = until the end of your next turn, 2 = while they stay exiled, 3 = no play permission.
     ImpulseExile {
@@ -837,6 +847,12 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        GainControl {
+            what, until_eot, ..
+        } => format!(
+            "gain control of {what:?}{}",
+            if *until_eot { " until end of turn" } else { "" }
+        ),
         ImpulseExile { n, duration } => format!(
             "exile the top {} card(s){}",
             amt(n),
@@ -939,6 +955,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Animate { what, .. }
             | Regenerate { what }
             | CopyToken { what, .. }
+            | GainControl { what, .. }
             | AddNamedCounters { what, .. } => obj(what, k),
             PumpBy {
                 what,

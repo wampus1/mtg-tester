@@ -50,6 +50,26 @@ fn main() {
             Ok("learned") => off.plan.use_learned = false,
             Ok("ranker") => off.plan.use_ranker = false,
             Ok("search") => m.plan.search.enabled = true,
+            Ok("tune") => {
+                let mut t2 = mtg_sim::decks::DefTable::with_forge(forge.clone());
+                let l2 = mtg_sim::decks::load_deck(
+                    &db,
+                    &m.deck,
+                    &mut t2,
+                    mtg_sim::decks::UnsupportedPolicy::Stub,
+                )
+                .unwrap();
+                let (r, msg) = mtg_sim::search::tune_ranker(
+                    t2.freeze(),
+                    &l2.commanders,
+                    &l2.library,
+                    &m.plan,
+                    60,
+                    4242,
+                );
+                eprintln!("{msg}");
+                m.plan.ranker = r;
+            }
             Ok("all") => {
                 off.plan.tag_brain = false;
                 off.plan.phase_weight = 0.0;

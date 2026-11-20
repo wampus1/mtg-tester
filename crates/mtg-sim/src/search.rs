@@ -187,3 +187,66 @@ pub fn collect_samples(
         .collect();
     per.into_iter().flatten().collect()
 }
+
+/// Tune a ranker on one deck: search-label `games` games (seeds disjoint from normal runs),
+/// train on 80% of the games and keep the ranker only if it beats predicting zero on the
+/// other 20%. Returns the ranker and a one-line summary.
+pub fn tune_ranker(
+    defs: std::sync::Arc<Vec<mtg_engine::CardDef>>,
+    commanders: &[u32],
+    library: &[u32],
+    plan: &PlanProfile,
+    games: usize,
+    seed: u64,
+) -> (Option<crate::ranker::Ranker>, String) {
+    let ntr = (games * 4 / 5).max(1);
+    let tr = collect_samples(defs.clone(), commanders, library, plan, ntr, seed ^ 0x7a11);
+    let te = collect_samples(defs, commanders, library, plan, games - ntr, seed ^ 0x7e57);
+    let w = crate::ranker::train(&tr, 12, 0.05, 1.0);
+    let (z, _, _) = crate::ranker::evaluate(&Default::default(), &te);
+    let (m, acc, n) = crate::ranker::evaluate(&w, &te);
+    let summary = format!(
+        "deck ranker: {} training / {} held-out decisions; held-out error {m:.3} vs {z:.3} for no change; direction right {:.0}% of {n} clear cases",
+        tr.len(),
+        te.len(),
+        acc * 100.0
+    );
+    // Margin: the threshold at which following the ranker gained the most turns on held-out data.
+    let probe = crate::ranker::Ranker {
+        version: String::new(),
+        margin: 0.0,
+        weights: w.clone(),
+        notes: vec![],
+    };
+    let mut best_t = (0.0f64, f64::INFINITY);
+    for t in [0.0, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3] {
+        let gain: f64 = te
+            .iter()
+            .filter(|x| probe.predict_gain(&x.fc, &x.fh) > t)
+            .map(|x| x.gain)
+            .sum();
+        if gain > best_t.0 {
+            best_t = (gain, t);
+        }
+    }
+    if m < z * 0.95 && acc > 0.6 && best_t.1.is_finite() {
+        let summary = format!(
+            "{summary}; margin {:.2} turns (held-out gain {:+.1} turns over {} decisions)",
+            best_t.1,
+            best_t.0,
+            te.len()
+        );
+        let r = crate::ranker::Ranker {
+            version: "deck-ranker-1".into(),
+            margin: best_t.1,
+            weights: w,
+            notes: vec![summary.clone()],
+        };
+        (Some(r), format!("{summary} -> used"))
+    } else {
+        (
+            None,
+            format!("{summary} -> not used (does not beat no change)"),
+        )
+    }
+}

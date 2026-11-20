@@ -13,7 +13,7 @@ use mtg_engine::Action;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ranker {
     pub version: String,
     /// Minimum predicted gain (turns) to deviate from the heuristic.

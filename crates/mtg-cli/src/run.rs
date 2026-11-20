@@ -187,6 +187,21 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
             if a.search {
                 m.plan.search.enabled = true;
             }
+            if a.tune {
+                let mut t = mtg_sim::decks::DefTable::with_forge(mtg_sim::scripts::default_forge());
+                let l = mtg_sim::decks::load_deck(&db, &m.deck, &mut t, m.policy)?;
+                eprintln!("tuning a ranker on this deck (60 look-ahead games)...");
+                let (r, msg) = mtg_sim::search::tune_ranker(
+                    t.freeze(),
+                    &l.commanders,
+                    &l.library,
+                    &m.plan,
+                    60,
+                    m.master_seed ^ 0x5eed,
+                );
+                eprintln!("{msg}");
+                m.plan.ranker = r;
+            }
             let stem = Path::new(&input)
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())

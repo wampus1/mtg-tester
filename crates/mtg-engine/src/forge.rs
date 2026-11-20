@@ -985,6 +985,36 @@ impl<'a> Tx<'a> {
                     at_eot,
                 });
             }
+            "GainControl" => {
+                allow!("LoseControl", "Untap", "AddKWs", "NewController");
+                if p.get("NewController").map(|s| s != "You").unwrap_or(false) {
+                    fail("control given to another player");
+                    return None;
+                }
+                let until_eot = match p.get("LoseControl").map(|s| s.as_str()) {
+                    None => false,
+                    Some("EOT") => true,
+                    Some(l) => {
+                        fail(format!("LoseControl {l}"));
+                        return None;
+                    }
+                };
+                let haste = match p.get("AddKWs").map(|s| s.as_str()) {
+                    None => false,
+                    Some("Haste") => true,
+                    Some(k) => {
+                        fail(format!("GainControl keywords {k}"));
+                        return None;
+                    }
+                };
+                tgt = self.add_target(&p)?;
+                out.push(Effect::GainControl {
+                    what: self.obj(&p, tgt)?,
+                    until_eot,
+                    untap: p.get("Untap").map(|s| s == "True").unwrap_or(false),
+                    haste,
+                });
+            }
             "TargetOnly" => {
                 // Only chooses targets; the sub-abilities act on them ("Defined$ Targeted").
                 allow!();

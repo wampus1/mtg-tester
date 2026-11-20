@@ -209,6 +209,10 @@ pub struct RunArgs {
     /// Look-ahead search on close calls (slower, stronger play)
     #[arg(long)]
     pub search: bool,
+    /// Tune a ranker on this deck first (about a minute); used only if it beats the heuristic
+    /// on held-out games
+    #[arg(long)]
+    pub tune: bool,
 }
 
 #[derive(clap::Args)]

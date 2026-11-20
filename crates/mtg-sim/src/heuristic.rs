@@ -106,10 +106,10 @@ pub fn pilot_version() -> String {
 
 impl HeuristicPilot {
     pub fn new(plan: PlanProfile) -> Self {
-        let ranker = if plan.use_ranker {
-            crate::ranker::Ranker::load_default()
-        } else {
-            None
+        let ranker = match (&plan.ranker, plan.use_ranker) {
+            (_, false) => None,
+            (Some(r), true) => Some(std::sync::Arc::new(r.clone())),
+            (None, true) => crate::ranker::Ranker::load_default(),
         };
         let kb = if plan.use_learned {
             KB.get_or_init(|| std::sync::Arc::new(crate::tagbrain::KnowledgeBase::load_default()))

@@ -69,6 +69,9 @@ pub struct PlanProfile {
     /// Look-ahead search on close calls (slow; off by default).
     #[serde(default)]
     pub search: SearchSettings,
+    /// A ranker tuned on this deck (stored in the plan so runs replay exactly).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranker: Option<crate::ranker::Ranker>,
 }
 
 /// Settings for look-ahead search on close calls.
@@ -322,5 +325,6 @@ pub fn generate(
         use_learned: true,
         use_ranker: true,
         search: SearchSettings::default(),
+        ranker: None,
     }
 }
