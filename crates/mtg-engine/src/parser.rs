@@ -1126,6 +1126,7 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
                     keywords: vec![],
                 }],
                 text: "prowess".into(),
+                modes: vec![],
             })])
         }
         _ => {}
@@ -1239,6 +1240,7 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
                 targets,
                 effects: effs,
                 text: l.into(),
+                modes: vec![],
             })]);
         }
         return None;

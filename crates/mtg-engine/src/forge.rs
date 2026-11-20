@@ -2161,6 +2161,7 @@ fn keyword_line(
                 keywords: vec![],
             }],
             text: "Prowess".into(),
+            modes: vec![],
         }),
         "Ward" => return Some(LineStatus::Approximated("ward is not enforced".into())),
         "Overload" => {
@@ -2258,6 +2259,7 @@ fn keyword_line(
                     targets: tx.targets,
                     effects,
                     text: format!("Chapter {}", i + 1),
+                    modes: vec![],
                 });
             }
             fd.saga_chapters = n;
@@ -3146,7 +3148,37 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     _ => events.push(trigger_event(&p)?),
                 }
                 let ev = events.remove(0);
-                let mut effs = tx.effects(ff.svars.get(p.get("Execute")?)?, 0)?;
+                let exec_body = ff.svars.get(p.get("Execute")?)?;
+                let ep = params(exec_body);
+                let mut trig_modes: Vec<(Vec<TargetSpec>, Vec<Effect>)> = vec![];
+                let mut effs = if ep.get("DB").map(|s| s == "Charm").unwrap_or(false) {
+                    // Modal trigger: one mode per choice, chosen when put on the stack.
+                    known_or_fail(&ep, &["Choices", "CharmNum", "MinCharmNum"])?;
+                    if ep.get("CharmNum").map(|s| s != "1").unwrap_or(false) {
+                        fail("modal trigger choose 2+");
+                        return None;
+                    }
+                    for c in ep.get("Choices")?.split(',') {
+                        let mut t2 = Tx {
+                            face: ff,
+                            targets: vec![],
+                            notes: vec![],
+                            multi: 0,
+                            multi_min: 0,
+                            approx: false,
+                            remembered: false,
+                        };
+                        let e = t2.effects(ff.svars.get(c.trim())?, 0)?;
+                        tx.notes.extend(t2.notes);
+                        trig_modes.push((t2.targets, e));
+                    }
+                    if ep.get("MinCharmNum").map(|s| s == "0").unwrap_or(false) {
+                        trig_modes.push((vec![], vec![]));
+                    }
+                    vec![]
+                } else {
+                    tx.effects(exec_body, 0)?
+                };
                 // For triggers about this card or your own permanents, "that player" is you.
                 let mine = match &ev {
                     TriggerEvent::EntersSelf
@@ -3167,6 +3199,14 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 };
                 if mine {
                     event_player_is_you(&mut effs);
+                    for m in trig_modes.iter_mut() {
+                        event_player_is_you(&mut m.1);
+                    }
+                }
+                let events_len = events.len();
+                if !trig_modes.is_empty() && events_len > 0 {
+                    fail("modal trigger with several events");
+                    return None;
                 }
                 for extra in events {
                     let mut e2 = effs.clone();
@@ -3182,6 +3222,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         targets: tx.targets.clone(),
                         effects: e2,
                         text: desc(&p, v),
+                        modes: vec![],
                     });
                 }
                 let mut st = LineStatus::Implemented;
@@ -3202,6 +3243,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     targets: tx.targets.clone(),
                     effects: effs,
                     text: desc(&p, v),
+                    modes: trig_modes,
                 });
                 Some(st)
             })(),

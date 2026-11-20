@@ -9,6 +9,35 @@ use mtg_engine::view::{InfoSetView, ObjectView};
 use mtg_engine::{Action, AttackTarget, Pending, PlayerId, Step, Target, Zone};
 use std::collections::BTreeMap;
 
+/// Rough value of a mode's effects for choosing among modes (deck-agnostic).
+fn mode_value(effs: &[Effect]) -> i32 {
+    let mut v = 0;
+    for e in effs {
+        v += match e {
+            Effect::Draw { .. } => 3,
+            Effect::CreateToken { .. } | Effect::CopyToken { .. } => 3,
+            Effect::Destroy { .. } | Effect::Exile { .. } => 3,
+            Effect::DamageTarget { .. }
+            | Effect::DamagePlayers { .. }
+            | Effect::LoseLife { .. } => 2,
+            Effect::AddCounters { .. } | Effect::Pump { .. } | Effect::PumpBy { .. } => 2,
+            Effect::Search { .. } | Effect::ReturnFromGraveyard { .. } => 3,
+            Effect::GainLife { .. } | Effect::Scry { .. } | Effect::Surveil { .. } => 1,
+            Effect::Discard {
+                who: PlayerRef::You,
+                ..
+            }
+            | Effect::Sacrifice {
+                who: PlayerRef::You,
+                ..
+            } => -2,
+            Effect::May { effects } | Effect::If { effects, .. } => mode_value(effects),
+            _ => 1,
+        };
+    }
+    v
+}
+
 pub const PILOT_VERSION: &str = "heuristic-3+tagbrain-3+phase-1";
 
 #[derive(Clone)]
@@ -494,20 +523,28 @@ impl HeuristicPilot {
                 }
             }
             Pending::ChooseTargets {
-                trigger, options, ..
+                trigger,
+                options,
+                modes,
+                ..
             } => {
-                let effects = defs[trigger.def as usize].faces[trigger.face as usize].triggers
-                    [trigger.index as usize]
-                    .effects
-                    .clone();
+                let tr = &defs[trigger.def as usize].faces[trigger.face as usize].triggers
+                    [trigger.index as usize];
                 let mut best = (i32::MIN, 0);
                 for (i, t) in options.iter().enumerate() {
+                    // Modal triggers: judge each option by its mode's effects.
+                    let (effects, mode_bonus) =
+                        match modes.get(i).and_then(|m| tr.modes.get(*m as usize)) {
+                            Some((_, e)) => (e.clone(), mode_value(e)),
+                            None => (tr.effects.clone(), 0),
+                        };
                     let ok = self.targets_ok(view, &effects, t);
-                    let v = if ok {
-                        1000 + self.target_value(view, defs, t)
-                    } else {
-                        self.target_value(view, defs, t) - 1000
-                    };
+                    let v = mode_bonus * 10
+                        + if ok {
+                            1000 + self.target_value(view, defs, t)
+                        } else {
+                            self.target_value(view, defs, t) - 1000
+                        };
                     if v > best.0 {
                         best = (v, i);
                     }

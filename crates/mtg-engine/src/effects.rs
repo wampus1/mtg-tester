@@ -900,21 +900,34 @@ impl GameState {
             if !self.alive(t.controller) {
                 continue;
             }
-            let specs = self.defs[t.def as usize].faces[t.face as usize].triggers[t.index as usize]
-                .targets
-                .clone();
-            if specs.is_empty() {
-                self.push_trigger(t, vec![]);
-                continue;
-            }
+            let tr =
+                self.defs[t.def as usize].faces[t.face as usize].triggers[t.index as usize].clone();
             let src = self.try_obj(t.source).map(|_| t.source);
-            let combos = self.target_combos(t.controller, &specs, src);
-            if combos.is_empty() {
+            // (mode, targets) options; a non-modal trigger has the single mode 0.
+            let mode_specs: Vec<Vec<TargetSpec>> = if tr.modes.is_empty() {
+                vec![tr.targets.clone()]
+            } else {
+                tr.modes.iter().map(|m| m.0.clone()).collect()
+            };
+            let mut options = vec![];
+            let mut modes = vec![];
+            for (m, specs) in mode_specs.iter().enumerate() {
+                let combos = if specs.is_empty() {
+                    vec![vec![]]
+                } else {
+                    self.target_combos(t.controller, specs, src)
+                };
+                for c in combos {
+                    options.push(c);
+                    modes.push(m as u8);
+                }
+            }
+            if options.is_empty() {
                 continue; // no legal targets: the ability is removed
             }
-            if combos.len() == 1 {
-                let c = combos.into_iter().next().unwrap();
-                self.push_trigger(t, c);
+            if options.len() == 1 {
+                let c = options.into_iter().next().unwrap();
+                self.push_trigger_mode(t, c, modes[0]);
                 continue;
             }
             let player = t.controller;
@@ -922,14 +935,15 @@ impl GameState {
             self.pending = Pending::ChooseTargets {
                 player,
                 trigger: t,
-                options: combos,
+                options,
+                modes: if tr.modes.is_empty() { vec![] } else { modes },
             };
             return true;
         }
         false
     }
 
-    pub(crate) fn push_trigger(&mut self, t: PendingTrigger, targets: Vec<Target>) {
+    pub(crate) fn push_trigger_mode(&mut self, t: PendingTrigger, targets: Vec<Target>, mode: u8) {
         self.zones.stack.push(StackItem::Ability(AbilityOnStack {
             source: t.source,
             controller: t.controller,
@@ -937,6 +951,7 @@ impl GameState {
                 def: t.def,
                 face: t.face,
                 index: t.index,
+                mode,
             },
             targets,
             event_player: t.event_player,

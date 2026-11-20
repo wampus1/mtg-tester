@@ -217,6 +217,9 @@ pub enum AbilityKind {
         def: DefIdx,
         face: u8,
         index: u16,
+        /// Chosen mode of a modal trigger.
+        #[serde(default)]
+        mode: u8,
     },
     /// Activated ability `index` (into `FaceDef::activated`).
     Activated {
@@ -354,6 +357,9 @@ pub enum Pending {
         player: PlayerId,
         trigger: PendingTrigger,
         options: Vec<Vec<Target>>,
+        /// For modal triggers: the mode of each option.
+        #[serde(default)]
+        modes: Vec<u8>,
     },
     YesNo {
         player: PlayerId,

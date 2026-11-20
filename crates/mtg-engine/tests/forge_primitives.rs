@@ -758,3 +758,36 @@ fn saga_chapters_and_sacrifice() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn modal_trigger_resolves_the_chosen_mode() {
+    let elf = fdef("Choice Elf", "{G}", "Creature — Elf", Some(("1", "1")), None, "T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigCharm | TriggerDescription$ When CARDNAME enters, choose one —\nSVar:TrigCharm:DB$ Charm | Choices$ DBDraw,DBGain\nSVar:DBDraw:DB$ Draw | NumCards$ 1 | SpellDescription$ Draw a card.\nSVar:DBGain:DB$ GainLife | LifeAmount$ 4 | SpellDescription$ You gain 4 life.");
+    assert_eq!(elf.tier, Tier::A, "{:?}", elf.faces[0].lines);
+    let mut w = world(vec![elf], &["Forest"], &[], &["Choice Elf"]);
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Choice Elf"))
+        .unwrap();
+    st.apply(a).unwrap();
+    // Resolve the creature spell; the trigger then asks for a mode.
+    for _ in 0..20 {
+        if matches!(st.pending, Pending::ChooseTargets { .. }) {
+            break;
+        }
+        st.apply(Action::PassPriority).unwrap();
+    }
+    match &st.pending {
+        Pending::ChooseTargets { options, modes, .. } => {
+            assert_eq!(options.len(), 2);
+            assert_eq!(modes, &vec![0, 1]);
+        }
+        p => panic!("expected a mode choice, got {p:?}"),
+    }
+    let life = st.player(0).life;
+    st.apply(Action::ChooseOption(1)).unwrap();
+    resolve(st);
+    assert_eq!(st.player(0).life, life + 4, "mode 2 (gain 4 life) resolved");
+    assert!(st.check_invariants().is_empty());
+}

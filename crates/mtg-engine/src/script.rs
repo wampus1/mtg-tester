@@ -569,6 +569,10 @@ pub struct TriggerDef {
     pub targets: Vec<TargetSpec>,
     pub effects: Vec<Effect>,
     pub text: String,
+    /// Modal trigger ("choose one —"): the mode is chosen when the trigger is put on the stack;
+    /// each mode has its own targets and effects (`targets`/`effects` are then empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<(Vec<TargetSpec>, Vec<Effect>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

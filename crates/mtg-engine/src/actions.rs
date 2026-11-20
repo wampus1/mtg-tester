@@ -1459,11 +1459,15 @@ impl GameState {
             }
             (
                 Pending::ChooseTargets {
-                    trigger, options, ..
+                    trigger,
+                    options,
+                    modes,
+                    ..
                 },
                 Action::ChooseOption(i),
             ) => {
-                self.push_trigger(trigger, options[i as usize].clone());
+                let mode = modes.get(i as usize).copied().unwrap_or(0);
+                self.push_trigger_mode(trigger, options[i as usize].clone(), mode);
             }
             (Pending::YesNo { .. }, Action::ChooseOption(i)) => self.answer_may(i == 1),
             (pending, action) => {
@@ -1628,10 +1632,19 @@ impl GameState {
             StackItem::Ability(ab) => {
                 self.zones.stack.pop();
                 match ab.kind {
-                    AbilityKind::Triggered { def, face, index } => {
-                        let t = self.defs[def as usize].faces[face as usize].triggers
+                    AbilityKind::Triggered {
+                        def,
+                        face,
+                        index,
+                        mode,
+                    } => {
+                        let mut t = self.defs[def as usize].faces[face as usize].triggers
                             [index as usize]
                             .clone();
+                        if let Some((mt, me)) = t.modes.get(mode as usize).cloned() {
+                            t.targets = mt;
+                            t.effects = me;
+                        }
                         if let Some(c) = &t.condition {
                             let src = self.try_obj(ab.source).map(|_| ab.source);
                             if !self.condition_holds(c, ab.controller, src) {
