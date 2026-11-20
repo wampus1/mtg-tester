@@ -63,6 +63,7 @@ impl GameState {
             static_cache: Default::default(),
             restrict_cache: Default::default(),
             temp_remembered: std::cell::Cell::new(usize::MAX),
+            event_object_ctx: None,
             config,
         };
         st.register_tokens();

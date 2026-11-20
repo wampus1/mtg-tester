@@ -234,6 +234,8 @@ pub enum ObjRef {
     Attached,
     /// Objects created or moved by the previous effect in this ability (e.g. "it", "them").
     Previous,
+    /// The object that caused the trigger (e.g. the spell that was cast).
+    EventObject,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -497,6 +499,11 @@ pub enum Effect {
     Sacrifice {
         who: PlayerRef,
         filter: Selector,
+        n: Amount,
+    },
+    /// Copy a spell on the stack; the copies keep the original's targets and choices.
+    CopySpell {
+        what: ObjRef,
         n: Amount,
     },
     CounterSpell {
@@ -955,6 +962,7 @@ pub fn describe(e: &Effect) -> String {
         Untap { what } => format!("untap {what:?}"),
         Sacrifice { who, n, .. } => format!("{who:?} sacrifices {}", amt(n)),
         CounterSpell { target, .. } => format!("counter target spell {target}"),
+        CopySpell { what, n } => format!("copy spell {what:?} {} time(s)", amt(n)),
         CreateToken { token, n, .. } => format!("create {} {} token(s)", amt(n), token.name),
         Search { n, to, .. } => format!("search for {n} card(s) to {to:?}"),
         PutLandFromHand { .. } => "put a land from hand onto the battlefield".into(),
@@ -1122,6 +1130,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Animate { what, .. }
             | Regenerate { what }
             | CopyToken { what, .. }
+            | CopySpell { what, .. }
             | GainControl { what, .. }
             | PutOnLibrary { what, .. }
             | SacrificeObj { what }

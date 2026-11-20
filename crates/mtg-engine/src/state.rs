@@ -210,6 +210,9 @@ pub struct AbilityOnStack {
     pub targets: Vec<Target>,
     #[serde(default)]
     pub event_player: Option<PlayerId>,
+    /// The object that caused the trigger (e.g. the spell that was cast).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_object: Option<ObjectId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -434,6 +437,8 @@ pub struct PendingTrigger {
     /// The player who caused the event ("that player").
     #[serde(default)]
     pub event_player: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_object: Option<ObjectId>,
     /// A trigger granted by another permanent or effect (its definition travels with it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<Box<crate::script::TriggerDef>>,
@@ -502,6 +507,8 @@ pub struct Resolution {
     pub spell: Option<ObjectId>,
     #[serde(default)]
     pub event_player: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_object: Option<ObjectId>,
     /// Last known (controller, power, mana value) of each object target at resolution start.
     #[serde(default)]
     pub target_lki: Vec<(Option<PlayerId>, i32, u32)>,
@@ -745,6 +752,9 @@ pub struct GameState {
     /// Objects remembered by the temporary effect currently being applied (layer scratch).
     #[serde(skip)]
     pub temp_remembered: std::cell::Cell<usize>,
+    /// The object causing the triggers currently being scanned (scratch).
+    #[serde(skip)]
+    pub event_object_ctx: Option<ObjectId>,
     /// Permanents with combat-restriction statics, per battlefield version.
     #[serde(skip)]
     pub restrict_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,

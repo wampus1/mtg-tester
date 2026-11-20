@@ -1232,6 +1232,7 @@ impl GameState {
                             kind: AbilityKind::Equip,
                             targets,
                             event_player: None,
+                            event_object: None,
                         }));
                     }
                     ActivatedDef::Ability(ab) => {
@@ -1350,6 +1351,7 @@ impl GameState {
                             },
                             targets,
                             event_player: None,
+                            event_object: None,
                         }));
                     }
                 }
@@ -1726,6 +1728,7 @@ impl GameState {
                         );
                         if let Some(r) = self.resolving.as_mut() {
                             r.event_player = ab.event_player;
+                            r.event_object = ab.event_object;
                         }
                         self.continue_resolution();
                     }

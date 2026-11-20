@@ -636,6 +636,7 @@ impl GameState {
             controller,
             index: index as u16,
             event_player,
+            event_object: self.event_object_ctx,
             granted,
         });
     }
@@ -823,6 +824,12 @@ impl GameState {
     }
 
     pub(crate) fn on_cast(&mut self, caster: PlayerId, spell: ObjectId) {
+        self.event_object_ctx = Some(spell);
+        self.on_cast_inner(caster, spell);
+        self.event_object_ctx = None;
+    }
+
+    fn on_cast_inner(&mut self, caster: PlayerId, spell: ObjectId) {
         self.scan_triggers(|st, src, ev| match ev {
             TriggerEvent::YouCast(sel) => {
                 st.obj(src).controller == caster && st.matches(sel, caster, Some(src), spell)
@@ -991,6 +998,7 @@ impl GameState {
                     kind: AbilityKind::Delayed { slot },
                     targets: vec![],
                     event_player: None,
+                    event_object: None,
                 }));
             }
         }
@@ -1113,6 +1121,7 @@ impl GameState {
             },
             targets,
             event_player: t.event_player,
+            event_object: t.event_object,
         }));
     }
 
@@ -1199,6 +1208,7 @@ impl GameState {
             awaiting: None,
             target_lki,
             event_player: None,
+            event_object: None,
         });
     }
 
@@ -1370,6 +1380,11 @@ impl GameState {
             ObjRef::Attached => self
                 .try_obj(r.source)
                 .and_then(|o| o.attached_to)
+                .into_iter()
+                .collect(),
+            ObjRef::EventObject => r
+                .event_object
+                .filter(|&o| self.try_obj(o).is_some())
                 .into_iter()
                 .collect(),
             ObjRef::Previous => r
@@ -2047,6 +2062,36 @@ impl GameState {
                         n,
                         Awaiting::Sacrifice { player: p },
                     );
+                }
+            }
+            Effect::CopySpell { what, n } => {
+                let n = self.amount(&n, r).clamp(0, 20);
+                for o in self.objects_of(&what, r) {
+                    let src = self.obj(o).clone();
+                    if src.zone != Zone::Stack {
+                        continue;
+                    }
+                    for _ in 0..n {
+                        let id = self.create_object(src.def, r.controller, Zone::Stack);
+                        {
+                            let c = self.obj_mut(id);
+                            c.is_token = true;
+                            c.face = src.face;
+                            c.x = src.x;
+                            c.targets = src.targets.clone();
+                            c.mode = src.mode;
+                            c.alt = src.alt;
+                            c.kicked = src.kicked;
+                            c.controller = r.controller;
+                        }
+                        self.zones.stack.push(StackItem::Spell(id));
+                        let name = self.name(id);
+                        self.emit(EventKind::TokenCreated {
+                            token: id,
+                            name,
+                            player: r.controller,
+                        });
+                    }
                 }
             }
             Effect::CounterSpell { target, unless } => {

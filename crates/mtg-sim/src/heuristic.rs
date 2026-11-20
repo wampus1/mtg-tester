@@ -264,6 +264,10 @@ fn target_harmful(effects: &[Effect], i: u8) -> Option<bool> {
             }
             | Effect::Untap {
                 what: ObjRef::Target(t),
+            }
+            | Effect::CopySpell {
+                what: ObjRef::Target(t),
+                ..
             } if *t == i => Some(false),
             Effect::Draw {
                 who: PlayerRef::Target(t),

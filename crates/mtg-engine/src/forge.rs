@@ -153,6 +153,8 @@ struct Tx<'a> {
     iter_player: bool,
     /// Translating a trigger about the card itself ("the triggered card" is the card).
     self_trigger: bool,
+    /// Translating a "whenever a player casts" trigger ("the triggered spell" is the cast spell).
+    cast_trigger: bool,
 }
 
 fn known_or_fail(p: &BTreeMap<String, String>, allowed: &[&str]) -> Option<()> {
@@ -646,6 +648,16 @@ impl<'a> Tx<'a> {
                 {
                     ObjRef::Previous
                 }
+                "TriggeredCard" | "TriggeredNewCardLKICopy" | "TriggeredCardLKICopy"
+                    if self.self_trigger =>
+                {
+                    ObjRef::This
+                }
+                "TriggeredCard" | "TriggeredSpellAbility" | "TriggeredCardLKICopy"
+                    if self.cast_trigger =>
+                {
+                    ObjRef::EventObject
+                }
                 d => {
                     fail(format!("Defined {d}"));
                     return None;
@@ -799,6 +811,50 @@ impl<'a> Tx<'a> {
                     Effect::Tap { what }
                 } else {
                     Effect::Untap { what }
+                });
+            }
+            "CopySpellAbility" => {
+                // "Copy target spell" / "copy that spell": the copy keeps the original's targets.
+                allow!(
+                    "Amount",
+                    "MayChooseTarget",
+                    "Controller",
+                    "AILogic",
+                    "TgtPrompt"
+                );
+                match p.get("Controller").map(|s| s.as_str()) {
+                    None | Some("You") => {}
+                    Some(c) => {
+                        fail(format!("copy controlled by {c}"));
+                        return None;
+                    }
+                }
+                tgt = self.add_target(&p)?;
+                let what = match tgt {
+                    Some(t) => {
+                        if self.targets[t as usize].kind != TargetKind::Spell {
+                            fail("copy of a non-spell");
+                            return None;
+                        }
+                        ObjRef::Target(t)
+                    }
+                    None => match self.obj(&p, None)? {
+                        ObjRef::EventObject => ObjRef::EventObject,
+                        _ => {
+                            fail("copy of a defined spell");
+                            return None;
+                        }
+                    },
+                };
+                if p.contains_key("MayChooseTarget") {
+                    self.notes.push(
+                        "spell copies keep the original's targets (new targets are not chosen)"
+                            .into(),
+                    );
+                }
+                out.push(Effect::CopySpell {
+                    what,
+                    n: self.amount(p.get("Amount"), 1)?,
                 });
             }
             "Counter" => {
@@ -1211,6 +1267,7 @@ impl<'a> Tx<'a> {
                     remembered: remember.is_some(),
                     iter_player: false,
                     self_trigger: false,
+                    cast_trigger: false,
                 };
                 let effects = t2.effects(&body, depth + 1)?;
                 if !t2.targets.is_empty() {
@@ -3085,6 +3142,7 @@ fn keyword_line(
                     remembered: false,
                     iter_player: false,
                     self_trigger: false,
+                    cast_trigger: false,
                 };
                 let effects = tx.effects(body, 0)?;
                 if !tx.notes.is_empty() || tx.approx {
@@ -4282,6 +4340,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             remembered: false,
             iter_player: false,
             self_trigger: false,
+            cast_trigger: false,
         };
         let status: Option<LineStatus> = match k.as_str() {
             "K" => keyword_line(v, &mut fd, &ff.svars),
@@ -4371,6 +4430,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     p.get("ValidCard").map(|s| s.as_str()),
                     Some("Card.Self") | Some("Creature.Self") | Some("Card.Self+Creature")
                 );
+                tx.cast_trigger = p.get("Mode").map(|s| s == "SpellCast").unwrap_or(false);
                 let exec_body = ff.svars.get(p.get("Execute")?)?;
                 let ep = params(exec_body);
                 let mut trig_modes: Vec<(Vec<TargetSpec>, Vec<Effect>)> = vec![];
@@ -4392,6 +4452,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             remembered: false,
                             iter_player: false,
                             self_trigger: false,
+                            cast_trigger: false,
                         };
                         let e = t2.effects(ff.svars.get(c.trim())?, 0)?;
                         tx.notes.extend(t2.notes);
@@ -4525,6 +4586,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 remembered: false,
                                 iter_player: false,
                                 self_trigger: false,
+                                cast_trigger: false,
                             };
                             let e = t2.effects(ff.svars.get(c)?, 0)?;
                             single.push((t2.targets, e));
@@ -4660,6 +4722,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             remembered: false,
                             iter_player: false,
                             self_trigger: false,
+                            cast_trigger: false,
                         };
                         let body = ff.svars.get(c)?;
                         let e = t2.effects(body, 0)?;

@@ -868,3 +868,50 @@ fn damage_replacements_double_and_add() {
         4
     );
 }
+
+#[test]
+fn spell_copies_keep_targets() {
+    let zap = fdef("Zap", "{1}", "Instant", None, None, "A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ Zap deals 3 damage to any target.");
+    let twin = fdef("Twin", "{1}", "Instant", None, None, "A:SP$ CopySpellAbility | ValidTgts$ Instant,Sorcery | TargetType$ Spell | MayChooseTarget$ True | SpellDescription$ Copy target instant or sorcery spell.");
+    assert_ne!(twin.tier, Tier::C, "{:?}", twin.faces[0].lines);
+    let mut w = world(
+        vec![zap, twin],
+        &["Island", "Island"],
+        &[],
+        &["Zap", "Twin"],
+    );
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Zap" && targets == &[Target::Player(1)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Twin"))
+        .expect("Twin can target Zap on the stack");
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(st.player(1).life, 34, "the original and the copy both hit");
+    assert!(st.check_invariants().is_empty());
+}
+
+#[test]
+fn cast_trigger_copies_the_spell() {
+    let zap = fdef("Zap", "{1}", "Instant", None, None, "A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ Zap deals 3 damage to any target.");
+    let echo = fdef("Echo Engine", "{3}", "Enchantment", None, None, "T:Mode$ SpellCast | ValidCard$ Instant,Sorcery | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigCopy | TriggerDescription$ Whenever you cast an instant or sorcery spell, copy it.\nSVar:TrigCopy:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | MayChooseTarget$ True");
+    assert_ne!(echo.tier, Tier::C, "{:?}", echo.faces[0].lines);
+    let mut w = world(vec![zap, echo], &["Island", "Echo Engine"], &[], &["Zap"]);
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Zap" && targets == &[Target::Player(1)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(st.player(1).life, 34, "the copy also hits");
+    assert!(st.check_invariants().is_empty());
+}
