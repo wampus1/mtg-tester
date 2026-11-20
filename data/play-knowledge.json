@@ -1,5 +1,5 @@
 {
- "version": "play-knowledge-2",
+ "version": "play-knowledge-3",
  "rules": [
   {
    "id": "ramp-early-game",
@@ -1444,9 +1444,14 @@
      0
     ]
    },
-   "board": {},
+   "board": {
+    "cast_payoff": [
+     null,
+     0
+    ]
+   },
    "score": -2,
-   "why": "No opponents act: interaction has no targets worth the mana."
+   "why": "No opponents act: interaction has no targets worth the mana (unless a spell payoff rewards casting it)."
   },
   {
    "id": "finisher-when-close",
@@ -2989,6 +2994,768 @@
    "board": {},
    "score": -4,
    "why": "Low life: avoid paying life."
+  },
+  {
+   "id": "now-lethal",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:lethal"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 25,
+   "why": "This spell deals enough damage to finish the weakest opponent: win now."
+  },
+  {
+   "id": "now-lethal-pump",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:lethal_pump"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "main1": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 12,
+   "why": "A team pump with this board is lethal this turn: cast it before combat."
+  },
+  {
+   "id": "now-no-target",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:no_target"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -20,
+   "why": "No legal or worthwhile target for this removal right now."
+  },
+  {
+   "id": "now-big-target",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:big_target"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 4,
+   "why": "A big threat is available for this removal."
+  },
+  {
+   "id": "now-sweeper-favorable",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:sweeper_favorable"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 6,
+   "why": "The sweeper kills more of the opponents' creatures than ours."
+  },
+  {
+   "id": "now-sweeper-unfavorable",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:sweeper_unfavorable"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -10,
+   "why": "The sweeper would cost us more creatures than the opponents."
+  },
+  {
+   "id": "now-sweeper-even",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:sweeper_even"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -3,
+   "why": "An even sweeper trades a card for little."
+  },
+  {
+   "id": "now-wide-board-anthem",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:wide_board"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 4,
+   "why": "A wide board makes this team pump strong now."
+  },
+  {
+   "id": "now-narrow-board-anthem",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:narrow_board"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -3,
+   "why": "Too few creatures for this team pump to matter yet."
+  },
+  {
+   "id": "now-payoff-fuel",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:payoff_fuel"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 3,
+   "why": "A payoff with the cards to feed it in hand."
+  },
+  {
+   "id": "now-empty-graveyard",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:empty_graveyard"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -12,
+   "why": "Nothing in the graveyard to return."
+  },
+  {
+   "id": "now-graveyard-fuel",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:graveyard_fuel"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1.5,
+   "why": "The graveyard has cards to return."
+  },
+  {
+   "id": "now-no-land-in-hand",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:no_land_in_hand"
+   ],
+   "any": [],
+   "none": [
+    "tutor:land",
+    "ramp:treasure"
+   ],
+   "when": {},
+   "board": {},
+   "score": -4,
+   "why": "This ramp needs a land in hand."
+  },
+  {
+   "id": "now-hand-low-draw",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:hand_low"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 3,
+   "why": "Card draw is worth most with an empty hand."
+  },
+  {
+   "id": "now-hand-full-draw",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:hand_full"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -2,
+   "why": "Drawing into a full hand risks discarding."
+  },
+  {
+   "id": "now-no-fodder",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:no_fodder"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -3,
+   "why": "A sacrifice outlet without fodder does nothing yet."
+  },
+  {
+   "id": "now-sac-fodder",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:sac_fodder"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1.5,
+   "why": "Tokens ready to feed the sacrifice outlet."
+  },
+  {
+   "id": "now-no-carrier",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "now:no_creature_to_carry"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -6,
+   "why": "Equipment and auras need a creature to carry them."
+  },
+  {
+   "id": "exile-removal-vs-recursion",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "removal:exile"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1,
+   "why": "Exile removal answers recursive threats permanently."
+  },
+  {
+   "id": "cheap-instant-removal",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "removal",
+    "cheap",
+    "instant_speed"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1.5,
+   "why": "Cheap instant removal keeps mana for development."
+  },
+  {
+   "id": "burn-face-closing",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "burn:face"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "min_opp_life": [
+     null,
+     8
+    ]
+   },
+   "board": {},
+   "score": 4,
+   "why": "Direct damage closes games when opponents are low."
+  },
+  {
+   "id": "ramp-rock-early",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "ramp:rock"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Mana rocks are best early and survive creature sweepers."
+  },
+  {
+   "id": "ramp-2plus",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "ramp:2plus"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     0,
+     1
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Rocks that make two mana accelerate twice as much."
+  },
+  {
+   "id": "ramp-treasure-flexible",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "ramp:treasure"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1,
+   "why": "Treasure ramp is flexible (any color, any time)."
+  },
+  {
+   "id": "ramp-scaling",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "ramp:scaling"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1.5,
+   "why": "Scaling mana sources grow with the board."
+  },
+  {
+   "id": "tutor-to-battlefield",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "tutor:to_battlefield"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 2,
+   "why": "Tutors that put the card onto the battlefield save the mana to cast it."
+  },
+  {
+   "id": "etb-removal-value",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "etb:removal"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 3,
+   "why": "A creature that removes something on entry is two-for-one value."
+  },
+  {
+   "id": "etb-draw-value",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "etb:draw"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 2,
+   "why": "Creatures that draw on entry replace themselves."
+  },
+  {
+   "id": "etb-team-pump-finisher",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "etb:team_pump"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     3,
+     null
+    ],
+    "main1": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 6,
+   "why": "An enters team pump with a board out wins combat this turn."
+  },
+  {
+   "id": "death-payoff-tokens",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "payoff:death:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "token_maker": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Death payoffs with token makers convert chump bodies into value."
+  },
+  {
+   "id": "landfall-with-land-tutors",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "payoff:landfall"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "hand:ramp:land": [
+     1,
+     null
+    ]
+   },
+   "score": 1.5,
+   "why": "Landfall payoffs pair with land-fetching ramp."
+  },
+  {
+   "id": "cast-payoff-instants-in-hand",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "payoff:cast:instant_sorcery"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "hand:type:instant_or_sorcery": [
+     2,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Spell payoffs with instants and sorceries in hand."
+  },
+  {
+   "id": "tokens-big",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "tokens:big"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 2,
+   "why": "Big token makers add real power to the board."
+  },
+  {
+   "id": "tokens-many",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "tokens:4-5",
+    "tokens:6+",
+    "tokens:x"
+   ],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1.5,
+   "why": "Many tokens at once fuel anthems and sacrifice payoffs."
+  },
+  {
+   "id": "flicker-with-etb",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "flicker"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "etb": [
+     1,
+     null
+    ]
+   },
+   "score": 3,
+   "why": "Flicker effects re-use enter-the-battlefield abilities."
+  },
+  {
+   "id": "flicker-no-etb",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "flicker"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "etb": [
+     null,
+     0
+    ]
+   },
+   "score": -3,
+   "why": "Flicker without enters abilities on the board does little."
+  },
+  {
+   "id": "evasion-flying-late",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "evasion:flying"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     1,
+     2
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Flying damage gets through stalled boards."
+  },
+  {
+   "id": "vehicle-needs-crew",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "vehicle"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -3,
+   "why": "Vehicles need creatures to crew them."
+  },
+  {
+   "id": "edict-vs-single-threat",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "edict"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opp_creatures_max": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Edicts are best against a single big creature."
+  },
+  {
+   "id": "bounce-tempo",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "bounce"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opp_power_max": [
+     4,
+     null
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Bounce buys tempo against expensive threats."
+  },
+  {
+   "id": "selection-early",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "selection"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Card selection smooths early draws."
+  },
+  {
+   "id": "discard-opponent-early",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "discard:opponent"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opp_hand_max": [
+     4,
+     null
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Discard is best early while opponents hold cards."
+  },
+  {
+   "id": "lifegain-payoff-synergy",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "lifegain",
+    "lifelink"
+   ],
+   "none": [],
+   "when": {},
+   "board": {
+    "payoff:lifegain": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Life gain feeds life-gain payoffs on the battlefield."
+  },
+  {
+   "id": "draw-payoff-synergy",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "payoff:draw": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Card draw feeds draw payoffs on the battlefield."
   }
  ]
 }

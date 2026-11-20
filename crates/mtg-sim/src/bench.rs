@@ -49,6 +49,7 @@ fn cards() -> Vec<mtg_cards::Card> {
         card("Blade", "{1}", "Artifact — Equipment", "Equipped creature gets +3/+0.\nEquip {1}", None),
         card("No Spell", "{U}{U}", "Instant", "Counter target spell.", None),
         card("Bolt", "{R}", "Instant", "Bolt deals 3 damage to any target.", None),
+        card("War Cry", "{2}{R}", "Sorcery", "Creatures you control get +2/+0 until end of turn.", None),
         card("Rush Raptor", "{2}{R}", "Creature — Dinosaur", "Haste", Some(("3", "2"))),
         card("Elder Dragon", "{4}{R}{R}", "Legendary Creature — Dragon", "Flying", Some(("6", "6"))),
     ]
@@ -200,6 +201,19 @@ fn positions() -> Vec<Pos> {
             turns: 2,
             expected: "early game: cast the ramp spell before the 3-drop",
             check: |st, a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Grow Path"),
+        },
+        Pos {
+            id: "pump-for-lethal",
+            skill: "conditional tags",
+            mine: vec!["Mountain", "Mountain", "Mountain", "Grove Bear", "Grove Bear", "Grove Bear"],
+            theirs: vec![],
+            hand: vec!["War Cry", "Ogre"],
+            step: Step::Main1,
+            opponent_active: false,
+            opp_life: 12,
+            turns: 6,
+            expected: "the team pump makes the attack lethal (3 bears x 4 = 12): cast War Cry, not the Ogre",
+            check: |st, a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "War Cry"),
         },
     ]
 }

@@ -9,7 +9,7 @@ use mtg_engine::view::{InfoSetView, ObjectView};
 use mtg_engine::{Action, AttackTarget, Pending, PlayerId, Step, Target, Zone};
 use std::collections::BTreeMap;
 
-pub const PILOT_VERSION: &str = "heuristic-3+tagbrain-2+phase-1";
+pub const PILOT_VERSION: &str = "heuristic-3+tagbrain-3+phase-1";
 
 #[derive(Clone)]
 pub struct HeuristicPilot {
@@ -129,6 +129,9 @@ impl HeuristicPilot {
         for t in extra_tags {
             tags.insert(t.to_string());
         }
+        // Conditional tags: does the card's function matter right now?
+        let now = crate::tagspec::situational_tags(view, defs, def_idx, &tags);
+        tags.extend(now);
         let tagf = |i: u32| self.tags(defs, i);
         let (feats, board) = crate::tagbrain::features(view, defs, &tagf);
         let b = crate::tagbrain::score(&self.kb, kind, &tags, &feats, &board, &extra);

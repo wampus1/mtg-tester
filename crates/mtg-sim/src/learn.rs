@@ -248,7 +248,14 @@ pub fn learn_deck(
                         };
                         // Advantage in turns: positive = this play made the kill faster.
                         let adv = mean - kt;
-                        let tags = (tagf_cell.borrow_mut())(st.obj(card).def);
+                        let mut tags = (tagf_cell.borrow_mut())(st.obj(card).def);
+                        let now = crate::tagspec::situational_tags(
+                            &view0,
+                            &st.defs,
+                            st.obj(card).def,
+                            &tags,
+                        );
+                        tags.extend(now);
                         for t in tags.iter().filter(|t| functional(t)) {
                             stats.entry(format!("{kind}|{t}|all")).or_default().add(adv);
                             stats

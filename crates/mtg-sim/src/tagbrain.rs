@@ -13,7 +13,7 @@ use mtg_engine::view::InfoSetView;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const TAG_BRAIN_VERSION: &str = "tagbrain-1";
+pub const TAG_BRAIN_VERSION: &str = "tagbrain-2";
 
 /// Derive the play tags of a card definition.
 pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
@@ -232,7 +232,7 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
         ("pay 1 life", "pay_life"),
         ("pay 2 life", "pay_life"),
         ("mill", "mill"),
-        ("gain ", "lifegain"),
+        ("you gain ", "lifegain"),
         ("an additional combat", "extra_combat"),
         ("extra turn", "extra_turn"),
         ("each opponent loses", "drain"),
@@ -243,6 +243,7 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             t.insert(tag.into());
         }
     }
+    crate::tagspec::specific_tags(d, &mut t);
     t.insert(match d.tier {
         Tier::A => "fidelity:exact".into(),
         Tier::B => "fidelity:approximate".into(),

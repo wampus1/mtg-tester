@@ -21,3 +21,4 @@ pub mod runner;
 pub mod scripts;
 pub mod stats;
 pub mod tagbrain;
+pub mod tagspec;

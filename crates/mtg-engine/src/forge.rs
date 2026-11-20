@@ -2390,8 +2390,17 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 Some(b) => Some(valid(b)?),
                 None => None,
             };
-            fd.statics
-                .push(StaticDef::CantBlockBy { attacker, blocker });
+            let plain_self = Selector {
+                any_type: attacker.any_type.clone(),
+                self_only: true,
+                ..Default::default()
+            };
+            if blocker.is_none() && attacker == plain_self {
+                fd.keywords.insert(Keyword::CantBeBlocked);
+            } else {
+                fd.statics
+                    .push(StaticDef::CantBlockBy { attacker, blocker });
+            }
         }
         m if m.split(',').all(|x| x == "CantAttack" || x == "CantBlock") => {
             known_or_fail(p, &["Mode", "ValidCard"])?;
@@ -2402,11 +2411,15 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 }
                 v => crate::behavior::BuffScope::Matching(valid(v)?),
             };
-            fd.statics.push(StaticDef::Restrict {
-                scope,
-                cant_attack: m.contains("CantAttack"),
-                cant_block: m.contains("CantBlock"),
-            });
+            if scope == crate::behavior::BuffScope::SelfOnly && !m.contains("CantAttack") {
+                fd.keywords.insert(Keyword::CantBlock);
+            } else {
+                fd.statics.push(StaticDef::Restrict {
+                    scope,
+                    cant_attack: m.contains("CantAttack"),
+                    cant_block: m.contains("CantBlock"),
+                });
+            }
         }
         "MustAttack"
             if p.get("ValidCreature")
