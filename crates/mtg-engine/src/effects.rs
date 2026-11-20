@@ -565,6 +565,20 @@ impl GameState {
         self.queue_trigger_ctx(source, def, face, controller, index, None);
     }
 
+    /// The definition of a (possibly granted) trigger.
+    pub fn trigger_def(
+        &self,
+        def: DefIdx,
+        face: u8,
+        index: usize,
+        granted: &Option<Box<TriggerDef>>,
+    ) -> TriggerDef {
+        match granted {
+            Some(t) => (**t).clone(),
+            None => self.defs[def as usize].faces[face as usize].triggers[index].clone(),
+        }
+    }
+
     fn queue_trigger_ctx(
         &mut self,
         source: ObjectId,
@@ -574,7 +588,22 @@ impl GameState {
         index: usize,
         event_player: Option<PlayerId>,
     ) {
-        if let Some(c) = &self.defs[def as usize].faces[face as usize].triggers[index].condition {
+        self.queue_trigger_full(source, def, face, controller, index, event_player, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn queue_trigger_full(
+        &mut self,
+        source: ObjectId,
+        def: DefIdx,
+        face: u8,
+        controller: PlayerId,
+        index: usize,
+        event_player: Option<PlayerId>,
+        granted: Option<Box<TriggerDef>>,
+    ) {
+        let tdef = self.trigger_def(def, face, index, &granted);
+        if let Some(c) = &tdef.condition {
             let who = match c {
                 crate::script::Condition::CasterSpellCount { .. } => {
                     event_player.unwrap_or(controller)
@@ -585,7 +614,7 @@ impl GameState {
                 return;
             }
         }
-        if self.defs[def as usize].faces[face as usize].triggers[index].once_per_turn {
+        if tdef.once_per_turn {
             let turn = self.turn.number;
             if self
                 .trigger_uses
@@ -597,9 +626,7 @@ impl GameState {
             self.trigger_uses.retain(|u| u.2 == turn);
             self.trigger_uses.push((source, index as u16, turn));
         }
-        let text = self.defs[def as usize].faces[face as usize].triggers[index]
-            .text
-            .clone();
+        let text = tdef.text.clone();
         let name = self.defs[def as usize].name.clone();
         self.emit(EventKind::TriggerQueued { source, name, text });
         self.pending_triggers.push(PendingTrigger {
@@ -609,6 +636,7 @@ impl GameState {
             controller,
             index: index as u16,
             event_player,
+            granted,
         });
     }
 
@@ -638,8 +666,52 @@ impl GameState {
                 }
             }
         }
+        // Triggers granted by static abilities of permanents and by temporary effects.
+        let mut granted_hits = vec![];
+        let mut grants: Vec<(
+            Option<ObjectId>,
+            Option<usize>,
+            crate::behavior::BuffScope,
+            Box<TriggerDef>,
+            usize,
+        )> = vec![];
+        for s in self.static_sources() {
+            for (k, st) in self.face_of(s).statics.iter().enumerate() {
+                if let crate::behavior::StaticDef::GrantTrigger { scope, trigger } = st {
+                    grants.push((Some(s), None, scope.clone(), trigger.clone(), 1000 + k));
+                }
+            }
+        }
+        for (ti, te) in self.temp_effects.iter().enumerate() {
+            for (k, st) in te.statics.iter().enumerate() {
+                if let crate::behavior::StaticDef::GrantTrigger { scope, trigger } = st {
+                    grants.push((None, Some(ti), scope.clone(), trigger.clone(), 2000 + k));
+                }
+            }
+        }
+        for (src, ti, scope, trig, marker) in grants {
+            for &id in &self.zones.battlefield {
+                let in_scope = match (&scope, src, ti) {
+                    (sc, Some(s), _) => self.in_scope_pub(sc, s, id),
+                    (crate::behavior::BuffScope::Matching(sel), None, Some(t)) => {
+                        self.temp_remembered.set(t);
+                        let ok = self.matches_base(sel, self.temp_effects[t].controller, None, id);
+                        self.temp_remembered.set(usize::MAX);
+                        ok
+                    }
+                    _ => false,
+                };
+                if in_scope && pred(self, id, &trig.event) {
+                    let o = self.obj(id);
+                    granted_hits.push((id, o.def, o.face, o.controller, marker, trig.clone()));
+                }
+            }
+        }
         for (id, d, f, c, i) in hits {
             self.queue_trigger_ctx(id, d, f, c, i, event_player);
+        }
+        for (id, d, f, c, i, t) in granted_hits {
+            self.queue_trigger_full(id, d, f, c, i, event_player, Some(t));
         }
     }
 
@@ -970,8 +1042,7 @@ impl GameState {
             if !self.alive(t.controller) {
                 continue;
             }
-            let tr =
-                self.defs[t.def as usize].faces[t.face as usize].triggers[t.index as usize].clone();
+            let tr = self.trigger_def(t.def, t.face, t.index as usize, &t.granted);
             let src = self.try_obj(t.source).map(|_| t.source);
             // (mode, targets) options; a non-modal trigger has the single mode 0.
             let mode_specs: Vec<Vec<TargetSpec>> = if tr.modes.is_empty() {
@@ -1022,6 +1093,7 @@ impl GameState {
                 face: t.face,
                 index: t.index,
                 mode,
+                granted: t.granted.clone(),
             },
             targets,
             event_player: t.event_player,

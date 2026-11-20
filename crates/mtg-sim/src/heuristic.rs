@@ -546,8 +546,13 @@ impl HeuristicPilot {
                 modes,
                 ..
             } => {
-                let tr = &defs[trigger.def as usize].faces[trigger.face as usize].triggers
-                    [trigger.index as usize];
+                let tr_owned = match &trigger.granted {
+                    Some(t) => (**t).clone(),
+                    None => defs[trigger.def as usize].faces[trigger.face as usize].triggers
+                        [trigger.index as usize]
+                        .clone(),
+                };
+                let tr = &tr_owned;
                 let mut best = (i32::MIN, 0);
                 for (i, t) in options.iter().enumerate() {
                     // Modal triggers: judge each option by its mode's effects.

@@ -223,6 +223,9 @@ pub enum AbilityKind {
         /// Chosen mode of a modal trigger.
         #[serde(default)]
         mode: u8,
+        /// A granted trigger's definition.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        granted: Option<Box<crate::script::TriggerDef>>,
     },
     /// Activated ability `index` (into `FaceDef::activated`).
     Activated {
@@ -431,6 +434,9 @@ pub struct PendingTrigger {
     /// The player who caused the event ("that player").
     #[serde(default)]
     pub event_player: Option<PlayerId>,
+    /// A trigger granted by another permanent or effect (its definition travels with it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted: Option<Box<crate::script::TriggerDef>>,
 }
 
 /// What to do with the objects picked in a `Pending::Choose`.

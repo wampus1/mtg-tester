@@ -1403,7 +1403,9 @@ impl<'a> Tx<'a> {
                     "Colors",
                     "OverwriteColors",
                     "RemoveCreatureTypes",
-                    "AddAllCreatureTypes"
+                    "AddAllCreatureTypes",
+                    "Triggers",
+                    "sVars"
                 );
                 let what = if api == "AnimateAll" {
                     ObjRef::Each(valid(p.get("ValidCards")?)?)
@@ -1489,6 +1491,29 @@ impl<'a> Tx<'a> {
                         return None;
                     }
                 };
+                if let Some(tn) = p.get("Triggers") {
+                    let mut statics = vec![];
+                    for name in tn.split(',') {
+                        let t = translate_trigger_svar(self.face, name.trim())?;
+                        statics.push(StaticDef::GrantTrigger {
+                            scope: crate::behavior::BuffScope::Matching(Selector {
+                                remembered: true,
+                                ..Default::default()
+                            }),
+                            trigger: Box::new(t),
+                        });
+                    }
+                    if matches!(what, ObjRef::Each(_)) {
+                        fail("Animate all with granted triggers");
+                        return None;
+                    }
+                    out.push(Effect::TempStatic {
+                        statics,
+                        remember: Some(what.clone()),
+                        until_eot,
+                        until_next_turn: false,
+                    });
+                }
                 out.push(Effect::Animate {
                     what,
                     power,
@@ -3625,6 +3650,53 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 all_basic_land_types: all_basic,
             });
         }
+        "Continuous" if p.contains_key("AddTrigger") => {
+            let mut q = p.clone();
+            q.remove("AddTrigger");
+            q.remove("AddSVar");
+            let scope = match (
+                q.get("AffectedDefined").map(|s| s.as_str()),
+                q.get("Affected").map(|s| s.as_str()),
+            ) {
+                (Some("Self"), _) | (None, Some("Card.Self")) => {
+                    crate::behavior::BuffScope::SelfOnly
+                }
+                (Some("Enchanted") | Some("Equipped"), _) => crate::behavior::BuffScope::Attached,
+                (None, Some(a))
+                    if matches!(
+                        a,
+                        "Creature.EquippedBy"
+                            | "Creature.EnchantedBy"
+                            | "Card.EquippedBy"
+                            | "Card.EnchantedBy"
+                    ) =>
+                {
+                    crate::behavior::BuffScope::Attached
+                }
+                (None, Some(a)) => crate::behavior::BuffScope::Matching(valid(a)?),
+                _ => {
+                    fail("AddTrigger scope");
+                    return None;
+                }
+            };
+            for name in p.get("AddTrigger")?.split(" & ").flat_map(|x| x.split(',')) {
+                let t = translate_trigger_svar(face, name.trim())?;
+                fd.statics.push(StaticDef::GrantTrigger {
+                    scope: scope.clone(),
+                    trigger: Box::new(t),
+                });
+            }
+            // Anything else on the line (P/T, keywords) is translated as usual.
+            let rest: Vec<&String> = q
+                .keys()
+                .filter(|k| {
+                    !["Mode", "Affected", "AffectedDefined", "Description"].contains(&k.as_str())
+                })
+                .collect();
+            if !rest.is_empty() {
+                static_line(&q, face, fd)?;
+            }
+        }
         "Continuous" if p.contains_key("AddAbility") => {
             known_or_fail(p, &["Mode", "Affected", "AddAbility"])?;
             let ab = face.svars.get(p.get("AddAbility")?)?;
@@ -3692,6 +3764,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                     "CharacteristicDefining",
                     "SetPower",
                     "SetToughness",
+                    "AddSVar",
                 ],
             )?;
             if p.get("CharacteristicDefining")
@@ -4086,6 +4159,34 @@ thread_local! {
 }
 
 /// Translate one face. `base` comes from the Scryfall card (names, costs, types, P/T).
+/// Translate a granted trigger (an SVar holding a "Mode$ ..." trigger line) with the normal
+/// trigger translation. Diagnostics of the card being translated are left untouched.
+fn translate_trigger_svar(ff: &ForgeFace, name: &str) -> Option<TriggerDef> {
+    let line = ff.svars.get(name)?.clone();
+    let mini = ForgeFace {
+        name: ff.name.clone(),
+        lines: vec![("T".to_string(), line)],
+        svars: ff.svars.clone(),
+    };
+    let saved = LINE_REASONS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let mut notes = vec![];
+    let fd = translate_face(&mini, FaceDef::default(), &mut notes);
+    let reasons = LINE_REASONS.with(|r| std::mem::replace(&mut *r.borrow_mut(), saved));
+    // The outer translation continues with the same SVar context.
+    SVAR_CTX.with(|c| *c.borrow_mut() = ff.svars.clone());
+    if let Some(r) = reasons.first() {
+        fail(format!("granted trigger: {}", r.2));
+        return None;
+    }
+    match (fd.triggers.len(), fd.lines.first().map(|l| &l.status)) {
+        (1, Some(LineStatus::Implemented)) => fd.triggers.into_iter().next(),
+        _ => {
+            fail("granted trigger (approximated or several)");
+            None
+        }
+    }
+}
+
 fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> FaceDef {
     SVAR_CTX.with(|c| *c.borrow_mut() = ff.svars.clone());
     let keep_intrinsic: Vec<ManaAbilityDef> = fd.mana_abilities.clone();

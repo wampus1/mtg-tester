@@ -1699,10 +1699,9 @@ impl GameState {
                         face,
                         index,
                         mode,
+                        granted,
                     } => {
-                        let mut t = self.defs[def as usize].faces[face as usize].triggers
-                            [index as usize]
-                            .clone();
+                        let mut t = self.trigger_def(def, face, index as usize, &granted);
                         if let Some((mt, me)) = t.modes.get(mode as usize).cloned() {
                             t.targets = mt;
                             t.effects = me;

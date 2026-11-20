@@ -299,6 +299,11 @@ pub enum StaticDef {
         /// "prevent" | "double" | "plus:N"
         kind: String,
     },
+    /// Permanents in scope have this triggered ability ("equipped creature has 'whenever ...'").
+    GrantTrigger {
+        scope: BuffScope,
+        trigger: Box<crate::script::TriggerDef>,
+    },
     /// Permanents in scope gain card types and subtypes ("each land is a Forest";
     /// `all_basic_land_types`: every basic land type).
     AddTypes {

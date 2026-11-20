@@ -97,6 +97,7 @@ impl GameState {
             | StaticDef::MayPlayFrom { .. }
             | StaticDef::CantBlockBy { .. }
             | StaticDef::DamageMod { .. }
+            | StaticDef::GrantTrigger { .. }
             | StaticDef::Restrict { .. } => {}
             StaticDef::AddTypes {
                 scope,
@@ -166,6 +167,15 @@ impl GameState {
                 }
             }
         }
+    }
+
+    pub(crate) fn in_scope_pub(
+        &self,
+        scope: &crate::behavior::BuffScope,
+        src: ObjectId,
+        id: ObjectId,
+    ) -> bool {
+        self.in_scope(scope, src, id)
     }
 
     fn in_scope(&self, scope: &crate::behavior::BuffScope, src: ObjectId, id: ObjectId) -> bool {
