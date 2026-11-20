@@ -411,8 +411,14 @@ fn unsupported_mana_costs_are_inert() {
         None,
         "A:AB$ Mana | Cost$ Sac<1/Creature> | Produced$ R | SpellDescription$ Add {R}.",
     );
-    assert!(pod.front().mana_abilities.is_empty());
-    assert!(pod.tier >= Tier::C);
+    // Now supported: each sacrifice pays once, so a lone Pod Thing makes exactly one {R}.
+    assert_eq!(pod.front().mana_abilities.len(), 1);
+    let mut w = world(vec![pod], &["Pod Thing"], &[], &[]);
+    let st = &mut w.st;
+    let r = mtg_cards::ManaCost::parse("{R}").unwrap();
+    let rr = mtg_cards::ManaCost::parse("{R}{R}").unwrap();
+    assert!(st.find_payment(0, &r).is_some());
+    assert!(st.find_payment(0, &rr).is_none(), "not unlimited mana");
 }
 
 #[test]
@@ -1204,4 +1210,18 @@ fn attack_tax_limits_attackers() {
     assert!(on_battlefield(st, "Forest")
         .iter()
         .all(|&f| st.obj(f).tapped));
+}
+
+#[test]
+fn sacrifice_outlet_pays_mana() {
+    let altar = fdef("Bone Altar", "{3}", "Artifact", None, None, "A:AB$ Mana | Cost$ Sac<1/Creature> | Produced$ C | Amount$ 2 | SpellDescription$ Add {C}{C}.");
+    assert_ne!(altar.tier, Tier::C, "{:?}", altar.faces[0].lines);
+    let mut w = world(vec![altar], &["Island", "Bone Altar", "Bear"], &[], &[]);
+    let st = &mut w.st;
+    let cost = mtg_cards::ManaCost::generic(3);
+    let pay = st
+        .find_payment(0, &cost)
+        .expect("Island plus a sacrificed Bear pay {3}");
+    assert!(st.mana_available(0) < 3, "sacrifices are not budgeted");
+    let _ = pay;
 }

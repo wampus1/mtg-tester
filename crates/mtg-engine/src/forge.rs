@@ -2790,8 +2790,13 @@ fn mana_ability(
             return None;
         }
     };
+    // "Sacrifice a creature: Add ...": the solver sacrifices one matching permanent.
+    let sac_other = match &c.sacrifice_other {
+        Some((1, sel)) if !c.tap && c.tap_others.is_none() && c.mana.is_none() => Some(sel.clone()),
+        _ => None,
+    };
     if c.discard_self
-        || c.sacrifice_other.is_some()
+        || (c.sacrifice_other.is_some() && sac_other.is_none())
         || c.loyalty.is_some()
         || c.discard_cards > 0
         || c.remove_plus_counters > 0
@@ -2887,6 +2892,7 @@ fn mana_ability(
             prod,
             sacrifice: c.sacrifice_self,
             tap_others: c.tap_others,
+            sacrifice_other: sac_other,
             input_generic: input,
             condition: cond,
             scale,

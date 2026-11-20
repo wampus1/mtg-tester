@@ -211,6 +211,9 @@ pub struct ManaAbilityDef {
     /// "Tap an untapped artifact you control: Add {U}": the cost taps other permanents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tap_others: Option<(u32, crate::script::Selector)>,
+    /// "Sacrifice a creature: Add {C}{C}": the cost sacrifices another permanent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sacrifice_other: Option<crate::script::Selector>,
     /// Generic mana the ability costs ("{1}, {T}: Add {U}{B}").
     #[serde(default)]
     pub input_generic: u32,
@@ -699,6 +702,7 @@ pub(crate) fn parse_line_v0(line: &str) -> Option<Vec<Parsed>> {
                 prod,
                 sacrifice: false,
                 tap_others: None,
+                sacrifice_other: None,
                 input_generic: 0,
                 condition: None,
                 scale: None,
@@ -907,6 +911,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
                 prod,
                 sacrifice: false,
                 tap_others: None,
+                sacrifice_other: None,
                 input_generic: 0,
                 condition: None,
                 scale: None,

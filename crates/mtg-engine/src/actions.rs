@@ -173,6 +173,7 @@ impl GameState {
         };
         // Abilities granted by other permanents: "Tap an untapped artifact you control: Add {U}."
         let mut granted: Vec<(ObjectId, crate::behavior::ManaAbilityDef)> = vec![];
+        let mut sac_granted: Vec<(ObjectId, crate::behavior::ManaAbilityDef)> = vec![];
         // Static grants: "Lands you control have '{T}: Add one mana of any color.'"
         let mut static_grants: Vec<(
             ObjectId,
@@ -183,6 +184,9 @@ impl GameState {
             for m in &self.face_of(id).mana_abilities {
                 if let Some((1, _)) = &m.tap_others {
                     granted.push((id, m.clone()));
+                }
+                if m.sacrifice_other.is_some() {
+                    sac_granted.push((id, m.clone()));
                 }
             }
             for st in &self.face_of(id).statics {
@@ -249,7 +253,7 @@ impl GameState {
             let mut options = vec![];
             let mut om = vec![];
             for m in &f.mana_abilities {
-                if m.tap_others.is_some() {
+                if m.tap_others.is_some() || m.sacrifice_other.is_some() {
                     continue;
                 }
                 if let Some(c) = &m.condition {
@@ -340,6 +344,23 @@ impl GameState {
                             input_generic: m.input_generic,
                         });
                         om.push((m.sacrifice, m.tap));
+                    }
+                }
+            }
+            // Sacrifice outlets: this permanent can be sacrificed for the outlet's mana. The
+            // harm is high so it is used only when nothing else pays.
+            for (gsrc, m) in &sac_granted {
+                let sel = m.sacrifice_other.as_ref().unwrap();
+                if self.matches(sel, p, Some(*gsrc), id) {
+                    if let Some((slots, same)) = prod_slots(&m.prod) {
+                        options.push(SourceOption {
+                            slots,
+                            same_type: same,
+                            life_cost: m.life,
+                            extra_harm: 6.0 + f.mana_cost.mana_value() as f64,
+                            input_generic: 0,
+                        });
+                        om.push((true, false));
                     }
                 }
             }
@@ -545,12 +566,22 @@ impl GameState {
     }
 
     /// Total mana units potentially available (pool + untapped sources), ignoring colors.
+    /// Sacrifice-outlet options (sacrifice another permanent, no tap) are not counted.
     pub fn mana_available(&self, p: PlayerId) -> u32 {
+        let (srcs, meta) = self.mana_sources_meta(p, &[]);
         (self.player(p).pool.len()
-            + self
-                .mana_sources(p)
+            + srcs
                 .iter()
-                .map(|s| s.options.iter().map(|o| o.slots.len()).max().unwrap_or(0))
+                .zip(meta.iter())
+                .map(|(s, m)| {
+                    s.options
+                        .iter()
+                        .zip(m.iter())
+                        .filter(|(_, (sac, tap))| !(*sac && !*tap))
+                        .map(|(o, _)| o.slots.len())
+                        .max()
+                        .unwrap_or(0)
+                })
                 .sum::<usize>()) as u32
     }
 
