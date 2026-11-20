@@ -85,7 +85,7 @@ fn contexts(f: &BTreeMap<String, f64>) -> Vec<&'static str> {
 
 /// Play the game to the end with `pilot` (and optional disruption); return the kill turn
 /// (turn limit + 1 if none, + 5 more if the deck lost).
-fn finish(
+pub fn finish(
     mut st: GameState,
     mut pilot: HeuristicPilot,
     mut dis: Option<crate::opponents::Disruptor>,

@@ -819,7 +819,7 @@ impl HeuristicPilot {
                     let d_idx = o.def;
                     let (fs, expl) =
                         self.blend(view, defs, d_idx, "cast", s as f64, extra, &extra_tags);
-                    if Self::understanding(&defs[d_idx as usize]) < 0.5 && fs < 4.0 {
+                    if Self::understanding(&defs[d_idx as usize]) < 0.5 && fs < -5.0 {
                         continue; // the tag brain judges this play not worth making now
                     }
                     (fs.round() as i32, format!("{}{}", why.join(", "), expl))
