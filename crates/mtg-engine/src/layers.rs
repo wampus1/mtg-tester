@@ -100,6 +100,46 @@ impl GameState {
         }
     }
 
+    /// Apply a static ability of a temporary effect (Buff only; restrictions are read in combat).
+    fn apply_temp_static(
+        &self,
+        st: &StaticDef,
+        te: &TempEffect,
+        id: ObjectId,
+        c: &mut Chars,
+        pt_mods: &mut Vec<(i32, i32)>,
+    ) {
+        if let StaticDef::Buff {
+            scope: crate::behavior::BuffScope::Matching(sel),
+            power,
+            toughness,
+            negate,
+            keywords,
+        } = st
+        {
+            let src = self.try_obj(te.source).map(|_| te.source);
+            if self.matches_base(sel, te.controller, src, id) {
+                c.keywords = c.keywords.union(*keywords);
+                let amt = |a: &crate::script::Amount| match a {
+                    crate::script::Amount::N(n) => *n,
+                    crate::script::Amount::Count(s2) => self.count_matching(s2, te.controller, src),
+                    _ => 0,
+                };
+                let k = te.count as i32;
+                let (mut p, mut t) = (amt(power) * k, amt(toughness) * k);
+                if negate.0 {
+                    p = -p;
+                }
+                if negate.1 {
+                    t = -t;
+                }
+                if p != 0 || t != 0 {
+                    pt_mods.push((p, t));
+                }
+            }
+        }
+    }
+
     fn in_scope(&self, scope: &crate::behavior::BuffScope, src: ObjectId, id: ObjectId) -> bool {
         match scope {
             crate::behavior::BuffScope::SelfOnly => src == id,
@@ -136,6 +176,24 @@ impl GameState {
     /// Combat restrictions from static abilities: (can't attack, can't block) for a creature.
     pub fn restricted(&self, id: ObjectId) -> (bool, bool) {
         let (mut a, mut b) = (false, false);
+        for (ti, te) in self.temp_effects.iter().enumerate() {
+            self.temp_remembered.set(ti);
+            for st in &te.statics {
+                if let StaticDef::Restrict {
+                    scope: crate::behavior::BuffScope::Matching(sel),
+                    cant_attack,
+                    cant_block,
+                } = st
+                {
+                    let src = self.try_obj(te.source).map(|_| te.source);
+                    if self.matches_base(sel, te.controller, src, id) {
+                        a |= *cant_attack;
+                        b |= *cant_block;
+                    }
+                }
+            }
+            self.temp_remembered.set(usize::MAX);
+        }
         for s in self.restriction_sources() {
             for st in &self.face_of(s).statics {
                 if let StaticDef::Restrict {
@@ -156,6 +214,19 @@ impl GameState {
 
     /// "Can't be blocked by ..." restrictions from static abilities.
     pub fn block_forbidden(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
+        for (ti, te) in self.temp_effects.iter().enumerate() {
+            self.temp_remembered.set(ti);
+            let src = self.try_obj(te.source).map(|_| te.source);
+            let hit = te.statics.iter().any(|st| {
+                matches!(st, StaticDef::CantBlockBy { attacker: asel, blocker: bsel }
+                    if self.matches_base(asel, te.controller, src, attacker)
+                        && bsel.as_ref().map(|b| self.matches_base(b, te.controller, src, blocker)).unwrap_or(true))
+            });
+            self.temp_remembered.set(usize::MAX);
+            if hit {
+                return true;
+            }
+        }
         for s in self.restriction_sources() {
             for st in &self.face_of(s).statics {
                 if let StaticDef::CantBlockBy {
@@ -292,6 +363,13 @@ impl GameState {
                 self.apply_static(st, s, id, &mut c, &mut pt_mods);
             }
         }
+        for (ti, te) in self.temp_effects.iter().enumerate() {
+            self.temp_remembered.set(ti);
+            for st in &te.statics {
+                self.apply_temp_static(st, te, id, &mut c, &mut pt_mods);
+            }
+        }
+        self.temp_remembered.set(usize::MAX);
         for e in self.eot_pumps.iter().filter(|e| e.object == id) {
             c.keywords = c.keywords.union(e.keywords);
             pt_mods.push((e.power, e.toughness));

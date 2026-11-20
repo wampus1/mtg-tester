@@ -177,7 +177,7 @@ impl KeywordSet {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
 pub enum ManaProd {
     /// Fixed units, e.g. {C}{C}.
     Fixed(Vec<ManaType>),
@@ -193,7 +193,7 @@ pub enum ManaProd {
     ChosenColor,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
 pub struct ManaAbilityDef {
     pub tap: bool,
     pub life: u32,
@@ -215,7 +215,7 @@ pub struct ManaAbilityDef {
     pub scale: Option<ManaScale>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
 pub enum ManaScale {
     /// Number of permanents matching the selector.
     Count(crate::script::Selector),
@@ -246,7 +246,7 @@ pub struct Filter {
     pub other: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
 pub enum StaticDef {
     /// Bonus to the object this permanent is attached to (Equipment, Auras).
     Attached {
@@ -306,7 +306,7 @@ pub enum StaticDef {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
 pub enum BuffScope {
     /// The source itself.
     SelfOnly,
@@ -338,7 +338,7 @@ pub struct LineReport {
     pub status: LineStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct FaceDef {
     pub name: String,
     pub mana_cost: ManaCost,

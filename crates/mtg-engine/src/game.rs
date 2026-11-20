@@ -49,10 +49,12 @@ impl GameState {
             pending_triggers: vec![],
             eot_pumps: vec![],
             animations: vec![],
+            temp_effects: vec![],
             token_defs: BTreeMap::new(),
             bf_version: 0,
             static_cache: Default::default(),
             restrict_cache: Default::default(),
+            temp_remembered: std::cell::Cell::new(usize::MAX),
             config,
         };
         st.register_tokens();
@@ -780,6 +782,10 @@ impl GameState {
                     o.regen_shields = 0;
                 }
                 self.eot_pumps.clear();
+                if self.temp_effects.iter().any(|t| t.until_eot) {
+                    self.temp_effects.retain(|t| !t.until_eot);
+                    self.bf_version += 1;
+                }
                 if self.animations.iter().any(|a| a.until_eot) {
                     self.animations.retain(|a| !a.until_eot);
                     self.bf_version += 1;

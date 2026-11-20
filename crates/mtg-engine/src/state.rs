@@ -467,6 +467,23 @@ pub struct Resolution {
     pub awaiting: Option<Awaiting>,
 }
 
+/// A temporary or permanent continuous effect created by a spell or ability.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TempEffect {
+    pub controller: PlayerId,
+    pub source: ObjectId,
+    pub statics: Vec<crate::behavior::StaticDef>,
+    pub remembered: Vec<ObjectId>,
+    pub until_eot: bool,
+    /// Identical effects stack: applied `count` times (bonuses multiply).
+    #[serde(default = "one_u32")]
+    pub count: u32,
+}
+
+fn one_u32() -> u32 {
+    1
+}
+
 /// "Becomes a 3/3 Elemental creature with haste" (until end of turn or permanently).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Animation {
@@ -647,6 +664,8 @@ pub struct GameState {
     pub eot_pumps: Vec<EotPump>,
     #[serde(default)]
     pub animations: Vec<Animation>,
+    #[serde(default)]
+    pub temp_effects: Vec<TempEffect>,
     /// Token definitions by token key (appended to `defs` at game start).
     pub token_defs: BTreeMap<String, DefIdx>,
     /// Incremented whenever battlefield membership or attachment order changes.
@@ -655,6 +674,9 @@ pub struct GameState {
     /// Cache: (bf_version, permanents with static abilities sorted by timestamp).
     #[serde(skip)]
     pub static_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,
+    /// Objects remembered by the temporary effect currently being applied (layer scratch).
+    #[serde(skip)]
+    pub temp_remembered: std::cell::Cell<usize>,
     /// Permanents with combat-restriction statics, per battlefield version.
     #[serde(skip)]
     pub restrict_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,

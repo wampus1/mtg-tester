@@ -320,7 +320,17 @@ pub fn to_rules(stats: &BTreeMap<String, Stat>, min_n: u64, scale: f64) -> Learn
     const SHRINK: f64 = 150.0;
     let mut rules = vec![];
     let mut weights: BTreeMap<String, [f64; 3]> = BTreeMap::new();
-    for (k, s) in stats {
+    // Correlated tags on the same cards give identical statistics: keep one entry per identical
+    // (kind, situation, sample size, mean) so a single lesson is not counted several times.
+    // The more specific tag (longer name) is kept.
+    let mut entries: Vec<(&String, &Stat)> = stats.iter().collect();
+    entries.sort_by(|a, b| {
+        let ta = a.0.split('|').nth(1).unwrap_or("").len();
+        let tb = b.0.split('|').nth(1).unwrap_or("").len();
+        tb.cmp(&ta).then(a.0.cmp(b.0))
+    });
+    let mut seen: std::collections::BTreeSet<(String, String, u64, i64)> = Default::default();
+    for (k, s) in entries {
         if s.n < min_n {
             continue;
         }
@@ -331,6 +341,14 @@ pub fn to_rules(stats: &BTreeMap<String, Stat>, min_n: u64, scale: f64) -> Learn
             it.next().unwrap_or(""),
         );
         if cell == "all" || cell.is_empty() {
+            continue;
+        }
+        if !seen.insert((
+            kind.to_string(),
+            cell.to_string(),
+            s.n,
+            (s.mean() * 1e6).round() as i64,
+        )) {
             continue;
         }
         let base = stats.get(&format!("{kind}|{tag}|all"));

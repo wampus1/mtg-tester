@@ -276,6 +276,7 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "tapped" => sel.tapped = Some(true),
             "attacking" => sel.attacking = Some(true),
             "ChosenType" => sel.chosen_type = true,
+            "IsRemembered" => sel.remembered = true,
             "ChosenColor" => sel.chosen_color = true,
             "Self" => sel.self_only = true,
             _ if p.starts_with("counters_") && counter_prop(p).is_some() => {
@@ -791,6 +792,101 @@ impl<'a> Tx<'a> {
                     what: ObjRef::Each(valid(p.get("ValidCards")?)?),
                     kind: CounterKind::PlusOne,
                     n: self.amount(p.get("CounterNum"), 1)?,
+                });
+            }
+            "Effect" => {
+                // Temporary (until end of turn) or permanent (emblem) continuous effects.
+                allow!(
+                    "StaticAbilities",
+                    "Duration",
+                    "RememberObjects",
+                    "ExileOnMoved",
+                    "ForgetOnMoved",
+                    "Name",
+                    "Image",
+                    "Planeswalker",
+                    "Ultimate",
+                    "AILogic"
+                );
+                tgt = self.add_target(&p)?;
+                let until_eot = match p.get("Duration").map(|s| s.as_str()) {
+                    None => !p
+                        .get("Name")
+                        .map(|n| n.starts_with("Emblem"))
+                        .unwrap_or(false),
+                    Some("Permanent") => false,
+                    Some(d) => {
+                        fail(format!("Effect duration {d}"));
+                        return None;
+                    }
+                };
+                let remember = match p.get("RememberObjects").map(|s| s.as_str()) {
+                    None => None,
+                    Some("Targeted") => Some(ObjRef::Target(
+                        tgt.or(self.targets.len().checked_sub(1).map(|x| x as u8))?,
+                    )),
+                    Some("Remembered") if self.remembered => Some(ObjRef::Previous),
+                    Some("Self") => Some(ObjRef::This),
+                    Some(r) => {
+                        fail(format!("Effect remembers {r}"));
+                        return None;
+                    }
+                };
+                let mut statics = vec![];
+                for name in p.get("StaticAbilities")?.split(',') {
+                    let body = self.face.svars.get(name.trim())?;
+                    let sp = params(body);
+                    let mut tmp = FaceDef::default();
+                    static_line(&sp, self.face, &mut tmp)?;
+                    if tmp.keywords != KeywordSet::default() || tmp.statics.len() != 1 {
+                        fail("Effect static on the effect itself");
+                        return None;
+                    }
+                    let st = match tmp.statics.pop().unwrap() {
+                        StaticDef::Anthem {
+                            filter,
+                            power,
+                            toughness,
+                            keywords,
+                        } => StaticDef::Buff {
+                            scope: crate::behavior::BuffScope::Matching(Selector {
+                                all_types: filter.types.clone(),
+                                subtypes: filter.subtypes.clone(),
+                                controller: filter.you_control.then_some(Who::You),
+                                other: filter.other,
+                                ..Default::default()
+                            }),
+                            power: Amount::N(power),
+                            toughness: Amount::N(toughness),
+                            negate: (false, false),
+                            keywords,
+                        },
+                        st @ (StaticDef::Buff {
+                            scope: crate::behavior::BuffScope::Matching(_),
+                            ..
+                        }
+                        | StaticDef::CantBlockBy { .. }
+                        | StaticDef::Restrict {
+                            scope: crate::behavior::BuffScope::Matching(_),
+                            ..
+                        }) => st,
+                        other => {
+                            fail(format!(
+                                "Effect static {}",
+                                format!("{other:?}")
+                                    .split([' ', '{', '('])
+                                    .next()
+                                    .unwrap_or("")
+                            ));
+                            return None;
+                        }
+                    };
+                    statics.push(st);
+                }
+                out.push(Effect::TempStatic {
+                    statics,
+                    remember,
+                    until_eot,
                 });
             }
             "Regenerate" => {
@@ -2442,6 +2538,16 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             known_or_fail(p, &["Mode", "Affected", "SetMaxHandSize"])?;
             fd.statics.push(StaticDef::NoMaxHandSize);
         }
+        "Continuous"
+            if p.get("AffectedZone")
+                .map(|z| z == "Battlefield")
+                .unwrap_or(false) =>
+        {
+            // "AffectedZone$ Battlefield" is the default: drop it and translate normally.
+            let mut q = p.clone();
+            q.remove("AffectedZone");
+            return static_line(&q, face, fd);
+        }
         "Continuous" if p.contains_key("AffectedZone") => {
             // Play permissions from other zones; "may look at the top card" is information only.
             known_or_fail(
@@ -2686,6 +2792,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                         && sel.legendary.is_none()
                         && !sel.chosen_type
                         && !sel.chosen_color
+                        && !sel.remembered
                         && !sel.self_only
                         && sel.counters.is_empty()
                         && sel.basic == false

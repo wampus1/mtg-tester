@@ -46,6 +46,10 @@ enum Cmd {
         /// Output (default: $MTG_TESTER_DATA/learned-tag-weights.json)
         #[arg(long, short)]
         out: Option<PathBuf>,
+        /// Rebuild the rules from a saved statistics file (learned-tag-weights.stats.json)
+        /// instead of simulating
+        #[arg(long)]
+        from_stats: Option<PathBuf>,
     },
     /// Local web UI: runs, reports, replay viewer, deck import
     Serve {
@@ -556,82 +560,87 @@ pub fn run() -> Result<()> {
             exclude,
             seed,
             out,
+            from_stats,
         } => {
-            let db = load_db(&cli.snapshot)?;
-            let forge = mtg_sim::scripts::default_forge();
-            let excl: Vec<String> = exclude
-                .iter()
-                .map(|e| mtg_cards::db::normalize_name(e))
-                .collect();
-            let mut cmds: Vec<_> = db
-                .cards()
-                .iter()
-                .filter(|c| {
-                    c.commander.can_be_commander
-                        && c.commander_legality == mtg_cards::model::Legality::Legal
-                        && c.edhrec_rank.is_some()
-                })
-                .collect();
-            cmds.sort_by_key(|c| c.edhrec_rank.unwrap());
             let mut total: std::collections::BTreeMap<String, mtg_sim::learn::Stat> =
                 Default::default();
             let mut used = 0;
-            for c in cmds {
-                if used >= *commanders {
-                    break;
-                }
-                if excl
+            if let Some(f) = from_stats {
+                total = serde_json::from_str(&std::fs::read_to_string(f)?)?;
+            } else {
+                let db = load_db(&cli.snapshot)?;
+                let forge = mtg_sim::scripts::default_forge();
+                let excl: Vec<String> = exclude
                     .iter()
-                    .any(|e| mtg_cards::db::normalize_name(&c.name).starts_with(e.as_str()))
-                {
-                    continue;
-                }
-                let Ok(deck) = mtg_sim::decks::reference_deck(&db, &c.name) else {
-                    continue;
-                };
-                let mut t = mtg_sim::decks::DefTable::with_forge(forge.clone());
-                let Ok(l) = mtg_sim::decks::load_deck(
-                    &db,
-                    &deck,
-                    &mut t,
-                    mtg_sim::decks::UnsupportedPolicy::Stub,
-                ) else {
-                    continue;
-                };
-                let plan = mtg_sim::plan::generate(
-                    &deck.id,
-                    &deck.name,
-                    &t.defs,
-                    &l.commanders,
-                    &l.library,
-                );
-                let defs = t.freeze();
-                used += 1;
-                for (si, preset) in [None, Some("mid")].iter().enumerate() {
-                    let mut sc = mtg_sim::goldfish::GoldfishScenario::default();
-                    sc.disruption = preset.map(|p| mtg_sim::opponents::preset(p).unwrap().0);
-                    let cfg = mtg_sim::learn::LearnConfig {
-                        games_per_deck: *games_per_deck,
-                        sample_rate: *sample_rate,
-                        candidates: 3,
-                        seed: seed.wrapping_add((used * 10 + si) as u64),
-                        scenario: sc,
+                    .map(|e| mtg_cards::db::normalize_name(e))
+                    .collect();
+                let mut cmds: Vec<_> = db
+                    .cards()
+                    .iter()
+                    .filter(|c| {
+                        c.commander.can_be_commander
+                            && c.commander_legality == mtg_cards::model::Legality::Legal
+                            && c.edhrec_rank.is_some()
+                    })
+                    .collect();
+                cmds.sort_by_key(|c| c.edhrec_rank.unwrap());
+                for c in cmds {
+                    if used >= *commanders {
+                        break;
+                    }
+                    if excl
+                        .iter()
+                        .any(|e| mtg_cards::db::normalize_name(&c.name).starts_with(e.as_str()))
+                    {
+                        continue;
+                    }
+                    let Ok(deck) = mtg_sim::decks::reference_deck(&db, &c.name) else {
+                        continue;
                     };
-                    let st = mtg_sim::learn::learn_deck(
-                        defs.clone(),
+                    let mut t = mtg_sim::decks::DefTable::with_forge(forge.clone());
+                    let Ok(l) = mtg_sim::decks::load_deck(
+                        &db,
+                        &deck,
+                        &mut t,
+                        mtg_sim::decks::UnsupportedPolicy::Stub,
+                    ) else {
+                        continue;
+                    };
+                    let plan = mtg_sim::plan::generate(
+                        &deck.id,
+                        &deck.name,
+                        &t.defs,
                         &l.commanders,
                         &l.library,
-                        &plan,
-                        &cfg,
                     );
-                    for (k, v) in st {
-                        let e = total.entry(k).or_default();
-                        e.n += v.n;
-                        e.sum += v.sum;
-                        e.sumsq += v.sumsq;
+                    let defs = t.freeze();
+                    used += 1;
+                    for (si, preset) in [None, Some("mid")].iter().enumerate() {
+                        let mut sc = mtg_sim::goldfish::GoldfishScenario::default();
+                        sc.disruption = preset.map(|p| mtg_sim::opponents::preset(p).unwrap().0);
+                        let cfg = mtg_sim::learn::LearnConfig {
+                            games_per_deck: *games_per_deck,
+                            sample_rate: *sample_rate,
+                            candidates: 3,
+                            seed: seed.wrapping_add((used * 10 + si) as u64),
+                            scenario: sc,
+                        };
+                        let st = mtg_sim::learn::learn_deck(
+                            defs.clone(),
+                            &l.commanders,
+                            &l.library,
+                            &plan,
+                            &cfg,
+                        );
+                        for (k, v) in st {
+                            let e = total.entry(k).or_default();
+                            e.n += v.n;
+                            e.sum += v.sum;
+                            e.sumsq += v.sumsq;
+                        }
                     }
+                    eprintln!("{used}: {} done ({} tag/turn cells)", c.name, total.len());
                 }
-                eprintln!("{used}: {} done ({} tag/turn cells)", c.name, total.len());
             }
             let learned = mtg_sim::learn::to_rules(&total, 40, 3.0);
             let kb = learned.kb;

@@ -58,6 +58,9 @@ impl GameState {
         if s.self_only && Some(id) != src {
             return false;
         }
+        if s.remembered && !self.is_temp_remembered(id) {
+            return false;
+        }
         if !self.chosen_ok(s, src, id) {
             return false;
         }
@@ -230,6 +233,7 @@ impl GameState {
         }
         !(s.other && Some(id) == src)
             && !(s.self_only && Some(id) != src)
+            && !(s.remembered && !self.is_temp_remembered(id))
             && self.chosen_ok(s, src, id)
             && self.matches_extra(s, id, false)
     }
@@ -433,6 +437,15 @@ impl GameState {
             }
         }
         cost.minus_generic(reduce)
+    }
+
+    /// Is `id` remembered by the temporary effect currently being applied?
+    pub(crate) fn is_temp_remembered(&self, id: ObjectId) -> bool {
+        let i = self.temp_remembered.get();
+        self.temp_effects
+            .get(i)
+            .map(|t| t.remembered.contains(&id))
+            .unwrap_or(false)
     }
 
     /// "Of the chosen type/color" relative to the source's choice.
@@ -1211,6 +1224,35 @@ impl GameState {
                 for o in objs {
                     self.deal_damage(r.source, DamageTarget::Object(o), n, false);
                 }
+            }
+            Effect::TempStatic {
+                statics,
+                remember,
+                until_eot,
+            } => {
+                let remembered = match &remember {
+                    Some(w) => self.objects_of(w, r),
+                    None => vec![],
+                };
+                let te = crate::state::TempEffect {
+                    controller: r.controller,
+                    source: r.source,
+                    statics,
+                    remembered,
+                    until_eot,
+                    count: 1,
+                };
+                match self.temp_effects.iter_mut().find(|x| {
+                    x.controller == te.controller
+                        && x.source == te.source
+                        && x.statics == te.statics
+                        && x.remembered == te.remembered
+                        && x.until_eot == te.until_eot
+                }) {
+                    Some(x) => x.count += 1,
+                    None => self.temp_effects.push(te),
+                }
+                self.bf_version += 1;
             }
             Effect::Regenerate { what } => {
                 for o in self.objects_of(&what, r) {

@@ -73,6 +73,9 @@ pub struct Selector {
     /// Has the color chosen for the source.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chosen_color: bool,
+    /// One of the objects a temporary effect remembers ("target creature ... this turn").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remembered: bool,
     /// Counter comparisons: (counter name, comparison, number).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<(String, Cmp, i32)>,
@@ -251,6 +254,14 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// A temporary (until end of turn) or permanent (emblem) continuous effect: static abilities
+    /// that apply while it lasts. `remember` binds "IsRemembered" selectors to these objects.
+    TempStatic {
+        statics: Vec<crate::behavior::StaticDef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remember: Option<ObjRef>,
+        until_eot: bool,
+    },
     /// The next time each object would be destroyed this turn, regenerate it instead.
     Regenerate {
         what: ObjRef,
@@ -754,6 +765,13 @@ pub fn describe(e: &Effect) -> String {
         ExileGraveyard { who } => format!("exile the graveyard of {who:?}"),
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
+        TempStatic { until_eot, .. } => {
+            if *until_eot {
+                "a continuous effect until end of turn".into()
+            } else {
+                "an emblem".into()
+            }
+        }
         Animate {
             what,
             power,
@@ -847,6 +865,10 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                     }
                 }
             }
+            TempStatic {
+                remember: Some(what),
+                ..
+            } => obj(what, k),
             May { effects } => offset_targets(effects, k),
             Unless { payer, effects, .. } => {
                 pl(payer, k);
