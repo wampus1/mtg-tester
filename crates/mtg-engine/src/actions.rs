@@ -2047,6 +2047,19 @@ impl GameState {
         o.controller = controller;
         o.controlled_since = turn;
         o.tapped = f.enters_tapped;
+        if !f.enters_tapped {
+            let tapped = self.static_sources().into_iter().any(|s| {
+                self.face_of(s).statics.iter().any(|st| match st {
+                    crate::behavior::StaticDef::EntersTapped(sel) => {
+                        self.matches(sel, self.obj(s).controller, Some(s), id)
+                    }
+                    _ => false,
+                })
+            });
+            if tapped {
+                self.obj_mut(id).tapped = true;
+            }
+        }
         // Counters it enters with are subject to counter replacements (Doubling Season).
         let loyalty = f
             .loyalty

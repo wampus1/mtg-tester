@@ -2131,6 +2131,21 @@ impl GameState {
                     );
                 }
             }
+            Effect::UntapUpTo { filter, n } => {
+                let n = self.amount(&n, r).clamp(0, 30) as usize;
+                let me = r.controller;
+                let mut cands: Vec<ObjectId> = self
+                    .battlefield_of(me)
+                    .filter(|&id| {
+                        self.obj(id).tapped && self.matches(&filter, me, Some(r.source), id)
+                    })
+                    .collect();
+                // Fixed rule: the permanents with the most mana abilities first.
+                cands.sort_by_key(|&id| std::cmp::Reverse(self.face_of(id).mana_abilities.len()));
+                for id in cands.into_iter().take(n) {
+                    self.obj_mut(id).tapped = false;
+                }
+            }
             Effect::CopySpell { what, n } => {
                 let n = self.amount(&n, r).clamp(0, 20);
                 for o in self.objects_of(&what, r) {

@@ -285,6 +285,8 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// Matching permanents enter the battlefield tapped (from the source controller's view).
+    EntersTapped(crate::script::Selector),
     /// Matching players can't cast matching spells (Grand Abolisher, Rule of Law).
     CantCast {
         filter: crate::script::Selector,

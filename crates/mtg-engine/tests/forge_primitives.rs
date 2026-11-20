@@ -1082,3 +1082,58 @@ fn cast_limits_each_turn() {
     assert!(zaps(st).is_empty(), "second spell this turn is not allowed");
     assert_eq!(st.player(1).life, 37);
 }
+
+#[test]
+fn reanimate_vault_and_untap_lands() {
+    let rean = fdef("Raise Again", "{1}", "Sorcery", None, None, "A:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True | ValidTgts$ Creature | TgtZone$ Graveyard | ChangeNum$ 1 | RememberLKI$ True | SubAbility$ DBLoseLifeYou | SpellDescription$ Reanimate; lose life equal to its mana value.\nSVar:DBLoseLifeYou:DB$ LoseLife | Defined$ You | LifeAmount$ X | SubAbility$ DBCleanup\nSVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True\nSVar:X:RememberedLKI$CardManaCost");
+    let vault = fdef("Stuck Rock", "{1}", "Artifact", None, None, "R:Event$ Untap | ValidCard$ Card.Self | ValidStepTurnToController$ You | Layer$ CantHappen | Description$ This artifact doesn't untap during your untap step.");
+    let search = fdef("Untap Three", "{1}", "Instant", None, None, "A:SP$ Untap | UntapUpTo$ True | UntapType$ Land | Amount$ 3 | SpellDescription$ Untap up to three lands.");
+    assert_eq!(rean.tier, Tier::A, "{:?}", rean.faces[0].lines);
+    assert_eq!(vault.tier, Tier::A, "{:?}", vault.faces[0].lines);
+    assert_ne!(search.tier, Tier::C, "{:?}", search.faces[0].lines);
+    let mut w = world(
+        vec![rean, vault, search],
+        &["Island", "Island", "Island", "Stuck Rock"],
+        &[],
+        &["Raise Again", "Untap Three"],
+    );
+    let st = &mut w.st;
+    let bear_def = st.obj(st.zones.battlefield[0]).def; // any def; replaced below
+    let _ = bear_def;
+    let bear = {
+        let d = w.defs.iter().position(|d| d.name == "Bear").unwrap() as u32;
+        let id = st.create_object_for_test(d, 1, Zone::Graveyard(1));
+        st.zones.graveyard[1].push(id);
+        st.players[1].starting_cards += 1;
+        id
+    };
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Raise Again" && targets == &[Target::Object(bear)]))
+        .expect("can target the bear in a graveyard");
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(on_battlefield(st, "Bear").len(), 1);
+    assert_eq!(st.player(0).life, 38, "lost life equal to its mana value");
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Untap Three"))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    let tapped_islands = on_battlefield(st, "Island")
+        .iter()
+        .filter(|&&i| st.obj(i).tapped)
+        .count();
+    assert!(tapped_islands <= 1, "lands untapped after paying");
+    let rock = on_battlefield(st, "Stuck Rock")[0];
+    st.obj_mut(rock).tapped = true;
+    pass_until(st, Step::Main1, 3);
+    assert!(
+        st.obj(rock).tapped,
+        "doesn't untap during its controller's untap step"
+    );
+    assert!(st.check_invariants().is_empty());
+}

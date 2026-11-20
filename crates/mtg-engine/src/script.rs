@@ -503,6 +503,11 @@ pub enum Effect {
     Untap {
         what: ObjRef,
     },
+    /// "Untap up to N lands": untaps that many tapped matching permanents you control.
+    UntapUpTo {
+        filter: Selector,
+        n: Amount,
+    },
     Sacrifice {
         who: PlayerRef,
         filter: Selector,
@@ -967,6 +972,7 @@ pub fn describe(e: &Effect) -> String {
         Bounce { what } => format!("return {what:?} to hand"),
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
+        UntapUpTo { n, .. } => format!("untap up to {} of your permanents", amt(n)),
         Sacrifice { who, n, .. } => format!("{who:?} sacrifices {}", amt(n)),
         CounterSpell { target, .. } => format!("counter target spell {target}"),
         CopySpell { what, n } => format!("copy spell {what:?} {} time(s)", amt(n)),

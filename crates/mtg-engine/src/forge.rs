@@ -153,6 +153,8 @@ struct Tx<'a> {
     iter_player: bool,
     /// Translating a trigger about the card itself ("the triggered card" is the card).
     self_trigger: bool,
+    /// The remembered objects are exactly the previous effect's target.
+    remembered_target: bool,
     /// Translating a "whenever a player casts" trigger ("the triggered spell" is the cast spell).
     cast_trigger: bool,
 }
@@ -521,6 +523,13 @@ impl<'a> Tx<'a> {
             "Targeted$CardManaCost" | "TargetedLKI$CardManaCost" => {
                 return last.map(Amount::TargetManaValue)
             }
+            // The remembered card is the previous effect's target ("its mana value").
+            "Remembered$CardManaCost" | "RememberedLKI$CardManaCost" if self.remembered_target => {
+                return last.map(Amount::TargetManaValue)
+            }
+            "Remembered$CardPower" | "RememberedLKI$CardPower" if self.remembered_target => {
+                return last.map(Amount::TargetPower)
+            }
             _ => {}
         }
         svar_amount(sv)
@@ -713,8 +722,9 @@ impl<'a> Tx<'a> {
         }
         let mut out = vec![];
         let tgt;
+        let n_targets_before = self.targets.len();
         macro_rules! allow {
-            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
+            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberLKI", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
         }
         match api.as_str() {
             "Draw" => {
@@ -806,6 +816,20 @@ impl<'a> Tx<'a> {
                 allow!("ValidCards", "NoRegen");
                 out.push(Effect::Destroy {
                     what: ObjRef::Each(valid(p.get("ValidCards")?)?),
+                });
+            }
+            "Untap" if p.contains_key("UntapUpTo") => {
+                allow!("UntapUpTo", "UntapType", "Amount");
+                let filter = valid(
+                    p.get("UntapType")
+                        .map(|s| s.as_str())
+                        .unwrap_or("Permanent"),
+                )?;
+                self.notes
+                    .push("'untap up to N': your tapped ones are chosen by a fixed rule".into());
+                out.push(Effect::UntapUpTo {
+                    filter,
+                    n: self.amount(p.get("Amount"), 1)?,
                 });
             }
             "Tap" | "Untap" => {
@@ -1282,6 +1306,7 @@ impl<'a> Tx<'a> {
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    remembered_target: false,
                 };
                 let effects = t2.effects(&body, depth + 1)?;
                 if !t2.targets.is_empty() {
@@ -2457,7 +2482,10 @@ impl<'a> Tx<'a> {
             }
         }
         // Objects moved by this effect are "remembered" for the next effect in the chain.
-        self.remembered = p.contains_key("RememberChanged") || p.contains_key("RememberTargets");
+        self.remembered = p.contains_key("RememberChanged")
+            || p.contains_key("RememberTargets")
+            || p.contains_key("RememberLKI");
+        self.remembered_target = self.remembered && self.targets.len() > n_targets_before;
         if let Some(sub) = p.get("SubAbility") {
             let body = self.face.svars.get(sub)?.clone();
             out.extend(self.effects(&body, depth + 1)?);
@@ -3098,9 +3126,15 @@ fn keyword_line(
                     "SpellDescription",
                     "StackDescription",
                     "ChoiceTitle",
+                    "AddTypes",
+                    "AddKeywords",
                 ]
                 .contains(&k.as_str())
             });
+            let ignored: Vec<String> = ["AddTypes", "AddKeywords"]
+                .iter()
+                .filter_map(|k| sv.get(*k).map(|v| v.replace(" & ", ", ")))
+                .collect();
             if sv.get("DB").map(|s| s != "Clone").unwrap_or(true) || extra {
                 fail("clone variant");
                 return None;
@@ -3110,9 +3144,12 @@ fn keyword_line(
                     .map(|s| s.as_str())
                     .unwrap_or("Creature.Other"),
             )?);
-            return Some(LineStatus::Approximated(
-                "the copied permanent is chosen by a fixed rule: the highest mana value".into(),
-            ));
+            let mut note = "the copied permanent is chosen by a fixed rule: the highest mana value"
+                .to_string();
+            if !ignored.is_empty() {
+                note.push_str(&format!("; the copy does not gain {}", ignored.join(", ")));
+            }
+            return Some(LineStatus::Approximated(note));
         }
         "ETBReplacement" => {
             let what = match arg {
@@ -3180,6 +3217,7 @@ fn keyword_line(
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    remembered_target: false,
                 };
                 let effects = tx.effects(body, 0)?;
                 if !tx.notes.is_empty() || tx.approx {
@@ -3267,6 +3305,20 @@ fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Co
             _ => return None,
         })
     };
+    if let (Some(ip), Some("Self")) = (
+        p.get("IsPresent"),
+        p.get("PresentDefined").map(|s| s.as_str()),
+    ) {
+        // "If this permanent is tapped ...".
+        let mut sel = valid(ip.trim_start_matches("Card.Self+"))?;
+        sel.self_only = true;
+        let (min, max) = cmp(p.get("PresentCompare"))?;
+        return Some(Some(Condition::Present {
+            filter: sel,
+            min,
+            max,
+        }));
+    }
     if let Some(ip) = p.get("IsPresent") {
         if p.contains_key("PresentZone") || p.contains_key("PresentPlayer") {
             fail("condition PresentZone");
@@ -4488,6 +4540,46 @@ fn replacement_line(
     if p.get("Event").map(|s| s.as_str()) == Some("DamageDone") {
         return damage_replacement(p, face, fd);
     }
+    if p.get("Event").map(|s| s.as_str()) == Some("Untap")
+        && p.get("ValidCard").map(|s| s.as_str()) == Some("Card.Self")
+        && p.get("ValidStepTurnToController").map(|s| s.as_str()) == Some("You")
+        && p.get("Layer").map(|s| s.as_str()) == Some("CantHappen")
+        && p.len() == 5
+    {
+        // "This doesn't untap during your untap step."
+        fd.keywords.insert(Keyword::DoesntUntap);
+        return Some(LineStatus::Implemented);
+    }
+    if p.get("Event").map(|s| s.as_str()) == Some("Moved")
+        && p.get("Destination").map(|s| s.as_str()) == Some("Battlefield")
+        && p.get("ActiveZones").map(|s| s.as_str()) == Some("Battlefield")
+        && p.get("ValidCard")
+            .map(|s| s != "Card.Self")
+            .unwrap_or(false)
+    {
+        // "Creatures your opponents control enter tapped."
+        known_or_fail(
+            p,
+            &[
+                "Event",
+                "Destination",
+                "ActiveZones",
+                "ValidCard",
+                "ReplaceWith",
+            ],
+        )?;
+        let sv = params(face.svars.get(p.get("ReplaceWith")?)?);
+        if sv.get("DB").map(|s| s.as_str()) != Some("Tap")
+            || sv.get("ETB").map(|s| s.as_str()) != Some("True")
+            || sv.len() != 3
+        {
+            fail("replacement Moved");
+            return None;
+        }
+        fd.statics
+            .push(StaticDef::EntersTapped(valid(p.get("ValidCard")?)?));
+        return Some(LineStatus::Implemented);
+    }
     if matches!(
         p.get("Event").map(|s| s.as_str()),
         Some("CreateToken") | Some("AddCounter")
@@ -4648,6 +4740,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             iter_player: false,
             self_trigger: false,
             cast_trigger: false,
+            remembered_target: false,
         };
         let status: Option<LineStatus> = match k.as_str() {
             "K" => keyword_line(v, &mut fd, &ff.svars),
@@ -4689,6 +4782,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "OptionalDecider",
                         "IsPresent",
                         "PresentCompare",
+                        "PresentDefined",
                         "CheckSVar",
                         "SVarCompare",
                     ],
@@ -4773,6 +4867,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            remembered_target: false,
                         };
                         let e = t2.effects(ff.svars.get(c.trim())?, 0)?;
                         tx.notes.extend(t2.notes);
@@ -4907,6 +5002,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 iter_player: false,
                                 self_trigger: false,
                                 cast_trigger: false,
+                                remembered_target: false,
                             };
                             let e = t2.effects(ff.svars.get(c)?, 0)?;
                             single.push((t2.targets, e));
@@ -5077,6 +5173,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            remembered_target: false,
                         };
                         let body = ff.svars.get(c)?;
                         let e = t2.effects(body, 0)?;
