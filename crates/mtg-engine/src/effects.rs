@@ -844,6 +844,26 @@ impl GameState {
 
     pub(crate) fn on_step(&mut self, step: Step) {
         let ap = self.turn.active;
+        if step == Step::End && !self.at_end_step.is_empty() {
+            for (id, exile) in std::mem::take(&mut self.at_end_step) {
+                if self
+                    .try_obj(id)
+                    .map(|o| o.zone == Zone::Battlefield)
+                    .unwrap_or(false)
+                {
+                    let owner = self.obj(id).owner;
+                    self.move_to(
+                        id,
+                        if exile {
+                            Zone::Exile
+                        } else {
+                            Zone::Graveyard(owner)
+                        },
+                        false,
+                    );
+                }
+            }
+        }
         if step == Step::Main1 {
             // Precombat main phase: each saga you control gets a lore counter.
             let sagas: Vec<ObjectId> = self
@@ -1333,6 +1353,53 @@ impl GameState {
                     None => self.temp_effects.push(te),
                 }
                 self.bf_version += 1;
+            }
+            Effect::CopyToken {
+                what,
+                n,
+                tapped,
+                haste,
+                nonlegendary,
+                at_eot,
+            } => {
+                let n = self.amount(&n, r).clamp(0, 50);
+                let originals = self.objects_of(&what, r);
+                r.previous.clear();
+                for o in originals {
+                    let (def, face) = (self.obj(o).def, self.obj(o).face);
+                    for _ in 0..n {
+                        let id = self.create_object(def, r.controller, Zone::Battlefield);
+                        self.obj_mut(id).is_token = true;
+                        self.obj_mut(id).face = face;
+                        self.obj_mut(id).nonlegendary = nonlegendary;
+                        self.zones.battlefield.push(id);
+                        self.enter_battlefield(id, r.controller);
+                        if tapped {
+                            self.obj_mut(id).tapped = true;
+                        }
+                        if haste {
+                            let mut ks = KeywordSet::default();
+                            ks.insert(Keyword::Haste);
+                            self.eot_pumps.push(EotPump {
+                                object: id,
+                                power: 0,
+                                toughness: 0,
+                                keywords: ks,
+                            });
+                        }
+                        if let Some(w) = &at_eot {
+                            self.at_end_step.push((id, w == "exile"));
+                        }
+                        let name = self.name(id);
+                        self.emit(EventKind::TokenCreated {
+                            token: id,
+                            name,
+                            player: r.controller,
+                        });
+                        self.on_enter(id);
+                        r.previous.push(id);
+                    }
+                }
             }
             Effect::Proliferate => {
                 let me = r.controller;

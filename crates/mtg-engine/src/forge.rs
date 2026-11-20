@@ -926,6 +926,57 @@ impl<'a> Tx<'a> {
                     until_eot,
                 });
             }
+            "CopyPermanent" => {
+                allow!(
+                    "NumCopies",
+                    "TokenTapped",
+                    "AtEOT",
+                    "PumpKeywords",
+                    "AddKeywords",
+                    "NonLegendary",
+                    "RememberTokens",
+                    "Controller"
+                );
+                if p.get("Controller").map(|c| c != "You").unwrap_or(false) {
+                    fail("copy for another controller");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let what = self.obj(&p, tgt)?;
+                let haste = match p
+                    .get("PumpKeywords")
+                    .or(p.get("AddKeywords"))
+                    .map(|s| s.as_str())
+                {
+                    None => false,
+                    Some("Haste") => true,
+                    Some(k) => {
+                        fail(format!("copy keywords {k}"));
+                        return None;
+                    }
+                };
+                if p.contains_key("AddKeywords") && !p.contains_key("AtEOT") {
+                    self.notes
+                        .push("a copy's added haste lasts until end of turn".into());
+                }
+                let at_eot = match p.get("AtEOT").map(|s| s.as_str()) {
+                    None => None,
+                    Some("Exile") => Some("exile".to_string()),
+                    Some("Sacrifice") => Some("sacrifice".to_string()),
+                    Some(o) => {
+                        fail(format!("copy AtEOT {o}"));
+                        return None;
+                    }
+                };
+                out.push(Effect::CopyToken {
+                    what,
+                    n: self.amount(p.get("NumCopies"), 1)?,
+                    tapped: p.get("TokenTapped").map(|s| s == "True").unwrap_or(false),
+                    haste,
+                    nonlegendary: p.get("NonLegendary").map(|s| s == "True").unwrap_or(false),
+                    at_eot,
+                });
+            }
             "Proliferate" => {
                 allow!();
                 out.push(Effect::Proliferate);

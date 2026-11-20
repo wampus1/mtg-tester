@@ -266,6 +266,22 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Create N token copies of each object (copiable values: its card definition and face).
+    CopyToken {
+        what: ObjRef,
+        n: Amount,
+        #[serde(default)]
+        tapped: bool,
+        /// Keywords the copies gain until end of turn (e.g. haste).
+        #[serde(default)]
+        haste: bool,
+        /// The copies aren't legendary.
+        #[serde(default)]
+        nonlegendary: bool,
+        /// At the beginning of the next end step: "exile" / "sacrifice" the copies.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_eot: Option<String>,
+    },
     /// Proliferate (choices by rule: your counters, opponents' -1/-1 and poison counters).
     Proliferate,
     /// The effects happen only if the condition holds on resolution.
@@ -806,6 +822,7 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        CopyToken { what, n, .. } => format!("create {} token copies of {what:?}", amt(n)),
         If { effects, .. } => format!(
             "if the condition holds: {}",
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")
@@ -896,6 +913,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | ReturnToBattlefield { what, .. }
             | Animate { what, .. }
             | Regenerate { what }
+            | CopyToken { what, .. }
             | AddNamedCounters { what, .. } => obj(what, k),
             PumpBy {
                 what,

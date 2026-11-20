@@ -203,7 +203,7 @@ impl GameState {
         let mut groups: BTreeMap<(PlayerId, String), Vec<ObjectId>> = BTreeMap::new();
         for &id in &self.zones.battlefield {
             let f = self.face_of(id);
-            if f.type_line.has_super(Supertype::Legendary) {
+            if f.type_line.has_super(Supertype::Legendary) && !self.obj(id).nonlegendary {
                 groups
                     .entry((self.obj(id).controller, f.name.clone()))
                     .or_default()

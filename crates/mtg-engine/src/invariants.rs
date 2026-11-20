@@ -141,6 +141,7 @@ impl GameState {
                     }
                 }
                 if f.type_line.has_super(Supertype::Legendary)
+                    && !o.nonlegendary
                     && !legends.insert((o.controller, f.name.clone()))
                 {
                     v.push(format!(

@@ -165,6 +165,9 @@ pub struct GameObject {
     pub chosen_type: Option<String>,
     #[serde(default)]
     pub chosen_color: Option<mtg_cards::Color>,
+    /// A token copy "except it isn't legendary".
+    #[serde(default)]
+    pub nonlegendary: bool,
     /// Regeneration shields (until end of turn).
     #[serde(default)]
     pub regen_shields: u32,
@@ -666,6 +669,9 @@ pub struct GameState {
     pub animations: Vec<Animation>,
     #[serde(default)]
     pub temp_effects: Vec<TempEffect>,
+    /// Objects to exile (true) or sacrifice (false) at the beginning of the next end step.
+    #[serde(default)]
+    pub at_end_step: Vec<(ObjectId, bool)>,
     /// Token definitions by token key (appended to `defs` at game start).
     pub token_defs: BTreeMap<String, DefIdx>,
     /// Incremented whenever battlefield membership or attachment order changes.
