@@ -651,6 +651,9 @@ pub struct GameState {
     /// Cache: (bf_version, permanents with static abilities sorted by timestamp).
     #[serde(skip)]
     pub static_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,
+    /// Permanents with combat-restriction statics, per battlefield version.
+    #[serde(skip)]
+    pub restrict_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,
 }
 
 impl std::fmt::Debug for GameState {

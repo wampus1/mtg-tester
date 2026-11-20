@@ -52,6 +52,7 @@ impl GameState {
             token_defs: BTreeMap::new(),
             bf_version: 0,
             static_cache: Default::default(),
+            restrict_cache: Default::default(),
             config,
         };
         st.register_tokens();

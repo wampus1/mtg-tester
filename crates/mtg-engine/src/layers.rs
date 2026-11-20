@@ -110,10 +110,33 @@ impl GameState {
         }
     }
 
+    /// Permanents with combat-restriction statics (cached per battlefield version).
+    fn restriction_sources(&self) -> Vec<ObjectId> {
+        if let Some((v, list)) = self.restrict_cache.borrow().as_ref() {
+            if *v == self.bf_version {
+                return list.clone();
+            }
+        }
+        let list: Vec<ObjectId> = self
+            .static_sources()
+            .into_iter()
+            .filter(|&s| {
+                self.face_of(s).statics.iter().any(|st| {
+                    matches!(
+                        st,
+                        StaticDef::Restrict { .. } | StaticDef::CantBlockBy { .. }
+                    )
+                })
+            })
+            .collect();
+        *self.restrict_cache.borrow_mut() = Some((self.bf_version, list.clone()));
+        list
+    }
+
     /// Combat restrictions from static abilities: (can't attack, can't block) for a creature.
     pub fn restricted(&self, id: ObjectId) -> (bool, bool) {
         let (mut a, mut b) = (false, false);
-        for s in self.static_sources() {
+        for s in self.restriction_sources() {
             for st in &self.face_of(s).statics {
                 if let StaticDef::Restrict {
                     scope,
@@ -133,7 +156,7 @@ impl GameState {
 
     /// "Can't be blocked by ..." restrictions from static abilities.
     pub fn block_forbidden(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
-        for s in self.static_sources() {
+        for s in self.restriction_sources() {
             for st in &self.face_of(s).statics {
                 if let StaticDef::CantBlockBy {
                     attacker: asel,
