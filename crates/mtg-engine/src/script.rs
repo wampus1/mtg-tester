@@ -325,6 +325,9 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remember: Option<ObjRef>,
         until_eot: bool,
+        /// Lasts until its controller's next turn.
+        #[serde(default)]
+        until_next_turn: bool,
     },
     /// The next time each object would be destroyed this turn, regenerate it instead.
     Regenerate {

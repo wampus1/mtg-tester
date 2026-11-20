@@ -125,6 +125,23 @@ restrictions, counts of graveyard/hand cards, power, life and devotion, prolifer
 cast triggers, self cost reductions, token copies, modal triggers, impulse draw (exile and
 play), combat restrictions, damage triggers.
 
+**Look-ahead search and tuned ranker (round 5).** Why the tag brain barely helped (measured
+with `brain_diag`): it changes 5-13% of decisions, mostly about cards the engine does not
+model (whose effects it cannot execute), and goldfish runs reward casting unmodelled cards
+(they cost nothing), while a determinized look-ahead pilot shows 0.2-1.0 turns of headroom.
+- Search on close calls (`mtg run --search`, web option): when plays score close, each is played
+  out on reshuffled futures. Kill turn, 100 paired games: Talrand -0.29, Krenko -0.34, Urza
+  -0.29, Atraxa -0.21, Omnath -0.57 (borderline). About 20x slower than the fast pilot.
+- Learned ranker from search-labelled decisions: a cross-deck model does not beat "no change"
+  on held-out decks (refused). A per-deck ranker (`mtg run --tune`, about a minute) is kept only
+  if it beats "no change" on held-out games of the same deck: Krenko -0.53 turns at fast-pilot
+  speed; on Talrand, Urza, Atraxa and Omnath it fails the check and is not used.
+
+**Card coverage (round 5).** Tier A 30.0% (36.0% popularity-weighted). Added: kicker, token
+copies, modal triggers, impulse draw, delayed triggers, gain control, conditions on specific
+objects, "can't be countered", target-only wrappers, permanent and until-your-next-turn pumps
+and effects.
+
 **Downloads.** `mtg` without a command sets itself up and opens the browser; the release
 workflow publishes ready-to-run zips (Windows, Mac, Linux) as the latest-build pre-release.
 

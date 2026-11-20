@@ -506,6 +506,9 @@ pub struct TempEffect {
     pub statics: Vec<crate::behavior::StaticDef>,
     pub remembered: Vec<ObjectId>,
     pub until_eot: bool,
+    /// Ends when its controller's next turn begins (turns taken when created).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_turn_of: Option<u32>,
     /// Identical effects stack: applied `count` times (bonuses multiply).
     #[serde(default = "one_u32")]
     pub count: u32,

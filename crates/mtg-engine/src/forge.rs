@@ -861,12 +861,17 @@ impl<'a> Tx<'a> {
                     "AILogic"
                 );
                 tgt = self.add_target(&p)?;
+                let mut until_next_turn = false;
                 let until_eot = match p.get("Duration").map(|s| s.as_str()) {
                     None => !p
                         .get("Name")
                         .map(|n| n.starts_with("Emblem"))
                         .unwrap_or(false),
                     Some("Permanent") => false,
+                    Some("UntilYourNextTurn") => {
+                        until_next_turn = true;
+                        false
+                    }
                     Some(d) => {
                         fail(format!("Effect duration {d}"));
                         return None;
@@ -939,6 +944,7 @@ impl<'a> Tx<'a> {
                     statics,
                     remember,
                     until_eot,
+                    until_next_turn,
                 });
             }
             "CopyPermanent" => {
@@ -1226,7 +1232,7 @@ impl<'a> Tx<'a> {
                 });
             }
             "Pump" | "PumpAll" => {
-                allow!("NumAtt", "NumDef", "KW", "ValidCards");
+                allow!("NumAtt", "NumDef", "KW", "ValidCards", "Duration");
                 let num = |k: &str| -> Option<i32> {
                     p.get(k)
                         .map(|s| s.trim_start_matches('+').parse().ok())
@@ -1250,6 +1256,59 @@ impl<'a> Tx<'a> {
                     tgt = self.add_target(&p)?;
                     self.obj(&p, tgt)?
                 };
+                if let Some(d) = p.get("Duration") {
+                    let until_next_turn = match d.as_str() {
+                        "Permanent" => false,
+                        "UntilYourNextTurn" => true,
+                        _ => {
+                            fail(format!("pump duration {d}"));
+                            return None;
+                        }
+                    };
+                    let (Some(pw), Some(tg)) = (num("NumAtt"), num("NumDef")) else {
+                        fail("pump duration with variable amounts");
+                        return None;
+                    };
+                    let mut ks = KeywordSet::default();
+                    for k in &kws {
+                        ks.insert(*k);
+                    }
+                    let buff = StaticDef::Buff {
+                        scope: crate::behavior::BuffScope::Matching(Selector {
+                            remembered: true,
+                            ..Default::default()
+                        }),
+                        power: Amount::N(pw),
+                        toughness: Amount::N(tg),
+                        negate: (false, false),
+                        keywords: ks,
+                    };
+                    let (statics, remember) = match &what {
+                        ObjRef::Each(sel) => (
+                            vec![StaticDef::Buff {
+                                scope: crate::behavior::BuffScope::Matching(sel.clone()),
+                                power: Amount::N(pw),
+                                toughness: Amount::N(tg),
+                                negate: (false, false),
+                                keywords: ks,
+                            }],
+                            None,
+                        ),
+                        w => (vec![buff], Some(w.clone())),
+                    };
+                    out.push(Effect::TempStatic {
+                        statics,
+                        remember,
+                        until_eot: false,
+                        until_next_turn,
+                    });
+                    // Skip the plain until-end-of-turn pump below.
+                    if let Some(sub) = p.get("SubAbility") {
+                        let body = self.face.svars.get(sub)?.clone();
+                        out.extend(self.effects(&body, depth + 1)?);
+                    }
+                    return Some(out);
+                }
                 match (num("NumAtt"), num("NumDef")) {
                     (Some(pw), Some(tg)) => out.push(Effect::Pump {
                         what,

@@ -844,6 +844,16 @@ impl GameState {
 
     pub(crate) fn on_step(&mut self, step: Step) {
         let ap = self.turn.active;
+        if step == Step::Untap && self.temp_effects.iter().any(|t| t.until_turn_of.is_some()) {
+            let taken = self.player(ap).turns_taken;
+            let before = self.temp_effects.len();
+            self.temp_effects.retain(|t| {
+                !(t.controller == ap && t.until_turn_of.map(|x| taken > x).unwrap_or(false))
+            });
+            if self.temp_effects.len() != before {
+                self.bf_version += 1;
+            }
+        }
         if !self.delayed.is_empty() {
             let turn = self.turn.number;
             let (fire, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed)
@@ -1394,6 +1404,7 @@ impl GameState {
                 statics,
                 remember,
                 until_eot,
+                until_next_turn,
             } => {
                 let remembered = match &remember {
                     Some(w) => self.objects_of(w, r),
@@ -1405,6 +1416,7 @@ impl GameState {
                     statics,
                     remembered,
                     until_eot,
+                    until_turn_of: until_next_turn.then(|| self.player(r.controller).turns_taken),
                     count: 1,
                 };
                 match self.temp_effects.iter_mut().find(|x| {
@@ -1413,6 +1425,7 @@ impl GameState {
                         && x.statics == te.statics
                         && x.remembered == te.remembered
                         && x.until_eot == te.until_eot
+                        && x.until_turn_of == te.until_turn_of
                 }) {
                     Some(x) => x.count += 1,
                     None => self.temp_effects.push(te),
