@@ -55,6 +55,12 @@ impl GameState {
         if s.other && Some(id) == src {
             return false;
         }
+        if s.self_only && Some(id) != src {
+            return false;
+        }
+        if !self.chosen_ok(s, src, id) {
+            return false;
+        }
         if s.basic && !tl.has_super(mtg_cards::Supertype::Basic) {
             return false;
         }
@@ -84,6 +90,16 @@ impl GameState {
     /// Checks of the extended selector fields (colors, keywords, numeric comparisons, combat
     /// status, legendary). `layered`: use effective characteristics (else printed ones).
     pub(crate) fn matches_extra(&self, s: &Selector, id: ObjectId, layered: bool) -> bool {
+        for (k, cmp, n) in &s.counters {
+            let have = *self
+                .obj(id)
+                .counters
+                .get(&CounterKind::named(k))
+                .unwrap_or(&0);
+            if !cmp.test(have, *n) {
+                return false;
+            }
+        }
         if let Some(l) = s.legendary {
             if self
                 .face_of(id)
@@ -212,7 +228,10 @@ impl GameState {
                 return false;
             }
         }
-        !(s.other && Some(id) == src) && self.matches_extra(s, id, false)
+        !(s.other && Some(id) == src)
+            && !(s.self_only && Some(id) != src)
+            && self.chosen_ok(s, src, id)
+            && self.matches_extra(s, id, false)
     }
 
     pub fn legal_targets(
@@ -400,7 +419,7 @@ impl GameState {
         let mut reduce = 0u32;
         for id in self.battlefield_of(p).collect::<Vec<_>>() {
             for cr in &self.face_of(id).cost_reductions {
-                if !cr.self_only && self.matches_card_face(&cr.filter, card, face) {
+                if !cr.self_only && self.matches_card_face(&cr.filter, id, card, face) {
                     reduce += cr.generic;
                 }
             }
@@ -416,11 +435,96 @@ impl GameState {
         cost.minus_generic(reduce)
     }
 
-    fn matches_card_face(&self, s: &Selector, card: ObjectId, face: u8) -> bool {
-        let tl = &self.def_of(card).faces[face as usize].type_line;
-        (s.any_type.is_empty() || s.any_type.iter().any(|t| tl.has(*t)))
+    /// "Of the chosen type/color" relative to the source's choice.
+    pub(crate) fn chosen_ok(&self, s: &Selector, src: Option<ObjectId>, id: ObjectId) -> bool {
+        if !s.chosen_type && !s.chosen_color {
+            return true;
+        }
+        let Some(src) = src.and_then(|x| self.try_obj(x)) else {
+            return false;
+        };
+        let f = self.face_of(id);
+        if s.chosen_type {
+            let Some(t) = &src.chosen_type else {
+                return false;
+            };
+            if !(f.type_line.has_sub(t)
+                || (f.keywords.has(Keyword::Changeling) && f.type_line.has(CardType::Creature)))
+            {
+                return false;
+            }
+        }
+        if s.chosen_color {
+            let Some(c) = src.chosen_color else {
+                return false;
+            };
+            if !f.colors.contains(c) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A card (face) about to be cast matches a cost-reduction filter of `src`.
+    fn matches_card_face(&self, s: &Selector, src: ObjectId, card: ObjectId, face: u8) -> bool {
+        let f = &self.def_of(card).faces[face as usize];
+        let tl = &f.type_line;
+        if !((s.any_type.is_empty() || s.any_type.iter().any(|t| tl.has(*t)))
+            && s.all_types.iter().all(|t| tl.has(*t))
             && !s.not_types.iter().any(|t| tl.has(*t))
-            && (s.subtypes.is_empty() || s.subtypes.iter().any(|st| tl.has_sub(st)))
+            && (s.subtypes.is_empty() || s.subtypes.iter().any(|st| tl.has_sub(st))))
+        {
+            return false;
+        }
+        if s.legendary
+            .map(|l| tl.has_super(mtg_cards::Supertype::Legendary) != l)
+            .unwrap_or(false)
+        {
+            return false;
+        }
+        let bits = f.colors.0;
+        if (s.colors_any != 0 && bits & s.colors_any == 0)
+            || bits & s.colors_none != 0
+            || s.colorless.map(|c| (bits == 0) != c).unwrap_or(false)
+            || s.multicolor
+                .map(|m| (bits.count_ones() >= 2) != m)
+                .unwrap_or(false)
+        {
+            return false;
+        }
+        for (k, want) in &s.keywords {
+            if f.keywords.has(*k) != *want {
+                return false;
+            }
+        }
+        for (stat, cmp, n) in &s.compare {
+            let v = match stat {
+                crate::script::StatKind::Power => f.power.unwrap_or(0),
+                crate::script::StatKind::Toughness => f.toughness.unwrap_or(0),
+                crate::script::StatKind::ManaValue => f.mana_cost.mana_value() as i32,
+            };
+            if !cmp.test(v, *n) {
+                return false;
+            }
+        }
+        self.chosen_ok_face(s, src, f)
+    }
+
+    fn chosen_ok_face(&self, s: &Selector, src: ObjectId, f: &crate::behavior::FaceDef) -> bool {
+        let o = self.obj(src);
+        if s.chosen_type {
+            match &o.chosen_type {
+                Some(t) if f.type_line.has_sub(t) || f.keywords.has(Keyword::Changeling) => {}
+                _ => return false,
+            }
+        }
+        if s.chosen_color {
+            match o.chosen_color {
+                Some(c) if f.colors.contains(c) => {}
+                _ => return false,
+            }
+        }
+        true
     }
 
     // ---------- triggers ----------
@@ -615,10 +719,27 @@ impl GameState {
         );
     }
 
+    pub(crate) fn on_life_gained(&mut self, p: PlayerId) {
+        self.scan_triggers(|st, src, ev| {
+            matches!(ev, TriggerEvent::YouGainLife) && st.obj(src).controller == p
+        });
+    }
+
+    pub(crate) fn on_blocked(&mut self, attacker: ObjectId) {
+        self.scan_triggers(|_, src, ev| matches!(ev, TriggerEvent::BlockedSelf) && src == attacker);
+    }
+
     pub(crate) fn on_draw(&mut self, drawer: PlayerId) {
         if self.turn.number == 0 {
             return; // opening hands and mulligans
         }
+        let nth = self.player(drawer).cards_drawn_this_turn;
+        self.scan_triggers(|st, src, ev| match ev {
+            TriggerEvent::YouDraw(n) => {
+                st.obj(src).controller == drawer && n.map(|k| k == nth).unwrap_or(true)
+            }
+            _ => false,
+        });
         self.scan_triggers_ctx(
             |st, src, ev| {
                 matches!(ev, TriggerEvent::OpponentDraws) && st.obj(src).controller != drawer
@@ -630,6 +751,10 @@ impl GameState {
     pub(crate) fn on_attack(&mut self, attacker: ObjectId) {
         self.scan_triggers(|st, src, ev| match ev {
             TriggerEvent::AttacksSelf => src == attacker,
+            TriggerEvent::Attacks(sel) => {
+                let c = st.obj(src).controller;
+                st.matches(sel, c, Some(src), attacker)
+            }
             TriggerEvent::AttachedAttacks => st.obj(src).attached_to == Some(attacker),
             _ => false,
         });
@@ -666,6 +791,8 @@ impl GameState {
             TriggerEvent::UpkeepYours => step == Step::Upkeep && st.obj(src).controller == ap,
             TriggerEvent::EndStepYours => step == Step::End && st.obj(src).controller == ap,
             TriggerEvent::UpkeepEach => step == Step::Upkeep,
+            TriggerEvent::EndStepEach => step == Step::End,
+            TriggerEvent::PrecombatMainYours => step == Step::Main1 && st.obj(src).controller == ap,
             TriggerEvent::BeginCombatYours => {
                 step == Step::BeginCombat && st.obj(src).controller == ap
             }

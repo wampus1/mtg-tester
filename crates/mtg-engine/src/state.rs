@@ -160,6 +160,11 @@ pub struct GameObject {
     /// Turn number in which a loyalty ability of this permanent was last activated.
     #[serde(default)]
     pub loyalty_turn: u32,
+    /// "As this enters, choose a creature type / color".
+    #[serde(default)]
+    pub chosen_type: Option<String>,
+    #[serde(default)]
+    pub chosen_color: Option<mtg_cards::Color>,
     /// Regeneration shields (until end of turn).
     #[serde(default)]
     pub regen_shields: u32,

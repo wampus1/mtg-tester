@@ -92,7 +92,9 @@ impl GameState {
                     }
                 }
             }
-            StaticDef::GrantMana { .. } | StaticDef::NoMaxHandSize => {}
+            StaticDef::GrantMana { .. }
+            | StaticDef::NoMaxHandSize
+            | StaticDef::MayPlayFrom { .. } => {}
         }
     }
 

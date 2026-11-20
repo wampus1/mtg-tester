@@ -275,6 +275,12 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "untapped" => sel.tapped = Some(false),
             "tapped" => sel.tapped = Some(true),
             "attacking" => sel.attacking = Some(true),
+            "ChosenType" => sel.chosen_type = true,
+            "ChosenColor" => sel.chosen_color = true,
+            "Self" => sel.self_only = true,
+            _ if p.starts_with("counters_") && counter_prop(p).is_some() => {
+                sel.counters.push(counter_prop(p).unwrap())
+            }
             "blocking" => sel.blocking = Some(true),
             "Legendary" => sel.legendary = Some(true),
             "nonLegendary" => sel.legendary = Some(false),
@@ -330,6 +336,22 @@ fn color_prop(p: &str) -> Option<(u8, bool)> {
         _ => return None,
     };
     Some((c.bit(), neg))
+}
+
+/// "counters_GE7_QUEST" -> ("QUEST", GE, 7).
+fn counter_prop(p: &str) -> Option<(String, crate::script::Cmp, i32)> {
+    let rest = p.strip_prefix("counters_")?;
+    let mut it = rest.splitn(2, '_');
+    let cmpn = it.next()?;
+    let kind = it.next()?;
+    if cmpn.len() < 3 {
+        return None;
+    }
+    Some((
+        kind.to_string(),
+        crate::script::Cmp::parse(&cmpn[..2])?,
+        cmpn[2..].parse().ok()?,
+    ))
 }
 
 /// "FirstStrike" -> "first strike".
@@ -1166,7 +1188,7 @@ impl<'a> Tx<'a> {
                     });
                 } else if !p.contains_key("ValidTgts")
                     && !p.contains_key("ChangeType")
-                    && p.contains_key("Defined")
+                    && (p.contains_key("Defined") || origin == "Graveyard" || origin == "Exile")
                 {
                     // Move a defined object: "return it to the battlefield", "exile CARDNAME".
                     let what = self.obj(&p, None)?;
@@ -1731,6 +1753,8 @@ fn mana_ability(
         } else {
             ManaProd::AnyOneColor(amount)
         }
+    } else if produced == "Chosen" && amount == 1 {
+        ManaProd::ChosenColor
     } else if produced == "Combo ColorIdentity" && amount == 1 {
         ManaProd::CommanderIdentity
     } else if produced == "Combo Any" {
@@ -1945,6 +1969,46 @@ fn keyword_line(
                 }
             }
         }
+        "ETBReplacement" => {
+            let what = match arg {
+                "Other:ChooseCT" => "type",
+                "Other:ChooseColor" => "color",
+                _ => {
+                    fail(format!(
+                        "ETBReplacement {}",
+                        arg.split(':').nth(1).unwrap_or(arg)
+                    ));
+                    return None;
+                }
+            };
+            // The choice SVar must be the plain one (creature type / any color).
+            let sv = params(fd_svars.get(arg.split(':').nth(1).unwrap_or(""))?);
+            let ok = match what {
+                "type" => {
+                    sv.get("DB").map(|s| s == "ChooseType").unwrap_or(false)
+                        && sv.get("Type").map(|s| s == "Creature").unwrap_or(false)
+                        && sv.get("SubAbility").is_none()
+                }
+                _ => {
+                    sv.get("DB").map(|s| s == "ChooseColor").unwrap_or(false)
+                        && sv.get("SubAbility").is_none()
+                        && !sv.contains_key("Choices")
+                }
+            };
+            if !ok {
+                fail("ETBReplacement choice variant");
+                return None;
+            }
+            fd.etb_choose = Some(what.into());
+            return Some(LineStatus::Approximated(format!(
+                "the {} is chosen by a fixed rule: the most common one among your cards",
+                if what == "type" {
+                    "creature type"
+                } else {
+                    "color"
+                }
+            )));
+        }
         "Chapter" => {
             // Chapter:N:svar1,svar2,... (one SVar per chapter; a chapter can repeat an SVar).
             let (n, list) = arg.split_once(':')?;
@@ -2117,8 +2181,12 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                     | "Creature.EnchantedBy"
                     | "Card.EnchantedBy",
                 ) => TriggerEvent::AttachedDies,
-                (_, "Battlefield", "Card.Self") => TriggerEvent::EntersSelf,
-                ("Battlefield", "Graveyard", "Card.Self") => TriggerEvent::DiesSelf,
+                (_, "Battlefield", "Card.Self" | "Creature.Self") => TriggerEvent::EntersSelf,
+                (
+                    "Battlefield",
+                    "Graveyard",
+                    "Card.Self" | "Card.Self+Creature" | "Creature.Self",
+                ) => TriggerEvent::DiesSelf,
                 ("Battlefield", "Graveyard", v) => TriggerEvent::Dies(valid(v)?),
                 (_, "Battlefield", v) => {
                     let s = valid(v)?;
@@ -2141,7 +2209,8 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                 }
             }
         }
-        "SpellCast" => match p.get("ValidActivatingPlayer").map(|s| s.as_str()) {
+        "SpellCast" | "SpellCastOrCopy" => match p.get("ValidActivatingPlayer").map(|s| s.as_str())
+        {
             Some("You") => TriggerEvent::YouCast(valid(vc.unwrap_or("Card"))?),
             Some("Opponent") | Some("Player.Opponent") => {
                 TriggerEvent::OpponentCasts(valid(vc.unwrap_or("Card"))?)
@@ -2176,7 +2245,32 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
         {
             TriggerEvent::AttachedCombatDamageToPlayer
         }
-        "Attacks" if vc == Some("Card.Self") => TriggerEvent::AttacksSelf,
+        "Attacks" if vc == Some("Card.Self") || vc == Some("Creature.Self") => {
+            TriggerEvent::AttacksSelf
+        }
+        "AttackerBlocked" if vc == Some("Card.Self") => TriggerEvent::BlockedSelf,
+        "Attacks" if vc.map(|v| v.ends_with("YouCtrl")).unwrap_or(false) => {
+            TriggerEvent::Attacks(valid(vc?)?)
+        }
+        "LifeGained" if p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") => {
+            TriggerEvent::YouGainLife
+        }
+        "Drawn" if vc == Some("Card.YouCtrl") => match p.get("Number") {
+            None => TriggerEvent::YouDraw(None),
+            Some(n) => TriggerEvent::YouDraw(Some(n.parse().ok()?)),
+        },
+        "Phase"
+            if p.get("Phase").map(|s| s.as_str()) == Some("End of Turn")
+                && !p.contains_key("ValidPlayer") =>
+        {
+            TriggerEvent::EndStepEach
+        }
+        "Phase"
+            if p.get("Phase").map(|s| s.as_str()) == Some("Main1")
+                && p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") =>
+        {
+            TriggerEvent::PrecombatMainYours
+        }
         "DamageDone"
             if p.get("ValidSource").map(|s| s.as_str()) == Some("Card.Self")
                 && p.get("ValidTarget").map(|s| s.as_str()) == Some("Player")
@@ -2271,6 +2365,59 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
         {
             known_or_fail(p, &["Mode", "Affected", "SetMaxHandSize"])?;
             fd.statics.push(StaticDef::NoMaxHandSize);
+        }
+        "Continuous" if p.contains_key("AffectedZone") => {
+            // Play permissions from other zones; "may look at the top card" is information only.
+            known_or_fail(
+                p,
+                &["Mode", "Affected", "AffectedZone", "MayPlay", "MayLookAt"],
+            )?;
+            let zone = match p.get("AffectedZone")?.as_str() {
+                "Graveyard" => "graveyard",
+                "Library" => "library_top",
+                z => {
+                    fail(format!("play from zone {z}"));
+                    return None;
+                }
+            };
+            if p.contains_key("MayLookAt") && !p.contains_key("MayPlay") {
+                return Some(());
+            }
+            if !p.get("MayPlay").map(|s| s == "True").unwrap_or(false) {
+                fail("AffectedZone without MayPlay");
+                return None;
+            }
+            let aff = p.get("Affected")?;
+            let base = aff
+                .replace("+TopLibrary", "")
+                .replace(".TopLibrary", ".")
+                .replace(".+", ".")
+                .replace("YouOwn", "YouCtrl");
+            let base = base.trim_end_matches('.').to_string();
+            if zone == "library_top" && !aff.contains("TopLibrary") {
+                fail("play from library (not top)");
+                return None;
+            }
+            let sel = valid(&base)?;
+            let lands_only =
+                sel.any_type == vec![CardType::Land] || sel.all_types == vec![CardType::Land];
+            let any_type = sel.any_type.is_empty() && sel.all_types.is_empty();
+            fd.statics.push(StaticDef::MayPlayFrom {
+                zone: zone.to_string(),
+                lands: lands_only || any_type,
+                spells: if lands_only || zone == "graveyard" {
+                    if zone == "graveyard" && !lands_only {
+                        fail("cast spells from graveyard");
+                        return None;
+                    }
+                    None
+                } else {
+                    Some(Selector {
+                        controller: None,
+                        ..sel
+                    })
+                },
+            });
         }
         "Continuous" if p.contains_key("AddAbility") => {
             known_or_fail(p, &["Mode", "Affected", "AddAbility"])?;
@@ -2460,7 +2607,14 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                         && sel.any_type.len() <= 1
                         && !sel.needs_chars()
                         && sel.attacking.is_none()
-                        && sel.legendary.is_none();
+                        && sel.legendary.is_none()
+                        && !sel.chosen_type
+                        && !sel.chosen_color
+                        && !sel.self_only
+                        && sel.counters.is_empty()
+                        && sel.basic == false
+                        && sel.commander.is_none()
+                        && sel.max_mv.is_none();
                     match fixed_pt {
                         Some((pw, tg)) if simple => {
                             let mut f = Filter {
@@ -2573,6 +2727,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.etb_plus_counters = 0;
     fd.etb_counters.clear();
     fd.saga_chapters = 0;
+    fd.etb_choose = None;
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();
@@ -2610,6 +2765,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "ValidCard",
                         "Execute",
                         "ValidActivatingPlayer",
+                        "Number",
                         "ValidSource",
                         "ValidTarget",
                         "CombatDamage",

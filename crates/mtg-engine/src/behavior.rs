@@ -189,6 +189,8 @@ pub enum ManaProd {
     AnyCombination(u32),
     /// One unit of a color in the controller's commander color identity (colorless if none).
     CommanderIdentity,
+    /// One unit of the color chosen for the source as it entered.
+    ChosenColor,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -229,7 +231,7 @@ impl ManaProd {
             ManaProd::OneOf(_) => ManaProd::AnyOneColor(n),
             ManaProd::AnyOneColor(k) => ManaProd::AnyOneColor(k * n),
             ManaProd::AnyCombination(k) => ManaProd::AnyCombination(k * n),
-            ManaProd::CommanderIdentity => ManaProd::AnyOneColor(n),
+            ManaProd::CommanderIdentity | ManaProd::ChosenColor => ManaProd::AnyOneColor(n),
         }
     }
 }
@@ -271,6 +273,15 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// You may play lands / cast spells from another zone (Crucible of Worlds, Courser of Kruphix).
+    MayPlayFrom {
+        /// "graveyard" or "library_top".
+        zone: String,
+        lands: bool,
+        /// Spells you may cast from there (None: no spells).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spells: Option<crate::script::Selector>,
+    },
     /// General P/T and keyword bonus: scope, computed amounts (N, counts, counters on source).
     Buff {
         scope: BuffScope,
@@ -347,6 +358,9 @@ pub struct FaceDef {
     pub pump_per: Option<crate::script::Selector>,
     #[serde(default)]
     pub etb_plus_counters: i32,
+    /// "As this enters, choose a creature type" ("type") or "a color" ("color").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etb_choose: Option<String>,
     /// Saga: number of chapters (0 = not a saga).
     #[serde(default)]
     pub saga_chapters: u8,
@@ -727,6 +741,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         etb_plus_counters: 0,
         etb_counters: vec![],
         saga_chapters: 0,
+        etb_choose: None,
         must_attack: false,
         flashback: None,
         alt_costs: vec![],

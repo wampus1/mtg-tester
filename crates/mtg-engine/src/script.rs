@@ -64,6 +64,18 @@ pub struct Selector {
     pub blocking: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legendary: Option<bool>,
+    /// Only the source itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub self_only: bool,
+    /// Has the creature type chosen for the source ("of the chosen type").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chosen_type: bool,
+    /// Has the color chosen for the source.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chosen_color: bool,
+    /// Counter comparisons: (counter name, comparison, number).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<(String, Cmp, i32)>,
 }
 
 fn is_zero(x: &u8) -> bool {
@@ -457,6 +469,18 @@ pub enum TriggerEvent {
     AttachedCombatDamageToPlayer,
     /// Saga chapter N (a lore counter brought this saga to N).
     Chapter(u8),
+    /// At the beginning of your precombat main phase.
+    PrecombatMainYours,
+    /// At the beginning of each end step.
+    EndStepEach,
+    /// Whenever you gain life.
+    YouGainLife,
+    /// Whenever you draw a card (Some(n): only your n-th card each turn).
+    YouDraw(Option<u32>),
+    /// Whenever this creature becomes blocked.
+    BlockedSelf,
+    /// Whenever a creature matching the selector attacks (controller-relative).
+    Attacks(Selector),
 }
 
 /// A condition checked on the battlefield from the controller's point of view.

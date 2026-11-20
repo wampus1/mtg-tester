@@ -158,6 +158,8 @@ impl GameState {
                 loyalty_turn: 0,
                 ability_uses: vec![],
                 regen_shields: 0,
+                chosen_type: None,
+                chosen_color: None,
                 alt: 0,
             },
         );
@@ -468,6 +470,9 @@ impl GameState {
         pl.life += delta;
         pl.life_ledger += delta;
         let life = pl.life;
+        if delta > 0 && self.turn.number > 0 {
+            self.on_life_gained(p);
+        }
         self.emit(EventKind::LifeChange {
             player: p,
             delta,

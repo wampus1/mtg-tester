@@ -1,5 +1,5 @@
 //! Actions, legal-action enumeration and application.
-use crate::behavior::{ActivatedDef, Keyword, ManaProd};
+use crate::behavior::{ActivatedDef, Keyword, ManaProd, StaticDef};
 use crate::events::EventKind;
 use crate::mana::{self, ManaSource, ManaType, ManaTypeSet, OutputSlot, SourceOption};
 use crate::state::*;
@@ -97,6 +97,8 @@ impl GameState {
                 ManaProd::AnyCombination(n) => {
                     (vec![OutputSlot { choices: colors }; *n as usize], false)
                 }
+                // Resolved per source by the caller (needs the source's chosen color).
+                ManaProd::ChosenColor => return None,
                 ManaProd::CommanderIdentity => {
                     let ids: Vec<ManaType> = self
                         .player(p)
@@ -200,8 +202,20 @@ impl GameState {
                     continue;
                 }
                 let scaled;
+                let chosen;
+                let base_prod = if m.prod == ManaProd::ChosenColor {
+                    match o.chosen_color {
+                        Some(c) => {
+                            chosen = ManaProd::Fixed(vec![crate::mana::ManaType::from_color(c)]);
+                            &chosen
+                        }
+                        None => continue,
+                    }
+                } else {
+                    &m.prod
+                };
                 let prod = match &m.scale {
-                    None => &m.prod,
+                    None => base_prod,
                     Some(sc) => {
                         let n = match sc {
                             crate::behavior::ManaScale::Count(sel) => {
@@ -215,7 +229,7 @@ impl GameState {
                         if n == 0 {
                             continue;
                         }
-                        scaled = m.prod.scaled(n.min(40));
+                        scaled = base_prod.scaled(n.min(40));
                         &scaled
                     }
                 };
@@ -502,6 +516,18 @@ impl GameState {
                 .copied()
                 .filter(|&c| self.face_of(c).flashback.is_some()),
         );
+        // Spells from other zones by permission (top of library); graveyard spells only via
+        // flashback, so a graveyard card is never cast for its normal cost by accident.
+        for (c, _, spells) in self.extra_playable(p) {
+            if let Some(sel) = spells {
+                if self.obj(c).zone != Zone::Graveyard(p)
+                    && !candidates.contains(&c)
+                    && self.matches(&sel, p, None, c)
+                {
+                    candidates.push(c);
+                }
+            }
+        }
         let sorcery_ok = self.can_sorcery_speed(p);
         let avail = self.mana_available(p);
         for card in candidates {
@@ -615,6 +641,50 @@ impl GameState {
         }
     }
 
+    /// Play permissions from statics of permanents `p` controls: (zone, lands, spell filter).
+    fn play_permissions(
+        &self,
+        p: PlayerId,
+    ) -> Vec<(String, bool, Option<crate::script::Selector>)> {
+        let mut v = vec![];
+        for id in self.battlefield_of(p) {
+            for st in &self.face_of(id).statics {
+                if let StaticDef::MayPlayFrom {
+                    zone,
+                    lands,
+                    spells,
+                } = st
+                {
+                    v.push((zone.clone(), *lands, spells.clone()));
+                }
+            }
+        }
+        v
+    }
+
+    /// Cards `p` may play from zones other than the hand: (card, lands allowed, spell filter).
+    fn extra_playable(
+        &self,
+        p: PlayerId,
+    ) -> Vec<(ObjectId, bool, Option<crate::script::Selector>)> {
+        let mut out = vec![];
+        for (zone, lands, spells) in self.play_permissions(p) {
+            let cards: Vec<ObjectId> = match zone.as_str() {
+                "graveyard" => self.zones.graveyard[p as usize].clone(),
+                "library_top" => self.zones.library[p as usize]
+                    .first()
+                    .copied()
+                    .into_iter()
+                    .collect(),
+                _ => vec![],
+            };
+            for c in cards {
+                out.push((c, lands, spells.clone()));
+            }
+        }
+        out
+    }
+
     fn land_actions(&self, p: PlayerId, out: &mut Vec<Action>) {
         if !self.can_sorcery_speed(p) {
             return;
@@ -623,7 +693,13 @@ impl GameState {
         if pl.lands_played >= pl.land_plays_allowed {
             return;
         }
-        for &card in self.hand(p) {
+        let mut cards: Vec<ObjectId> = self.hand(p).to_vec();
+        for (c, lands, _) in self.extra_playable(p) {
+            if lands && !cards.contains(&c) {
+                cards.push(c);
+            }
+        }
+        for card in cards {
             let d = self.def_of(card);
             for face in d.playable_faces() {
                 if d.faces[face as usize].type_line.has(CardType::Land) {
@@ -1281,9 +1357,14 @@ impl GameState {
             (Pending::DeclareBlockers { .. }, Action::Block { blocker, attacker }) => {
                 let c = self.combat.as_mut().unwrap();
                 c.blocks.insert(blocker, attacker);
+                let mut first_block = false;
                 if let Some(a) = c.attackers.iter_mut().find(|a| a.id == attacker) {
+                    first_block = !a.blocked;
                     a.blocked = true;
                     a.blockers.push(blocker);
+                }
+                if first_block {
+                    self.on_blocked(attacker);
                 }
                 let name = self.name(blocker);
                 self.emit(EventKind::Block {
@@ -1616,6 +1697,49 @@ impl GameState {
         }
     }
 
+    /// Most common creature subtype and color among the nontoken cards `p` owns (all zones).
+    pub(crate) fn prominent_type_and_color(
+        &self,
+        p: PlayerId,
+    ) -> (Option<String>, Option<mtg_cards::Color>) {
+        let mut types: std::collections::BTreeMap<String, u32> = Default::default();
+        let mut colors = [0u32; 5];
+        for o in self
+            .objects
+            .values()
+            .filter(|o| o.owner == p && !o.is_token && o.zone != Zone::Removed)
+        {
+            let f = &self.defs[o.def as usize].faces[0];
+            if f.type_line.has(CardType::Creature) {
+                for st in &f.type_line.subtypes {
+                    *types.entry(st.clone()).or_default() += 1;
+                }
+            }
+            for (i, c) in mtg_cards::Color::ALL.iter().enumerate() {
+                if f.colors.contains(*c) {
+                    colors[i] += 1;
+                }
+            }
+        }
+        let t = types
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
+            .map(|x| x.0);
+        let (ci, cn) = colors
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(&a.0)))
+            .unwrap();
+        (
+            t,
+            if *cn > 0 {
+                Some(mtg_cards::Color::ALL[ci])
+            } else {
+                None
+            },
+        )
+    }
+
     /// Set up a permanent that just entered the battlefield.
     pub(crate) fn enter_battlefield(&mut self, id: ObjectId, controller: PlayerId) {
         // The face may have been set after the zone change: invalidate the static-source cache.
@@ -1636,6 +1760,16 @@ impl GameState {
             *o.counters.entry(CounterKind::PlusOne).or_insert(0) += f.etb_plus_counters;
         }
         let x = o.x as i32;
+        if let Some(what) = &f.etb_choose {
+            // Fixed rule: the most common creature type / color among the controller's cards.
+            let (t, c) = self.prominent_type_and_color(controller);
+            let o = self.obj_mut(id);
+            match what.as_str() {
+                "type" => o.chosen_type = t,
+                _ => o.chosen_color = c,
+            }
+        }
+        let o = self.obj_mut(id);
         for (name, n, plus_x) in &f.etb_counters {
             let n = n + if *plus_x { x } else { 0 };
             if n > 0 {
