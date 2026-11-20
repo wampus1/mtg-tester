@@ -2353,6 +2353,39 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 label: "alternative cost".into(),
             });
         }
+        "CantBlockBy" => {
+            known_or_fail(p, &["Mode", "ValidAttacker", "ValidBlocker"])?;
+            let attacker = valid(p.get("ValidAttacker")?)?;
+            let blocker = match p.get("ValidBlocker") {
+                Some(b) => Some(valid(b)?),
+                None => None,
+            };
+            fd.statics
+                .push(StaticDef::CantBlockBy { attacker, blocker });
+        }
+        m if m.split(',').all(|x| x == "CantAttack" || x == "CantBlock") => {
+            known_or_fail(p, &["Mode", "ValidCard"])?;
+            let scope = match p.get("ValidCard")?.as_str() {
+                "Card.Self" | "Creature.Self" => crate::behavior::BuffScope::SelfOnly,
+                "Creature.EnchantedBy" | "Card.EnchantedBy" | "Creature.EquippedBy" => {
+                    crate::behavior::BuffScope::Attached
+                }
+                v => crate::behavior::BuffScope::Matching(valid(v)?),
+            };
+            fd.statics.push(StaticDef::Restrict {
+                scope,
+                cant_attack: m.contains("CantAttack"),
+                cant_block: m.contains("CantBlock"),
+            });
+        }
+        "MustAttack"
+            if p.get("ValidCreature")
+                .map(|s| s == "Card.Self")
+                .unwrap_or(false)
+                && p.len() <= 3 =>
+        {
+            fd.must_attack = true;
+        }
         m if m != "Continuous" && m != "ReduceCost" => {
             fail(format!("static {m}"));
             return None;

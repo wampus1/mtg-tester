@@ -282,6 +282,19 @@ pub enum StaticDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spells: Option<crate::script::Selector>,
     },
+    /// Combat restriction: creatures matching `attacker` can't be blocked by creatures matching
+    /// `blocker` (None: by any creature). Selectors are relative to the source.
+    CantBlockBy {
+        attacker: crate::script::Selector,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blocker: Option<crate::script::Selector>,
+    },
+    /// Creatures in scope can't attack and/or can't block.
+    Restrict {
+        scope: BuffScope,
+        cant_attack: bool,
+        cant_block: bool,
+    },
     /// General P/T and keyword bonus: scope, computed amounts (N, counts, counters on source).
     Buff {
         scope: BuffScope,

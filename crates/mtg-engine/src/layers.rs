@@ -94,8 +94,65 @@ impl GameState {
             }
             StaticDef::GrantMana { .. }
             | StaticDef::NoMaxHandSize
-            | StaticDef::MayPlayFrom { .. } => {}
+            | StaticDef::MayPlayFrom { .. }
+            | StaticDef::CantBlockBy { .. }
+            | StaticDef::Restrict { .. } => {}
         }
+    }
+
+    fn in_scope(&self, scope: &crate::behavior::BuffScope, src: ObjectId, id: ObjectId) -> bool {
+        match scope {
+            crate::behavior::BuffScope::SelfOnly => src == id,
+            crate::behavior::BuffScope::Attached => self.obj(src).attached_to == Some(id),
+            crate::behavior::BuffScope::Matching(sel) => {
+                self.matches_base(sel, self.obj(src).controller, Some(src), id)
+            }
+        }
+    }
+
+    /// Combat restrictions from static abilities: (can't attack, can't block) for a creature.
+    pub fn restricted(&self, id: ObjectId) -> (bool, bool) {
+        let (mut a, mut b) = (false, false);
+        for s in self.static_sources() {
+            for st in &self.face_of(s).statics {
+                if let StaticDef::Restrict {
+                    scope,
+                    cant_attack,
+                    cant_block,
+                } = st
+                {
+                    if self.in_scope(scope, s, id) {
+                        a |= *cant_attack;
+                        b |= *cant_block;
+                    }
+                }
+            }
+        }
+        (a, b)
+    }
+
+    /// "Can't be blocked by ..." restrictions from static abilities.
+    pub fn block_forbidden(&self, blocker: ObjectId, attacker: ObjectId) -> bool {
+        for s in self.static_sources() {
+            for st in &self.face_of(s).statics {
+                if let StaticDef::CantBlockBy {
+                    attacker: asel,
+                    blocker: bsel,
+                } = st
+                {
+                    let c = self.obj(s).controller;
+                    if self.matches(asel, c, Some(s), attacker)
+                        && bsel
+                            .as_ref()
+                            .map(|b| self.matches(b, c, Some(s), blocker))
+                            .unwrap_or(true)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Amount of a static ability (counts use printed characteristics to avoid layer recursion).

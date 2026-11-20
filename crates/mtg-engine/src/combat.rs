@@ -14,6 +14,7 @@ impl GameState {
                     && !self.obj(id).tapped
                     && !self.summoning_sick(id)
                     && !self.has_kw(id, Keyword::Defender)
+                    && !self.restricted(id).0
             })
             .collect()
     }
@@ -42,6 +43,9 @@ impl GameState {
         let a = self.chars(attacker);
         let b = self.chars(blocker);
         if a.keywords.has(Keyword::CantBeBlocked) {
+            return false;
+        }
+        if self.restricted(blocker).1 || self.block_forbidden(blocker, attacker) {
             return false;
         }
         if a.keywords.has(Keyword::Flying)
