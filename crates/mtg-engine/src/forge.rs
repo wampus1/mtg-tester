@@ -3361,6 +3361,55 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 },
             });
         }
+        "Continuous"
+            if p.contains_key("AddType")
+                && p.keys().all(|k| {
+                    [
+                        "Mode",
+                        "Affected",
+                        "AffectedDefined",
+                        "AddType",
+                        "Description",
+                    ]
+                    .contains(&k.as_str())
+                }) =>
+        {
+            let mut types = vec![];
+            let mut subtypes = vec![];
+            let mut all_basic = false;
+            for t in p.get("AddType")?.split(" & ") {
+                let t = t.trim();
+                match ctype(t) {
+                    Some(Some(ct)) => types.push(ct),
+                    _ if t == "AllBasicLandType" => all_basic = true,
+                    _ if is_subtype(t) => subtypes.push(t.to_string()),
+                    _ => {
+                        fail(format!("AddType {t}"));
+                        return None;
+                    }
+                }
+            }
+            let scope = match (
+                p.get("AffectedDefined").map(|s| s.as_str()),
+                p.get("Affected").map(|s| s.as_str()),
+            ) {
+                (Some("Self"), _) | (None, Some("Card.Self")) => {
+                    crate::behavior::BuffScope::SelfOnly
+                }
+                (Some("Enchanted") | Some("Equipped"), _) => crate::behavior::BuffScope::Attached,
+                (None, Some(a)) => crate::behavior::BuffScope::Matching(valid(a)?),
+                _ => {
+                    fail("AddType scope");
+                    return None;
+                }
+            };
+            fd.statics.push(StaticDef::AddTypes {
+                scope,
+                types,
+                subtypes,
+                all_basic_land_types: all_basic,
+            });
+        }
         "Continuous" if p.contains_key("AddAbility") => {
             known_or_fail(p, &["Mode", "Affected", "AddAbility"])?;
             let ab = face.svars.get(p.get("AddAbility")?)?;

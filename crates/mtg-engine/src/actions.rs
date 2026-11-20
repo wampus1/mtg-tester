@@ -138,6 +138,12 @@ impl GameState {
                 }
             }
         }
+        let type_adders = self.zones.battlefield.iter().any(|&b| {
+            self.face_of(b)
+                .statics
+                .iter()
+                .any(|st| matches!(st, StaticDef::AddTypes { .. }))
+        });
         // Color scarcity: demand from pips in hand and command zone vs. sources on the battlefield.
         // Using a scarce color for generic mana is penalized, so colors stay available.
         let mut demand = [0f64; 5];
@@ -287,6 +293,31 @@ impl GameState {
                                 life_cost: m.life,
                                 extra_harm: 0.05,
                                 input_generic: m.input_generic,
+                            });
+                            om.push((false, true));
+                        }
+                    }
+                }
+            }
+            // Rule 305.6: a land with a basic land type taps for that color. Lands that gained a
+            // type from a static ability get the mana ability here.
+            if type_adders && !o.tapped && f.type_line.has(CardType::Land) {
+                let tl = self.chars(id).types;
+                for (sub, mt) in [
+                    ("Plains", ManaType::W),
+                    ("Island", ManaType::U),
+                    ("Swamp", ManaType::B),
+                    ("Mountain", ManaType::R),
+                    ("Forest", ManaType::G),
+                ] {
+                    if tl.has_sub(sub) && !f.type_line.has_sub(sub) {
+                        if let Some((slots, same)) = prod_slots(&ManaProd::Fixed(vec![mt])) {
+                            options.push(SourceOption {
+                                slots,
+                                same_type: same,
+                                life_cost: 0,
+                                extra_harm: 0.0,
+                                input_generic: 0,
                             });
                             om.push((false, true));
                         }

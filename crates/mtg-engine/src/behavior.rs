@@ -282,6 +282,15 @@ pub enum StaticDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spells: Option<crate::script::Selector>,
     },
+    /// Permanents in scope gain card types and subtypes ("each land is a Forest";
+    /// `all_basic_land_types`: every basic land type).
+    AddTypes {
+        scope: BuffScope,
+        types: Vec<mtg_cards::CardType>,
+        subtypes: Vec<String>,
+        #[serde(default)]
+        all_basic_land_types: bool,
+    },
     /// Combat restriction: creatures matching `attacker` can't be blocked by creatures matching
     /// `blocker` (None: by any creature). Selectors are relative to the source.
     CantBlockBy {

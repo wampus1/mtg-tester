@@ -816,3 +816,29 @@ fn delayed_trigger_returns_at_end_step() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn added_basic_land_type_gives_its_mana() {
+    // "Each land is a Forest in addition to its other types": an Island can pay {G}.
+    let cradle = fdef("Green Cradle", "{4}", "Artifact", None, None, "S:Mode$ Continuous | Affected$ Land | AddType$ Forest | Description$ Each land is a Forest in addition to its other types.");
+    assert_eq!(cradle.tier, Tier::A, "{:?}", cradle.faces[0].lines);
+    let elf = mtg_engine::behavior::compile(&card(
+        "Green Elf",
+        "{G}",
+        "Creature — Elf",
+        "",
+        Some(("1", "1")),
+    ));
+    let mut w = world(
+        vec![cradle, elf],
+        &["Island", "Green Cradle"],
+        &[],
+        &["Green Elf"],
+    );
+    let st = &mut w.st;
+    let cast = st
+        .legal_actions()
+        .into_iter()
+        .any(|a| matches!(a, Action::Cast { card, .. } if st.name(card) == "Green Elf"));
+    assert!(cast, "the Island taps for G while it is also a Forest");
+}

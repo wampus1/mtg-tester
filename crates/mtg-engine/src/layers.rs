@@ -97,6 +97,33 @@ impl GameState {
             | StaticDef::MayPlayFrom { .. }
             | StaticDef::CantBlockBy { .. }
             | StaticDef::Restrict { .. } => {}
+            StaticDef::AddTypes {
+                scope,
+                types,
+                subtypes,
+                all_basic_land_types,
+            } => {
+                if self.in_scope(scope, s, id) {
+                    for t in types {
+                        if !c.types.types.contains(t) {
+                            c.types.types.push(*t);
+                        }
+                    }
+                    let mut subs: Vec<String> = subtypes.clone();
+                    if *all_basic_land_types {
+                        subs.extend(
+                            ["Plains", "Island", "Swamp", "Mountain", "Forest"]
+                                .iter()
+                                .map(|x| x.to_string()),
+                        );
+                    }
+                    for st in subs {
+                        if !c.types.subtypes.contains(&st) {
+                            c.types.subtypes.push(st);
+                        }
+                    }
+                }
+            }
         }
     }
 
