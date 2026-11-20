@@ -612,6 +612,13 @@ impl GameState {
         });
     }
 
+    pub(crate) fn scan_triggers_pub(
+        &mut self,
+        pred: impl Fn(&GameState, ObjectId, &TriggerEvent) -> bool,
+    ) {
+        self.scan_triggers(pred)
+    }
+
     fn scan_triggers(&mut self, pred: impl Fn(&GameState, ObjectId, &TriggerEvent) -> bool) {
         self.scan_triggers_ctx(pred, None)
     }
@@ -929,6 +936,14 @@ impl GameState {
             TriggerEvent::UpkeepYours => step == Step::Upkeep && st.obj(src).controller == ap,
             TriggerEvent::EndStepYours => step == Step::End && st.obj(src).controller == ap,
             TriggerEvent::UpkeepEach => step == Step::Upkeep,
+            TriggerEvent::StepOf { step: s2, who } => {
+                *s2 == step
+                    && match who {
+                        None | Some(crate::script::Who::Any) => true,
+                        Some(crate::script::Who::You) => st.obj(src).controller == ap,
+                        Some(crate::script::Who::Opponents) => st.obj(src).controller != ap,
+                    }
+            }
             TriggerEvent::EndStepEach => step == Step::End,
             TriggerEvent::PrecombatMainYours => step == Step::Main1 && st.obj(src).controller == ap,
             TriggerEvent::BeginCombatYours => {
@@ -1793,6 +1808,35 @@ impl GameState {
                 if let Some(t) = t {
                     let turn = self.turn.number;
                     self.prevention.push((t, n as i32, turn));
+                }
+            }
+            Effect::DamageFrom { from, to, n } => {
+                let n = self.amount(&n, r);
+                let Some(src) = self.objects_of(&from, r).into_iter().next() else {
+                    return;
+                };
+                match to {
+                    crate::script::DamageTo::Target(t) => {
+                        match r.targets.get(t as usize).copied() {
+                            Some(Target::Player(p)) => {
+                                self.deal_damage(src, DamageTarget::Player(p), n, false)
+                            }
+                            Some(Target::Object(o))
+                                if self
+                                    .try_obj(o)
+                                    .map(|x| x.zone == Zone::Battlefield)
+                                    .unwrap_or(false) =>
+                            {
+                                self.deal_damage(src, DamageTarget::Object(o), n, false)
+                            }
+                            _ => {}
+                        }
+                    }
+                    crate::script::DamageTo::Players(who) => {
+                        for p in self.players_of(&who, r, bound) {
+                            self.deal_damage(src, DamageTarget::Player(p), n, false);
+                        }
+                    }
                 }
             }
             Effect::Proliferate => {

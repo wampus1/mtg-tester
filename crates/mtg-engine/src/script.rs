@@ -228,6 +228,13 @@ pub enum ObjRef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum DamageTo {
+    Target(u8),
+    Players(PlayerRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SearchDest {
     Hand,
     Battlefield { tapped: bool },
@@ -270,6 +277,12 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Damage dealt by other objects (the first of `from`): "it deals damage equal to its power".
+    DamageFrom {
+        from: ObjRef,
+        to: DamageTo,
+        n: Amount,
+    },
     /// Prevent the next N damage that would be dealt to target `target` this turn.
     PreventNext {
         target: u8,
@@ -611,6 +624,13 @@ pub enum TriggerEvent {
     YouDraw(Option<u32>),
     /// Whenever this creature becomes blocked.
     BlockedSelf,
+    /// At the beginning of `step` of any player's turn (who None), yours or each opponent's.
+    StepOf {
+        step: crate::state::Step,
+        who: Option<Who>,
+    },
+    /// Whenever you attack (once per combat, if at least one creature attacks).
+    YouAttack,
     /// Whenever any player casts a spell matching the selector ("that player" = the caster).
     AnyCast(Selector),
     /// Whenever a creature matching the selector attacks (controller-relative).
@@ -937,6 +957,7 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        DamageFrom { from, n, .. } => format!("{from:?} deals {} damage", amt(n)),
         PreventNext { target, n } => format!("prevent the next {n} damage to target {target}"),
         ForEachPlayer { who, effects } => format!(
             "for each of {who:?}: {}",
@@ -1096,6 +1117,16 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             Fight { a, b } => {
                 obj(a, k);
                 obj(b, k);
+            }
+            DamageFrom { from, to, n } => {
+                obj(from, k);
+                match to {
+                    DamageTo::Target(t) => *t += k,
+                    DamageTo::Players(p) => pl(p, k),
+                }
+                if let Amount::TargetPower(i) | Amount::TargetManaValue(i) = n {
+                    *i += k;
+                }
             }
             Attach { what, to } => {
                 obj(what, k);

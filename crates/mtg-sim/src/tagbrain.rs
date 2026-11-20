@@ -109,7 +109,9 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             TriggerEvent::AttachedDies => "dies_value",
             TriggerEvent::Chapter(_)
             | TriggerEvent::PrecombatMainYours
-            | TriggerEvent::EndStepEach => "recurring_value",
+            | TriggerEvent::EndStepEach
+            | TriggerEvent::StepOf { .. } => "recurring_value",
+            TriggerEvent::YouAttack => "attack_trigger",
             TriggerEvent::YouGainLife => "lifegain_payoff",
             TriggerEvent::YouDraw(_) => "draw_payoff",
             TriggerEvent::BlockedSelf | TriggerEvent::Attacks(_) => "attack_trigger",

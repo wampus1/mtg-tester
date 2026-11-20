@@ -7,6 +7,7 @@ use crate::behavior::*;
 use crate::mana::{ManaType, ManaTypeSet};
 use crate::script::*;
 use crate::state::CounterKind;
+use crate::Step;
 use mtg_cards::{Card, CardType, ManaCost};
 use std::collections::BTreeMap;
 
@@ -685,6 +686,30 @@ impl<'a> Tx<'a> {
                     who: self.player(&p, tgt)?,
                     n: self.amount(p.get("LifeAmount"), 1)?,
                 });
+            }
+            "DealDamage" if p.contains_key("DamageSource") => {
+                // "It deals damage equal to its power to ...": another object is the source.
+                allow!("NumDmg", "DamageSource");
+                let from = match p.get("DamageSource").map(|s| s.as_str()) {
+                    Some("Targeted") | Some("ParentTarget") => {
+                        ObjRef::Target(self.targets.len().checked_sub(1)? as u8)
+                    }
+                    Some("Self") => ObjRef::This,
+                    Some("Remembered") if self.remembered => ObjRef::Previous,
+                    Some(d) => {
+                        fail(format!("damage source {d}"));
+                        return None;
+                    }
+                    None => ObjRef::This,
+                };
+                // The amount may refer to the source's power ("Targeted$CardPower" of the parent).
+                let n = self.amount(p.get("NumDmg"), 1)?;
+                tgt = self.add_target(&p)?;
+                let to = match tgt {
+                    Some(t) => DamageTo::Target(t),
+                    None => DamageTo::Players(self.player(&p, None)?),
+                };
+                out.push(Effect::DamageFrom { from, to, n });
             }
             "DealDamage" => {
                 allow!("NumDmg");
@@ -2517,6 +2542,7 @@ fn mana_ability(
             "IsPresent",
             "PresentCompare",
             "Activation",
+            "RestrictValid",
         ],
     )?;
     let c = cost_def(p.get("Cost")?)?;
@@ -2584,6 +2610,7 @@ fn mana_ability(
         }
     }
     let mut scale = None;
+    let restricted = p.contains_key("RestrictValid");
     let amount: u32 = match p.get("Amount") {
         None => 1,
         Some(a) => match a.parse() {
@@ -2652,7 +2679,14 @@ fn mana_ability(
             condition: cond,
             scale,
         },
-        note,
+        if restricted {
+            Some(match note {
+                Some(n) => format!("{n}; the spending restriction is not enforced"),
+                None => "the spending restriction on this mana is not enforced".to_string(),
+            })
+        } else {
+            note
+        },
     ))
 }
 
@@ -3252,6 +3286,54 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                 && p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") =>
         {
             TriggerEvent::BeginCombatYours
+        }
+        "Phase"
+            if !matches!(p.get("ValidPlayer").map(|s| s.as_str()), Some("You"))
+                && matches!(
+                    p.get("ValidPlayer").map(|s| s.as_str()),
+                    None | Some("Player") | Some("Opponent") | Some("Player.Opponent")
+                ) =>
+        {
+            let step = match p.get("Phase")?.as_str() {
+                "Upkeep" => Step::Upkeep,
+                "Draw" => Step::Draw,
+                "BeginCombat" => Step::BeginCombat,
+                "End of Turn" => Step::End,
+                "Main2" => Step::Main2,
+                other => {
+                    fail(format!("trigger phase {other}"));
+                    return None;
+                }
+            };
+            let who = match p.get("ValidPlayer").map(|s| s.as_str()) {
+                Some("Opponent") | Some("Player.Opponent") => Some(Who::Opponents),
+                _ => None,
+            };
+            TriggerEvent::StepOf { step, who }
+        }
+        "Phase"
+            if p.get("ValidPlayer").map(|s| s.as_str()) == Some("You")
+                && matches!(
+                    p.get("Phase").map(|s| s.as_str()),
+                    Some("Draw") | Some("Main2")
+                ) =>
+        {
+            let step = if p.get("Phase").map(|s| s == "Draw").unwrap_or(false) {
+                Step::Draw
+            } else {
+                Step::Main2
+            };
+            TriggerEvent::StepOf {
+                step,
+                who: Some(Who::You),
+            }
+        }
+        "AttackersDeclared"
+            if p.get("AttackingPlayer")
+                .map(|s| s == "You")
+                .unwrap_or(false) =>
+        {
+            TriggerEvent::YouAttack
         }
         "Phase" if p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") => {
             match p.get("Phase")?.as_str() {
@@ -3998,6 +4080,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "ValidActivatingPlayer",
                         "Number",
                         "ActivatorThisTurnCast",
+                        "AttackingPlayer",
                         "ValidCards",
                         "ActivationLimit",
                         "ValidSource",

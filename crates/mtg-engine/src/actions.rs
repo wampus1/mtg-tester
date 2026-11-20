@@ -1379,6 +1379,17 @@ impl GameState {
                 self.pending = Pending::DeclareAttackers { player: p };
             }
             (Pending::DeclareAttackers { .. }, Action::FinishDeclaration) => {
+                if self
+                    .combat
+                    .as_ref()
+                    .map(|c| !c.attackers.is_empty())
+                    .unwrap_or(false)
+                {
+                    self.scan_triggers_pub(|st, src, ev| {
+                        matches!(ev, crate::script::TriggerEvent::YouAttack)
+                            && st.obj(src).controller == p
+                    });
+                }
                 // Exalted: a creature attacking alone gets +1/+1 for each exalted instance.
                 let alone = self
                     .combat
