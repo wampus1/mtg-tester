@@ -448,6 +448,9 @@ impl GameState {
                 if deathtouch && (infect || wither) {
                     self.obj_mut(o).deathtouch_damaged = true;
                 }
+                if combat {
+                    self.on_combat_damage_to_object(src, o);
+                }
             }
         }
         if ch.keywords.has(Keyword::Lifelink) {

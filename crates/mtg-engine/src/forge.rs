@@ -3334,6 +3334,31 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
         }
         "DamageDone"
             if p.get("ValidSource").map(|s| s.as_str()) == Some("Card.Self")
+                && p.get("CombatDamage").map(|s| s.as_str()) == Some("True")
+                && p.get("ValidTarget")
+                    .map(|t| t.contains(',') || t.starts_with("Creature"))
+                    .unwrap_or(false) =>
+        {
+            let mut to_player = false;
+            let mut objs = vec![];
+            for part in p.get("ValidTarget")?.split(',') {
+                match part {
+                    "Player" | "Opponent" => to_player = true,
+                    o => objs.push(o),
+                }
+            }
+            let to_objects = if objs.is_empty() {
+                None
+            } else {
+                Some(valid(&objs.join(","))?)
+            };
+            TriggerEvent::CombatDamageSelfTo {
+                to_player,
+                to_objects,
+            }
+        }
+        "DamageDone"
+            if p.get("ValidSource").map(|s| s.as_str()) == Some("Card.Self")
                 && matches!(
                     p.get("ValidTarget").map(|s| s.as_str()),
                     Some("Player") | Some("Opponent")

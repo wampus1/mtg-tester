@@ -654,6 +654,12 @@ pub enum TriggerEvent {
     Attacks(Selector),
     /// Whenever this deals damage (combat or not) to a player.
     DamageToPlayerSelfAny,
+    /// Whenever this deals combat damage to a player (if `to_player`) or to a permanent matching
+    /// `to_objects`.
+    CombatDamageSelfTo {
+        to_player: bool,
+        to_objects: Option<Selector>,
+    },
     /// Whenever one or more creatures you control matching the selector deal combat damage to
     /// a player (once per player per damage step).
     CombatDamageOnce(Selector),

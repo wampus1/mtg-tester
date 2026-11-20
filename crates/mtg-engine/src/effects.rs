@@ -895,6 +895,19 @@ impl GameState {
         });
     }
 
+    pub(crate) fn on_combat_damage_to_object(&mut self, source: ObjectId, target: ObjectId) {
+        if self.try_obj(source).is_none() || self.try_obj(target).is_none() {
+            return;
+        }
+        self.scan_triggers(|st, src, ev| match ev {
+            TriggerEvent::CombatDamageSelfTo {
+                to_objects: Some(sel),
+                ..
+            } => src == source && st.matches(sel, st.obj(src).controller, Some(src), target),
+            _ => false,
+        });
+    }
+
     pub(crate) fn on_damage_to_player(&mut self, source: ObjectId) {
         if self.try_obj(source).is_none() {
             return;
@@ -935,6 +948,9 @@ impl GameState {
         self.scan_triggers(|st, src, ev| match ev {
             TriggerEvent::CombatDamageOnce(_) => once.contains(&src),
             TriggerEvent::CombatDamageToPlayerSelf => src == source,
+            TriggerEvent::CombatDamageSelfTo {
+                to_player: true, ..
+            } => src == source,
             TriggerEvent::CombatDamageToPlayer(sel) => {
                 st.obj(src).controller == sc && st.matches(sel, sc, Some(src), source)
             }

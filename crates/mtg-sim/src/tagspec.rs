@@ -320,7 +320,8 @@ pub fn specific_tags(d: &CardDef, out: &mut BTreeSet<String>) {
             TriggerEvent::CombatDamageToPlayerSelf
             | TriggerEvent::CombatDamageToPlayer(_)
             | TriggerEvent::CombatDamageOnce(_)
-            | TriggerEvent::DamageToPlayerSelfAny => "combat_damage",
+            | TriggerEvent::DamageToPlayerSelfAny
+            | TriggerEvent::CombatDamageSelfTo { .. } => "combat_damage",
             TriggerEvent::UpkeepYours
             | TriggerEvent::EndStepYours
             | TriggerEvent::PrecombatMainYours => "each_turn",
