@@ -330,6 +330,10 @@ impl GameState {
         if n <= 0 {
             return;
         }
+        let n = self.modified_damage(src, t, n, combat);
+        if n <= 0 {
+            return;
+        }
         if self.try_obj(src).is_none() {
             // Source left the game (last known information not tracked): plain damage.
             match t {

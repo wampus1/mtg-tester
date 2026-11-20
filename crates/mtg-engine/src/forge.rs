@@ -291,6 +291,10 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "nonColorless" => sel.colorless = Some(false),
             "MultiColor" | "Multicolor" => sel.multicolor = Some(true),
             "nonMultiColor" | "MonoColor" => sel.multicolor = Some(false),
+            _ if p.ends_with("Source") && color_prop(&p[..p.len() - 6]).is_some() => {
+                let (c, _) = color_prop(&p[..p.len() - 6]).unwrap();
+                sel.colors_any |= c;
+            }
             _ if color_prop(p).is_some() => {
                 let (c, neg) = color_prop(p).unwrap();
                 if neg {
@@ -928,7 +932,31 @@ impl<'a> Tx<'a> {
                     }
                 };
                 let mut statics = vec![];
-                for name in p.get("StaticAbilities")?.split(',') {
+                for name in p
+                    .get("ReplacementEffects")
+                    .map(|s| s.as_str())
+                    .unwrap_or("")
+                    .split(',')
+                    .filter(|x| !x.is_empty())
+                {
+                    let rp = params(self.face.svars.get(name.trim())?);
+                    let mut tmp = FaceDef::default();
+                    replacement_line(&rp, self.face, &mut tmp)?;
+                    match (tmp.statics.pop(), tmp.statics.is_empty()) {
+                        (Some(st @ StaticDef::DamageMod { .. }), true) => statics.push(st),
+                        _ => {
+                            fail("Effect replacement other than damage");
+                            return None;
+                        }
+                    }
+                }
+                for name in p
+                    .get("StaticAbilities")
+                    .map(|s| s.as_str())
+                    .unwrap_or("")
+                    .split(',')
+                    .filter(|x| !x.is_empty())
+                {
                     let body = self.face.svars.get(name.trim())?;
                     let sp = params(body);
                     let mut tmp = FaceDef::default();
@@ -3701,11 +3729,112 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
     Some(())
 }
 
+/// "Prevent all combat damage", "deals double that damage", "that much damage plus 2".
+fn damage_replacement(
+    p: &BTreeMap<String, String>,
+    face: &ForgeFace,
+    fd: &mut FaceDef,
+) -> Option<LineStatus> {
+    known_or_fail(
+        p,
+        &[
+            "Event",
+            "ActiveZones",
+            "ValidSource",
+            "ValidTarget",
+            "Prevent",
+            "ReplaceWith",
+            "IsCombat",
+            "Description",
+            "PreventionEffect",
+            "ExecuteMode",
+            "Layer",
+            "AlwaysReplace",
+        ],
+    )?;
+    if p.get("ActiveZones")
+        .map(|z| z != "Battlefield")
+        .unwrap_or(false)
+    {
+        fail("damage replacement outside the battlefield");
+        return None;
+    }
+    let kind = if p.get("Prevent").map(|s| s == "True").unwrap_or(false) {
+        "prevent".to_string()
+    } else {
+        let rw = face.svars.get(p.get("ReplaceWith")?)?;
+        let rp = params(rw);
+        if rp.get("DB").map(|s| s != "ReplaceEffect").unwrap_or(true)
+            || rp
+                .get("VarName")
+                .map(|s| s != "DamageAmount")
+                .unwrap_or(true)
+            || rp.contains_key("SubAbility")
+        {
+            fail("damage replacement effect");
+            return None;
+        }
+        let x = face.svars.get(rp.get("VarValue")?)?;
+        match x.strip_prefix("ReplaceCount$DamageAmount/") {
+            Some("Twice") => "double".to_string(),
+            Some(r) if r.starts_with("Plus.") => format!(
+                "plus:{}",
+                r.trim_start_matches("Plus.").parse::<i32>().ok()?
+            ),
+            _ => {
+                fail(format!("damage replacement amount {x}"));
+                return None;
+            }
+        }
+    };
+    // Source: drop emblem alternatives (emblems are not objects here).
+    let source = match p.get("ValidSource") {
+        None => None,
+        Some(v) => {
+            let parts: Vec<&str> = v.split(',').filter(|x| !x.starts_with("Emblem")).collect();
+            match parts.as_slice() {
+                ["Card"] | [] => None,
+                _ => Some(valid(&parts.join(","))?),
+            }
+        }
+    };
+    let (mut to_players, mut objs): (Option<Option<Who>>, Vec<&str>) = (None, vec![]);
+    for part in p
+        .get("ValidTarget")
+        .map(|s| s.as_str())
+        .unwrap_or("Permanent,Player")
+        .split(',')
+    {
+        match part {
+            "You" => to_players = Some(Some(Who::You)),
+            "Player" => to_players = Some(None),
+            "Player.Opponent" | "Opponent" => to_players = Some(Some(Who::Opponents)),
+            o => objs.push(o),
+        }
+    }
+    let to_objects = if objs.is_empty() {
+        None
+    } else {
+        Some(valid(&objs.join(","))?)
+    };
+    fd.statics.push(StaticDef::DamageMod {
+        source,
+        to_players,
+        to_objects,
+        combat: p.get("IsCombat").map(|s| s == "True"),
+        kind,
+    });
+    Some(LineStatus::Implemented)
+}
+
 fn replacement_line(
     p: &BTreeMap<String, String>,
     face: &ForgeFace,
     fd: &mut FaceDef,
 ) -> Option<LineStatus> {
+    if p.get("Event").map(|s| s.as_str()) == Some("DamageDone") {
+        return damage_replacement(p, face, fd);
+    }
     if p.get("Event").map(|s| s.as_str()) == Some("Counter")
         && p.get("ValidCard").map(|s| s.as_str()) == Some("Card.Self")
         && p.get("Layer").map(|s| s.as_str()) == Some("CantHappen")

@@ -282,6 +282,23 @@ pub enum StaticDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spells: Option<crate::script::Selector>,
     },
+    /// Damage replacement: damage from matching sources to matching recipients is prevented,
+    /// doubled or increased. Selectors and player relations are from the source controller's view.
+    DamageMod {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<crate::script::Selector>,
+        /// Players the damage may be dealt to: None = no players; Some(None) = any player.
+        #[serde(default)]
+        to_players: Option<Option<crate::script::Who>>,
+        /// Objects the damage may be dealt to (None = no objects).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_objects: Option<crate::script::Selector>,
+        /// Only combat (Some(true)) / only noncombat (Some(false)) damage.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        combat: Option<bool>,
+        /// "prevent" | "double" | "plus:N"
+        kind: String,
+    },
     /// Permanents in scope gain card types and subtypes ("each land is a Forest";
     /// `all_basic_land_types`: every basic land type).
     AddTypes {

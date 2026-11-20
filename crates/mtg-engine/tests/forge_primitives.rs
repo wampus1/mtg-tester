@@ -842,3 +842,29 @@ fn added_basic_land_type_gives_its_mana() {
         .any(|a| matches!(a, Action::Cast { card, .. } if st.name(card) == "Green Elf"));
     assert!(cast, "the Island taps for G while it is also a Forest");
 }
+
+#[test]
+fn damage_replacements_double_and_add() {
+    let furnace = fdef("Double Furnace", "{1}{R}{R}{R}", "Enchantment", None, None, "R:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card,Emblem | ValidTarget$ Permanent,Player | ReplaceWith$ DmgTwice | Description$ Double damage.\nSVar:DmgTwice:DB$ ReplaceEffect | VarName$ DamageAmount | VarValue$ X\nSVar:X:ReplaceCount$DamageAmount/Twice");
+    assert_eq!(furnace.tier, Tier::A, "{:?}", furnace.faces[0].lines);
+    let plus = fdef("Plus Two", "{1}{R}{R}{R}", "Enchantment", None, None, "R:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card.YouCtrl | ValidTarget$ Player.Opponent,Permanent.OppCtrl | ReplaceWith$ DmgPlus2 | Description$ Plus two.\nSVar:DmgPlus2:DB$ ReplaceEffect | VarName$ DamageAmount | VarValue$ X\nSVar:X:ReplaceCount$DamageAmount/Plus.2");
+    assert_eq!(plus.tier, Tier::A, "{:?}", plus.faces[0].lines);
+    let w = world(
+        vec![furnace, plus],
+        &["Bear", "Double Furnace", "Plus Two"],
+        &[],
+        &[],
+    );
+    let st = &w.st;
+    let bear = on_battlefield(st, "Bear")[0];
+    // 2 damage from our Bear to the opponent: (2 + 2) x 2 = 8.
+    assert_eq!(
+        st.modified_damage(bear, DamageTarget::Player(1), 2, true),
+        8
+    );
+    // To ourselves: only doubled.
+    assert_eq!(
+        st.modified_damage(bear, DamageTarget::Player(0), 2, true),
+        4
+    );
+}

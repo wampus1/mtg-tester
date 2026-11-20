@@ -96,6 +96,7 @@ impl GameState {
             | StaticDef::NoMaxHandSize
             | StaticDef::MayPlayFrom { .. }
             | StaticDef::CantBlockBy { .. }
+            | StaticDef::DamageMod { .. }
             | StaticDef::Restrict { .. } => {}
             StaticDef::AddTypes {
                 scope,
@@ -274,6 +275,89 @@ impl GameState {
             }
         }
         false
+    }
+
+    /// Damage after replacement effects (prevention, "plus N", doubling) from static abilities
+    /// of permanents and from temporary effects.
+    pub fn modified_damage(&self, src: ObjectId, t: DamageTarget, n: i32, combat: bool) -> i32 {
+        let mut mods: Vec<(PlayerId, Option<ObjectId>, Option<usize>, &StaticDef)> = vec![];
+        for s in self.static_sources() {
+            for st in &self.face_of(s).statics {
+                if matches!(st, StaticDef::DamageMod { .. }) {
+                    mods.push((self.obj(s).controller, Some(s), None, st));
+                }
+            }
+        }
+        for (ti, te) in self.temp_effects.iter().enumerate() {
+            for st in &te.statics {
+                if matches!(st, StaticDef::DamageMod { .. }) {
+                    mods.push((
+                        te.controller,
+                        self.try_obj(te.source).map(|_| te.source),
+                        Some(ti),
+                        st,
+                    ));
+                }
+            }
+        }
+        if mods.is_empty() {
+            return n;
+        }
+        let (mut plus, mut double, mut prevent) = (0, 0u32, false);
+        for (ctrl, msrc, ti, st) in mods {
+            let StaticDef::DamageMod {
+                source,
+                to_players,
+                to_objects,
+                combat: c,
+                kind,
+            } = st
+            else {
+                continue;
+            };
+            if c.map(|c| c != combat).unwrap_or(false) {
+                continue;
+            }
+            self.temp_remembered.set(ti.unwrap_or(usize::MAX));
+            let src_ok = source
+                .as_ref()
+                .map(|sel| self.try_obj(src).is_some() && self.matches_base(sel, ctrl, msrc, src))
+                .unwrap_or(true);
+            let tgt_ok = match t {
+                DamageTarget::Player(p) => match to_players {
+                    None => false,
+                    Some(None) | Some(Some(crate::script::Who::Any)) => true,
+                    Some(Some(crate::script::Who::You)) => p == ctrl,
+                    Some(Some(crate::script::Who::Opponents)) => p != ctrl,
+                },
+                DamageTarget::Object(o) => to_objects
+                    .as_ref()
+                    .map(|sel| self.try_obj(o).is_some() && self.matches_base(sel, ctrl, msrc, o))
+                    .unwrap_or(false),
+            };
+            self.temp_remembered.set(usize::MAX);
+            if !(src_ok && tgt_ok) {
+                continue;
+            }
+            match kind.as_str() {
+                "prevent" => prevent = true,
+                "double" => double += 1,
+                k => {
+                    if let Some(x) = k.strip_prefix("plus:").and_then(|x| x.parse::<i32>().ok()) {
+                        plus += x;
+                    }
+                }
+            }
+        }
+        if prevent {
+            return 0;
+        }
+        // The affected player's controller orders replacements; additions first, then doubling.
+        let mut m = n + plus;
+        for _ in 0..double.min(10) {
+            m *= 2;
+        }
+        m
     }
 
     /// Amount of a static ability (counts use printed characteristics to avoid layer recursion).
