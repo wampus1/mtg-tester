@@ -191,6 +191,13 @@ pub enum ManaProd {
     CommanderIdentity,
     /// One unit of the color chosen for the source as it entered.
     ChosenColor,
+    /// One unit of any type (or, without `colorless`, any color) that a matching land could
+    /// produce (Exotic Orchard, Reflecting Pool).
+    Reflect {
+        lands: crate::script::Selector,
+        #[serde(default)]
+        colorless: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
@@ -231,7 +238,9 @@ impl ManaProd {
             ManaProd::OneOf(_) => ManaProd::AnyOneColor(n),
             ManaProd::AnyOneColor(k) => ManaProd::AnyOneColor(k * n),
             ManaProd::AnyCombination(k) => ManaProd::AnyCombination(k * n),
-            ManaProd::CommanderIdentity | ManaProd::ChosenColor => ManaProd::AnyOneColor(n),
+            ManaProd::CommanderIdentity | ManaProd::ChosenColor | ManaProd::Reflect { .. } => {
+                ManaProd::AnyOneColor(n)
+            }
         }
     }
 }
@@ -244,6 +253,9 @@ pub struct Filter {
     pub you_control: bool,
     /// Excludes the source itself.
     pub other: bool,
+    /// A richer filter (e.g. "Enchant creature an opponent controls"), checked in addition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sel: Option<crate::script::Selector>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
@@ -297,6 +309,18 @@ pub enum StaticDef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         combat: Option<bool>,
         /// "prevent" | "double" | "plus:N"
+        kind: String,
+    },
+    /// Token or counter replacement ("twice that many tokens", "that many plus one counters").
+    /// The filter matches the token / the permanent getting counters, from the source
+    /// controller's view.
+    QuantityMod {
+        tokens: bool,
+        filter: crate::script::Selector,
+        /// Counter kind (Forge name, e.g. "P1P1"); None = any kind.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter: Option<String>,
+        /// "double" | "triple" | "plus:N"
         kind: String,
     },
     /// Permanents in scope have this triggered ability ("equipped creature has 'whenever ...'").

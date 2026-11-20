@@ -915,3 +915,65 @@ fn cast_trigger_copies_the_spell() {
     assert_eq!(st.player(1).life, 34, "the copy also hits");
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn reflected_mana_follows_opponent_lands() {
+    let orchard = fdef("Odd Orchard", "", "Land", None, None, "A:AB$ ManaReflected | Cost$ T | ColorOrType$ Color | Valid$ Land.OppCtrl | ReflectProperty$ Produce | SpellDescription$ Add one mana of any color that a land an opponent controls could produce.");
+    assert_eq!(orchard.tier, Tier::A, "{:?}", orchard.faces[0].lines);
+    let castable = |theirs: &[&str]| {
+        let w = world(
+            vec![orchard.clone()],
+            &["Island", "Odd Orchard"],
+            theirs,
+            &["Bear"],
+        );
+        let st = &w.st;
+        st.legal_actions()
+            .into_iter()
+            .any(|a| matches!(a, Action::Cast { card, .. } if st.name(card) == "Bear"))
+    };
+    assert!(
+        castable(&["Forest"]),
+        "the opponent's Forest lets the orchard make G"
+    );
+    assert!(!castable(&["Island"]), "no green source on the other side");
+}
+
+#[test]
+fn token_and_counter_replacements() {
+    let lives = fdef("Twin Lives", "{3}{G}", "Enchantment", None, None, "R:Event$ CreateToken | ActiveZones$ Battlefield | ValidToken$ Card.YouCtrl | ReplaceWith$ DoubleToken | EffectOnly$ True | Description$ Twice that many tokens.\nSVar:DoubleToken:DB$ ReplaceToken | Type$ Amount");
+    let scales = fdef("Thick Scales", "{G}", "Enchantment", None, None, "R:Event$ AddCounter | ActiveZones$ Battlefield | ValidCard$ Creature.YouCtrl+inZoneBattlefield | ValidCounterType$ P1P1 | ReplaceWith$ AddOneMoreCounters | Description$ That many plus one.\nSVar:AddOneMoreCounters:DB$ ReplaceCounter | ValidCounterType$ P1P1 | ChooseCounter$ True | Amount$ X\nSVar:X:ReplaceCount$CounterNum/Plus.1");
+    let gold = fdef("Gold Rush", "{1}", "Sorcery", None, None, "A:SP$ Token | TokenScript$ c_a_treasure_sac | TokenAmount$ 2 | SpellDescription$ Create two Treasure tokens.");
+    let grow = fdef("Grow", "{1}", "Sorcery", None, None, "A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ P1P1 | CounterNum$ 1 | SpellDescription$ Put a +1/+1 counter on target creature.");
+    for d in [&lives, &scales, &gold, &grow] {
+        assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.faces[0].lines);
+    }
+    let mut w = world(
+        vec![lives, scales, gold, grow],
+        &["Island", "Island", "Twin Lives", "Thick Scales", "Bear"],
+        &[],
+        &["Gold Rush", "Grow"],
+    );
+    let st = &mut w.st;
+    for name in ["Gold Rush", "Grow"] {
+        let a = st
+            .legal_actions()
+            .into_iter()
+            .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == name))
+            .unwrap();
+        st.apply(a).unwrap();
+        resolve(st);
+    }
+    assert_eq!(
+        on_battlefield(st, "Treasure").len(),
+        4,
+        "two tokens doubled"
+    );
+    let bear = on_battlefield(st, "Bear")[0];
+    assert_eq!(
+        st.obj(bear).counters[&CounterKind::PlusOne],
+        2,
+        "one plus one"
+    );
+    assert!(st.check_invariants().is_empty());
+}

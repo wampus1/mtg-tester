@@ -1606,13 +1606,19 @@ impl GameState {
                 r.previous.clear();
                 for o in originals {
                     let (def, face) = (self.obj(o).def, self.obj(o).face);
-                    for _ in 0..n {
+                    let mut total = n;
+                    let mut i = 0;
+                    while i < total.min(50) {
+                        i += 1;
                         let id = self.create_object(def, r.controller, Zone::Battlefield);
                         self.obj_mut(id).is_token = true;
                         self.obj_mut(id).face = face;
                         self.obj_mut(id).nonlegendary = nonlegendary;
                         self.zones.battlefield.push(id);
                         self.enter_battlefield(id, r.controller);
+                        if i == 1 {
+                            total = self.modified_quantity(id, None, n);
+                        }
                         if tapped {
                             self.obj_mut(id).tapped = true;
                         }
@@ -1981,7 +1987,8 @@ impl GameState {
                         .map(|(k, _)| *k)
                         .collect();
                     for k in kinds {
-                        *self.obj_mut(id).counters.entry(k).or_insert(0) += 1;
+                        let n = self.modified_quantity(id, Some(k), 1);
+                        *self.obj_mut(id).counters.entry(k).or_insert(0) += n;
                     }
                 }
                 for p in self.seats.clone() {
@@ -2123,10 +2130,18 @@ impl GameState {
             Effect::CreateToken { token, n, tapped } => {
                 let n = self.amount(&n, r).max(0);
                 r.previous.clear();
-                for _ in 0..n.min(500) {
-                    if let Some(id) = self.create_token(&token, r.controller, tapped) {
-                        r.previous.push(id);
+                let mut total = n;
+                let mut i = 0;
+                while i < total.min(500) {
+                    let Some(id) = self.create_token(&token, r.controller, tapped) else {
+                        break;
+                    };
+                    if i == 0 {
+                        // Token doublers: the first token shows which replacements apply.
+                        total = self.modified_quantity(id, None, n);
                     }
+                    r.previous.push(id);
+                    i += 1;
                 }
             }
             Effect::Search { filter, n, to, who } => {
@@ -2212,6 +2227,7 @@ impl GameState {
             Effect::AddCounters { what, kind, n } => {
                 let n = self.amount(&n, r);
                 for o in self.objects_of(&what, r) {
+                    let n = self.modified_quantity(o, Some(kind), n);
                     let e = self.obj_mut(o).counters.entry(kind).or_insert(0);
                     *e = (*e + n).max(0);
                 }
@@ -2411,6 +2427,7 @@ impl GameState {
                 let n = self.amount(&n, r);
                 let kind = CounterKind::named(&counter);
                 for o in self.objects_of(&what, r) {
+                    let n = self.modified_quantity(o, Some(kind), n);
                     *self.obj_mut(o).counters.entry(kind).or_insert(0) += n;
                 }
             }

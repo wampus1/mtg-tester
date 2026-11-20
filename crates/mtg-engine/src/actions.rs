@@ -66,6 +66,59 @@ pub enum ActionError {
 impl GameState {
     // ---------- mana ----------
 
+    /// The mana types lands matching `lands` could produce (one level deep: lands that reflect
+    /// other lands are not followed).
+    fn reflected_mana(
+        &self,
+        lands: &crate::script::Selector,
+        p: PlayerId,
+        src: ObjectId,
+        colorless: bool,
+    ) -> ManaTypeSet {
+        let colors = ManaTypeSet::of(&ManaType::COLORS);
+        let mut set = ManaTypeSet::default();
+        for &l in &self.zones.battlefield {
+            if l == src || !self.matches(lands, p, Some(src), l) {
+                continue;
+            }
+            let f = self.face_of(l);
+            for m in &f.mana_abilities {
+                set = set.union(match &m.prod {
+                    ManaProd::Fixed(v) => ManaTypeSet::of(v),
+                    ManaProd::OneOf(s) => *s,
+                    ManaProd::AnyOneColor(_)
+                    | ManaProd::AnyCombination(_)
+                    | ManaProd::CommanderIdentity => colors,
+                    ManaProd::ChosenColor => match self.obj(l).chosen_color {
+                        Some(c) => ManaTypeSet::of(&[ManaType::from_color(c)]),
+                        None => ManaTypeSet::default(),
+                    },
+                    ManaProd::Reflect { .. } => ManaTypeSet::default(),
+                });
+            }
+            let tl = self.chars(l).types;
+            for (sub, mt) in [
+                ("Plains", ManaType::W),
+                ("Island", ManaType::U),
+                ("Swamp", ManaType::B),
+                ("Mountain", ManaType::R),
+                ("Forest", ManaType::G),
+            ] {
+                if tl.has_sub(sub) {
+                    set = set.union(ManaTypeSet::of(&[mt]));
+                }
+            }
+        }
+        if !colorless {
+            set = ManaTypeSet::of(
+                &set.iter()
+                    .filter(|t| colors.contains(*t))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        set
+    }
+
     pub fn mana_sources(&self, p: PlayerId) -> Vec<ManaSource> {
         self.mana_sources_meta(p, &[]).0
     }
@@ -98,7 +151,7 @@ impl GameState {
                     (vec![OutputSlot { choices: colors }; *n as usize], false)
                 }
                 // Resolved per source by the caller (needs the source's chosen color).
-                ManaProd::ChosenColor => return None,
+                ManaProd::ChosenColor | ManaProd::Reflect { .. } => return None,
                 ManaProd::CommanderIdentity => {
                     let ids: Vec<ManaType> = self
                         .player(p)
@@ -209,7 +262,15 @@ impl GameState {
                 }
                 let scaled;
                 let chosen;
-                let base_prod = if m.prod == ManaProd::ChosenColor {
+                let reflected;
+                let base_prod = if let ManaProd::Reflect { lands, colorless } = &m.prod {
+                    let set = self.reflected_mana(lands, p, id, *colorless);
+                    if set.count() == 0 {
+                        continue;
+                    }
+                    reflected = ManaProd::OneOf(set);
+                    &reflected
+                } else if m.prod == ManaProd::ChosenColor {
                     match o.chosen_color {
                         Some(c) => {
                             chosen = ManaProd::Fixed(vec![crate::mana::ManaType::from_color(c)]);
@@ -514,7 +575,12 @@ impl GameState {
                 let types_ok =
                     filter.types.is_empty() || filter.types.iter().any(|ty| tf.type_line.has(*ty));
                 let ctrl_ok = !filter.you_control || self.obj(t).controller == p;
-                types_ok && ctrl_ok && self.can_target(p, t)
+                let sel_ok = filter
+                    .sel
+                    .as_ref()
+                    .map(|s| self.matches(s, p, Some(card), t))
+                    .unwrap_or(true);
+                types_ok && ctrl_ok && sel_ok && self.can_target(p, t)
             })
             .map(Target::Object)
             .collect()
@@ -1866,14 +1932,20 @@ impl GameState {
         o.controller = controller;
         o.controlled_since = turn;
         o.tapped = f.enters_tapped;
-        if let Some(l) = f.loyalty {
+        // Counters it enters with are subject to counter replacements (Doubling Season).
+        let loyalty = f
+            .loyalty
+            .map(|l| self.modified_quantity(id, Some(CounterKind::Loyalty), l));
+        let plus = self.modified_quantity(id, Some(CounterKind::PlusOne), f.etb_plus_counters);
+        let o = self.obj_mut(id);
+        if let Some(l) = loyalty {
             o.counters.insert(CounterKind::Loyalty, l);
         }
         if let Some(d) = f.defense {
             o.counters.insert(CounterKind::Defense, d);
         }
-        if f.etb_plus_counters > 0 {
-            *o.counters.entry(CounterKind::PlusOne).or_insert(0) += f.etb_plus_counters;
+        if plus > 0 {
+            *o.counters.entry(CounterKind::PlusOne).or_insert(0) += plus;
         }
         let x = o.x as i32;
         if let Some(what) = &f.etb_choose {
@@ -1885,11 +1957,12 @@ impl GameState {
                 _ => o.chosen_color = c,
             }
         }
-        let o = self.obj_mut(id);
         for (name, n, plus_x) in &f.etb_counters {
             let n = n + if *plus_x { x } else { 0 };
             if n > 0 {
-                *o.counters.entry(CounterKind::named(name)).or_insert(0) += n;
+                let kind = CounterKind::named(name);
+                let n = self.modified_quantity(id, Some(kind), n);
+                *self.obj_mut(id).counters.entry(kind).or_insert(0) += n;
             }
         }
     }

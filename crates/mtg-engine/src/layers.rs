@@ -25,7 +25,11 @@ impl GameState {
         let changeling = tf.keywords.has(Keyword::Changeling);
         f.subtypes.iter().all(|s| {
             tf.type_line.has_sub(s) || (changeling && tf.type_line.has(CardType::Creature))
-        })
+        }) && f
+            .sel
+            .as_ref()
+            .map(|s| self.matches_base(s, so.controller, Some(source), target))
+            .unwrap_or(true)
     }
 
     fn apply_static(
@@ -97,6 +101,7 @@ impl GameState {
             | StaticDef::MayPlayFrom { .. }
             | StaticDef::CantBlockBy { .. }
             | StaticDef::DamageMod { .. }
+            | StaticDef::QuantityMod { .. }
             | StaticDef::GrantTrigger { .. }
             | StaticDef::Restrict { .. } => {}
             StaticDef::AddTypes {
@@ -285,6 +290,51 @@ impl GameState {
             }
         }
         false
+    }
+
+    /// Number of tokens (`kind` None) or counters of `kind` actually created/put on `obj` after
+    /// replacement effects: additions apply before multipliers (the order that gives the most).
+    pub fn modified_quantity(&self, obj: ObjectId, kind: Option<CounterKind>, n: i32) -> i32 {
+        if n <= 0 {
+            return n;
+        }
+        let (mut plus, mut mult) = (0i32, 1i32);
+        for s in self.static_sources() {
+            let ctrl = self.obj(s).controller;
+            for st in &self.face_of(s).statics {
+                let StaticDef::QuantityMod {
+                    tokens,
+                    filter,
+                    counter,
+                    kind: k,
+                } = st
+                else {
+                    continue;
+                };
+                if *tokens != kind.is_none() {
+                    continue;
+                }
+                if let (Some(c), Some(kd)) = (counter, kind) {
+                    if CounterKind::named(c) != kd {
+                        continue;
+                    }
+                }
+                if !self.matches_base(filter, ctrl, Some(s), obj) {
+                    continue;
+                }
+                match k.as_str() {
+                    "double" => mult = (mult * 2).min(1 << 12),
+                    "triple" => mult = (mult * 3).min(1 << 12),
+                    p => {
+                        plus += p
+                            .strip_prefix("plus:")
+                            .and_then(|x| x.parse().ok())
+                            .unwrap_or(0)
+                    }
+                }
+            }
+        }
+        ((n + plus) * mult).min(1000)
     }
 
     /// Damage after replacement effects (prevention, "plus N", doubling) from static abilities

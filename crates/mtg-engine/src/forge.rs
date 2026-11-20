@@ -2980,10 +2980,32 @@ fn keyword_line(
         }
         "Enchant" => {
             let mut f = Filter::default();
-            let arg = arg
+            // "Enchant:<Valid>:<description>".
+            let raw = arg
                 .trim()
-                .replace(".YouCtrl", " you control")
-                .to_lowercase();
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let arg = raw.replace(".YouCtrl", " you control").to_lowercase();
+            let simple = matches!(
+                arg.as_str(),
+                "creature"
+                    | "land"
+                    | "artifact"
+                    | "enchantment"
+                    | "permanent"
+                    | "creature you control"
+            );
+            if !simple {
+                if raw == "Player" || raw == "Opponent" || raw.contains("inZone") {
+                    return None;
+                }
+                f.sel = Some(valid(&raw)?);
+                fd.enchant = Some(f);
+                return Some(LineStatus::Implemented);
+            }
             match arg.as_str() {
                 "creature" => f.types.push(CardType::Creature),
                 "land" => f.types.push(CardType::Land),
@@ -4024,6 +4046,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                                     .copied()
                                     .collect(),
                                 subtypes: sel.subtypes.clone(),
+                                sel: None,
                             };
                             f.types.dedup();
                             fd.statics.push(StaticDef::Anthem {
@@ -4208,6 +4231,137 @@ fn damage_replacement(
     Some(LineStatus::Implemented)
 }
 
+/// "Twice that many tokens", "that many plus one +1/+1 counters".
+fn quantity_replacement(
+    p: &BTreeMap<String, String>,
+    face: &ForgeFace,
+    fd: &mut FaceDef,
+) -> Option<LineStatus> {
+    let tokens = p.get("Event").map(|s| s == "CreateToken").unwrap_or(false);
+    let ev = if tokens { "CreateToken" } else { "AddCounter" };
+    known_or_fail(
+        p,
+        &[
+            "Event",
+            "ActiveZones",
+            "ValidToken",
+            "ValidCard",
+            "ValidObject",
+            "ValidCounterType",
+            "ValidSource",
+            "ValidPlayer",
+            "ReplaceWith",
+            "EffectOnly",
+        ],
+    )?;
+    if p.get("ActiveZones")
+        .map(|s| s != "Battlefield")
+        .unwrap_or(false)
+    {
+        fail(format!("replacement {ev} outside the battlefield"));
+        return None;
+    }
+    let mut approx = false;
+    match p.get("ValidSource").map(|s| s.as_str()) {
+        None => {}
+        Some("You") => approx = true,
+        Some(_) => {
+            fail(format!("replacement {ev} source"));
+            return None;
+        }
+    }
+    if p.get("ValidPlayer").map(|s| s != "You").unwrap_or(false) {
+        fail(format!("replacement {ev} player"));
+        return None;
+    }
+    let raw = p
+        .get(if tokens { "ValidToken" } else { "ValidCard" })
+        .or_else(|| p.get("ValidObject"))
+        .map(|s| s.as_str())
+        .unwrap_or("Card.YouCtrl");
+    // Players can get counters too (poison, energy); only permanents are modeled here.
+    let parts: Vec<String> = raw
+        .split(',')
+        .filter(|x| {
+            let pl = matches!(*x, "Player" | "You" | "Opponent");
+            approx |= pl;
+            !pl
+        })
+        .map(|x| {
+            x.replace("+inZoneBattlefield", "")
+                .replace(".inZoneBattlefield", "")
+        })
+        .collect();
+    if parts.is_empty() {
+        fail(format!("replacement {ev} on players"));
+        return None;
+    }
+    let filter = valid(&parts.join(","))?;
+    let sv = params(face.svars.get(p.get("ReplaceWith")?)?);
+    if sv.contains_key("SubAbility") {
+        fail(format!("replacement {ev} effect"));
+        return None;
+    }
+    let kind = if tokens {
+        if sv.get("DB").map(|s| s.as_str()) != Some("ReplaceToken")
+            || sv.get("Type").map(|s| s.as_str()) != Some("Amount")
+        {
+            fail("replacement CreateToken effect");
+            return None;
+        }
+        match sv.get("Amount").map(|s| s.as_str()) {
+            None | Some("Twice") => "double".to_string(),
+            Some("Thrice") => "triple".to_string(),
+            Some(a) => {
+                fail(format!("replacement CreateToken amount {a}"));
+                return None;
+            }
+        }
+    } else {
+        if sv.get("DB").map(|s| s.as_str()) != Some("ReplaceCounter")
+            || sv.contains_key("ValidSource")
+        {
+            fail("replacement AddCounter effect");
+            return None;
+        }
+        let a = sv.get("Amount")?;
+        let x = face.svars.get(a).map(|s| s.as_str()).unwrap_or(a.as_str());
+        match x.strip_prefix("ReplaceCount$CounterNum/") {
+            Some("Twice") => "double".to_string(),
+            Some(r) if r.starts_with("Plus.") => {
+                format!(
+                    "plus:{}",
+                    r.trim_start_matches("Plus.").parse::<i32>().ok()?
+                )
+            }
+            _ => {
+                fail(format!("replacement AddCounter amount {x}"));
+                return None;
+            }
+        }
+    };
+    let counter = if tokens {
+        None
+    } else {
+        p.get("ValidCounterType")
+            .or_else(|| sv.get("ValidCounterType"))
+            .cloned()
+    };
+    fd.statics.push(StaticDef::QuantityMod {
+        tokens,
+        filter,
+        counter,
+        kind,
+    });
+    Some(if approx {
+        LineStatus::Approximated(format!(
+            "{ev} replacement: applies to every source, permanents only"
+        ))
+    } else {
+        LineStatus::Implemented
+    })
+}
+
 fn replacement_line(
     p: &BTreeMap<String, String>,
     face: &ForgeFace,
@@ -4215,6 +4369,12 @@ fn replacement_line(
 ) -> Option<LineStatus> {
     if p.get("Event").map(|s| s.as_str()) == Some("DamageDone") {
         return damage_replacement(p, face, fd);
+    }
+    if matches!(
+        p.get("Event").map(|s| s.as_str()),
+        Some("CreateToken") | Some("AddCounter")
+    ) {
+        return quantity_replacement(p, face, fd);
     }
     if p.get("Event").map(|s| s.as_str()) == Some("Counter")
         && p.get("ValidCard").map(|s| s.as_str()) == Some("Card.Self")
@@ -4347,6 +4507,19 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             "R" => replacement_line(&p, ff, &mut fd),
             "S" => static_line(&p, ff, &mut fd).map(|_| LineStatus::Implemented),
             "T" => (|| {
+                // Forge bookkeeping triggers (forget remembered cards, clean up) have no game
+                // effect here: this engine tracks those links itself.
+                if p.get("Static").map(|s| s == "True").unwrap_or(false) {
+                    let body = ff.svars.get(p.get("Execute")?)?;
+                    let ep = params(body);
+                    if matches!(
+                        ep.get("DB").map(|s| s.as_str()),
+                        Some("Cleanup") | Some("Bookkeeping")
+                    ) && !ep.contains_key("SubAbility")
+                    {
+                        return Some(LineStatus::Implemented);
+                    }
+                }
                 known_or_fail(
                     &p,
                     &[
@@ -4631,6 +4804,40 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     sp.targets.extend(tx.targets.clone());
                     sp.effects.extend(effs);
                     return Some(LineStatus::Implemented);
+                }
+                if p.get("AB").map(|s| s.as_str()) == Some("ManaReflected") {
+                    // "Add one mana of any color that a land an opponent controls could produce."
+                    let lands = match (
+                        p.get("Valid").map(|s| s.as_str()),
+                        p.get("ReflectProperty").map(|s| s.as_str()),
+                    ) {
+                        (Some(v), Some("Produce")) if v.starts_with("Land") => valid(v)?,
+                        _ => {
+                            fail("api ManaReflected");
+                            return None;
+                        }
+                    };
+                    let colorless = match p.get("ColorOrType").map(|s| s.as_str()) {
+                        Some("Color") => false,
+                        Some("Type") => true,
+                        _ => {
+                            fail("api ManaReflected");
+                            return None;
+                        }
+                    };
+                    let mut q = p.clone();
+                    for k in ["AB", "Valid", "ReflectProperty", "ColorOrType"] {
+                        q.remove(k);
+                    }
+                    q.insert("AB".into(), "Mana".into());
+                    q.insert("Produced".into(), "Any".into());
+                    let (mut m, note) = mana_ability(&q, ff)?;
+                    m.prod = ManaProd::Reflect { lands, colorless };
+                    fd.mana_abilities.push(m);
+                    return Some(
+                        note.map(LineStatus::Approximated)
+                            .unwrap_or(LineStatus::Implemented),
+                    );
                 }
                 if p.get("AB").map(|s| s.as_str()) == Some("Mana") {
                     let (m, note) = mana_ability(&p, ff)?;
