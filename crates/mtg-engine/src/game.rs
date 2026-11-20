@@ -273,7 +273,7 @@ impl GameState {
         let Some(o) = self.try_obj(spell) else {
             return false;
         };
-        if o.zone != Zone::Stack {
+        if o.zone != Zone::Stack || self.face_of(spell).cant_be_countered {
             return false;
         }
         let name = self.name(spell);

@@ -374,6 +374,9 @@ pub struct FaceDef {
     /// "As this enters, choose a creature type" ("type") or "a color" ("color").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etb_choose: Option<String>,
+    /// "This spell can't be countered."
+    #[serde(default)]
+    pub cant_be_countered: bool,
     /// Saga: number of chapters (0 = not a saga).
     #[serde(default)]
     pub saga_chapters: u8,
@@ -755,6 +758,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         etb_counters: vec![],
         saga_chapters: 0,
         etb_choose: None,
+        cant_be_countered: false,
         must_attack: false,
         flashback: None,
         alt_costs: vec![],

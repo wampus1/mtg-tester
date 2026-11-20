@@ -599,7 +599,9 @@ impl<'a> Tx<'a> {
             match p.get("Defined").map(|s| s.as_str()).unwrap_or("Self") {
                 "Self" => ObjRef::This,
                 "Enchanted" | "Equipped" => ObjRef::Attached,
-                "Targeted" => ObjRef::Target(self.targets.len().checked_sub(1)? as u8),
+                "Targeted" | "ParentTarget" => {
+                    ObjRef::Target(self.targets.len().checked_sub(1)? as u8)
+                }
                 "Remembered" if self.remembered => ObjRef::Previous,
                 d => {
                     fail(format!("Defined {d}"));
@@ -982,6 +984,14 @@ impl<'a> Tx<'a> {
                     nonlegendary: p.get("NonLegendary").map(|s| s == "True").unwrap_or(false),
                     at_eot,
                 });
+            }
+            "TargetOnly" => {
+                // Only chooses targets; the sub-abilities act on them ("Defined$ Targeted").
+                allow!();
+                if self.add_target(&p)?.is_none() {
+                    fail("TargetOnly without targets");
+                    return None;
+                }
             }
             "Proliferate" => {
                 allow!();
@@ -1650,7 +1660,12 @@ impl<'a> Tx<'a> {
         }
         match p.get("Condition").map(|s| s.as_str()) {
             None => {}
-            Some("Kicked") => out = vec![Effect::If { condition: Condition::Kicked, effects: out }],
+            Some("Kicked") => {
+                out = vec![Effect::If {
+                    condition: Condition::Kicked,
+                    effects: out,
+                }]
+            }
             Some(c) => {
                 fail(format!("effect condition {c}"));
                 return None;
@@ -2246,7 +2261,8 @@ fn keyword_line(
         "Ward" => return Some(LineStatus::Approximated("ward is not enforced".into())),
         "Kicker" => {
             // Kicker: an optional additional cost, modeled as an alternative total cost.
-            let Some(k) = mana_cost(arg).filter(|_| !arg.contains('<') && !arg.contains(':')) else {
+            let Some(k) = mana_cost(arg).filter(|_| !arg.contains('<') && !arg.contains(':'))
+            else {
                 fail("kicker with non-mana or several costs");
                 return None;
             };
@@ -3112,6 +3128,14 @@ fn replacement_line(
     face: &ForgeFace,
     fd: &mut FaceDef,
 ) -> Option<LineStatus> {
+    if p.get("Event").map(|s| s.as_str()) == Some("Counter")
+        && p.get("ValidCard").map(|s| s.as_str()) == Some("Card.Self")
+        && p.get("Layer").map(|s| s.as_str()) == Some("CantHappen")
+        && !p.contains_key("ActiveZones")
+    {
+        fd.cant_be_countered = true;
+        return Some(LineStatus::Implemented);
+    }
     if p.get("Event")? != "Moved"
         || p.get("ValidCard")? != "Card.Self"
         || p.get("Destination")? != "Battlefield"
@@ -3173,6 +3197,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.etb_counters.clear();
     fd.saga_chapters = 0;
     fd.etb_choose = None;
+    fd.cant_be_countered = false;
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();

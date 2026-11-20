@@ -705,8 +705,17 @@ pub fn run() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::TrainRanker { commanders, games_per_deck, exclude, seed, out, from_samples } => {
-            let path = out.clone().unwrap_or_else(|| mtg_cards::data_dir().join("ranker.json"));
+        Cmd::TrainRanker {
+            commanders,
+            games_per_deck,
+            exclude,
+            seed,
+            out,
+            from_samples,
+        } => {
+            let path = out
+                .clone()
+                .unwrap_or_else(|| mtg_cards::data_dir().join("ranker.json"));
             let spath = path.with_file_name("ranker-samples.json.gz");
             type S = mtg_sim::ranker::Sample;
             let (train, test, used): (Vec<S>, Vec<S>, usize) = if *from_samples {
@@ -715,11 +724,18 @@ pub fn run() -> Result<()> {
             } else {
                 let db = load_db(&cli.snapshot)?;
                 let forge = mtg_sim::scripts::default_forge();
-                let excl: Vec<String> = exclude.iter().map(|e| mtg_cards::db::normalize_name(e)).collect();
+                let excl: Vec<String> = exclude
+                    .iter()
+                    .map(|e| mtg_cards::db::normalize_name(e))
+                    .collect();
                 let mut cmds: Vec<_> = db
                     .cards()
                     .iter()
-                    .filter(|c| c.commander.can_be_commander && c.commander_legality == mtg_cards::model::Legality::Legal && c.edhrec_rank.is_some())
+                    .filter(|c| {
+                        c.commander.can_be_commander
+                            && c.commander_legality == mtg_cards::model::Legality::Legal
+                            && c.edhrec_rank.is_some()
+                    })
                     .collect();
                 cmds.sort_by_key(|c| c.edhrec_rank.unwrap());
                 let (mut train, mut test) = (vec![], vec![]);
@@ -728,25 +744,58 @@ pub fn run() -> Result<()> {
                     if used >= *commanders {
                         break;
                     }
-                    if excl.iter().any(|e| mtg_cards::db::normalize_name(&c.name).starts_with(e.as_str())) {
+                    if excl
+                        .iter()
+                        .any(|e| mtg_cards::db::normalize_name(&c.name).starts_with(e.as_str()))
+                    {
                         continue;
                     }
-                    let Ok(deck) = mtg_sim::decks::reference_deck(&db, &c.name) else { continue };
+                    let Ok(deck) = mtg_sim::decks::reference_deck(&db, &c.name) else {
+                        continue;
+                    };
                     let mut t = mtg_sim::decks::DefTable::with_forge(forge.clone());
-                    let Ok(l) = mtg_sim::decks::load_deck(&db, &deck, &mut t, mtg_sim::decks::UnsupportedPolicy::Stub) else { continue };
-                    let plan = mtg_sim::plan::generate(&deck.id, &deck.name, &t.defs, &l.commanders, &l.library);
+                    let Ok(l) = mtg_sim::decks::load_deck(
+                        &db,
+                        &deck,
+                        &mut t,
+                        mtg_sim::decks::UnsupportedPolicy::Stub,
+                    ) else {
+                        continue;
+                    };
+                    let plan = mtg_sim::plan::generate(
+                        &deck.id,
+                        &deck.name,
+                        &t.defs,
+                        &l.commanders,
+                        &l.library,
+                    );
                     let defs = t.freeze();
                     used += 1;
-                    let s = mtg_sim::search::collect_samples(defs, &l.commanders, &l.library, &plan, *games_per_deck, seed.wrapping_add(used as u64 * 1000));
+                    let s = mtg_sim::search::collect_samples(
+                        defs,
+                        &l.commanders,
+                        &l.library,
+                        &plan,
+                        *games_per_deck,
+                        seed.wrapping_add(used as u64 * 1000),
+                    );
                     // Every fifth deck is held out to measure the fit on unseen decks.
                     if used % 5 == 0 {
                         test.extend(s);
                     } else {
                         train.extend(s);
                     }
-                    eprintln!("{used}: {} ({} training samples, {} test samples)", c.name, train.len(), test.len());
+                    eprintln!(
+                        "{used}: {} ({} training samples, {} test samples)",
+                        c.name,
+                        train.len(),
+                        test.len()
+                    );
                 }
-                let f = flate2::write::GzEncoder::new(std::fs::File::create(&spath)?, flate2::Compression::default());
+                let f = flate2::write::GzEncoder::new(
+                    std::fs::File::create(&spath)?,
+                    flate2::Compression::default(),
+                );
                 serde_json::to_writer(f, &(&train, &test, used))?;
                 (train, test, used)
             };
@@ -758,8 +807,17 @@ pub fn run() -> Result<()> {
                 let filt = |v: &Vec<S>| -> Vec<S> {
                     v.iter()
                         .map(|s| {
-                            let k = |f: &Vec<String>| f.iter().filter(|x| keep == 1 || !x.contains("|ph:")).cloned().collect::<Vec<_>>();
-                            S { fc: k(&s.fc), fh: k(&s.fh), gain: s.gain }
+                            let k = |f: &Vec<String>| {
+                                f.iter()
+                                    .filter(|x| keep == 1 || !x.contains("|ph:"))
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                            };
+                            S {
+                                fc: k(&s.fc),
+                                fh: k(&s.fh),
+                                gain: s.gain,
+                            }
                         })
                         .collect()
                 };
@@ -770,7 +828,12 @@ pub fn run() -> Result<()> {
                         let (mse, acc, _) = mtg_sim::ranker::evaluate(&w, &te);
                         println!("  {fs_name:<11} l2 {l2:<4} epochs {epochs}: test mse {mse:.4} (zero {mse0:.4}), sign accuracy {:.1}%", acc * 100.0);
                         if best.as_ref().map(|b| mse < b.0).unwrap_or(true) {
-                            best = Some((mse, format!("{fs_name}, l2 {l2}, {epochs} epochs"), w, keep));
+                            best = Some((
+                                mse,
+                                format!("{fs_name}, l2 {l2}, {epochs} epochs"),
+                                w,
+                                keep,
+                            ));
                         }
                     }
                 }
@@ -788,10 +851,17 @@ pub fn run() -> Result<()> {
                 println!("{n}");
             }
             if best_mse >= mse0 {
-                println!("The ranker does not beat predicting zero on held-out decks; not writing it.");
+                println!(
+                    "The ranker does not beat predicting zero on held-out decks; not writing it."
+                );
                 return Ok(());
             }
-            let r = mtg_sim::ranker::Ranker { version: "ranker-1".into(), margin: 0.3, weights: w, notes };
+            let r = mtg_sim::ranker::Ranker {
+                version: "ranker-1".into(),
+                margin: 0.3,
+                weights: w,
+                notes,
+            };
             std::fs::write(&path, serde_json::to_string_pretty(&r)?)?;
             println!("{} weights -> {}", r.weights.len(), path.display());
             let mut top: Vec<_> = r.weights.iter().collect();

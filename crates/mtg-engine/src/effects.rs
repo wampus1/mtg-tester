@@ -1540,6 +1540,13 @@ impl GameState {
             }
             Effect::CounterSpell { target, unless } => {
                 if let Some(Target::Object(o)) = r.targets.get(target as usize).copied() {
+                    if self
+                        .try_obj(o)
+                        .map(|x| self.face_of(x.id).cant_be_countered)
+                        .unwrap_or(false)
+                    {
+                        return; // "This spell can't be countered."
+                    }
                     if let (Some(cost), Some(spell)) = (&unless, self.try_obj(o)) {
                         let ctrl = spell.controller;
                         if let Some(pay) = self.find_payment(ctrl, cost) {
