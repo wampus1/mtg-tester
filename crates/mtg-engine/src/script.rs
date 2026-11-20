@@ -176,6 +176,18 @@ pub enum Amount {
     TargetManaValue(u8),
     /// Number of counters of this kind on the source.
     CountersOnSelf(String),
+    /// Number of cards matching the selector in graveyards ("graveyard") or hands ("hand");
+    /// the selector's controller refers to the owner.
+    CountZone {
+        zone: String,
+        filter: Selector,
+    },
+    /// The source's power.
+    SourcePower,
+    /// The controller's life total.
+    YourLife,
+    /// Devotion: mana symbols of these colors (bitmask) among permanents you control.
+    Devotion(u8),
 }
 
 impl Amount {
@@ -254,6 +266,13 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Proliferate (choices by rule: your counters, opponents' -1/-1 and poison counters).
+    Proliferate,
+    /// The effects happen only if the condition holds on resolution.
+    If {
+        condition: Condition,
+        effects: Vec<Effect>,
+    },
     /// A temporary (until end of turn) or permanent (emblem) continuous effect: static abilities
     /// that apply while it lasts. `remember` binds "IsRemembered" selectors to these objects.
     TempStatic {
@@ -490,6 +509,8 @@ pub enum TriggerEvent {
     YouDraw(Option<u32>),
     /// Whenever this creature becomes blocked.
     BlockedSelf,
+    /// Whenever any player casts a spell matching the selector ("that player" = the caster).
+    AnyCast(Selector),
     /// Whenever a creature matching the selector attacks (controller-relative).
     Attacks(Selector),
     /// Whenever this deals damage (combat or not) to a player.
@@ -503,6 +524,13 @@ pub enum TriggerEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Condition {
+    /// A computed amount is within [min, max].
+    AmountIn {
+        amount: Amount,
+        min: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u32>,
+    },
     /// The number of permanents matching the selector is within [min, max].
     Present {
         filter: Selector,
@@ -557,6 +585,9 @@ pub struct CostDef {
     /// {Q}: untap this permanent as a cost.
     #[serde(default)]
     pub untap_self: bool,
+    /// "Activate only if ..." condition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activate_if: Option<Condition>,
     /// Crew N: tap any number of other untapped creatures you control with total power N or more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew: Option<u32>,
@@ -701,6 +732,11 @@ pub struct CostReduction {
     pub per: Option<Selector>,
     #[serde(default)]
     pub self_only: bool,
+    /// Self reductions: a general amount (overrides `generic`/`per`) and a condition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<Amount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
 }
 
 /// Human-readable text for an effect (used for explanations and round-trip checks).
@@ -720,6 +756,10 @@ pub fn describe(e: &Effect) -> String {
         Amount::TargetPower(i) => format!("target {i}'s power"),
         Amount::TargetManaValue(i) => format!("target {i}'s mana value"),
         Amount::CountersOnSelf(k) => format!("the number of {k} counters on it"),
+        Amount::CountZone { zone, .. } => format!("the number of matching cards in {zone}s"),
+        Amount::SourcePower => "its power".into(),
+        Amount::YourLife => "your life total".into(),
+        Amount::Devotion(_) => "your devotion".into(),
     };
     match e {
         Draw { who, n } => format!("{who:?} draws {}", amt(n)),
@@ -765,6 +805,11 @@ pub fn describe(e: &Effect) -> String {
         ExileGraveyard { who } => format!("exile the graveyard of {who:?}"),
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
+        Proliferate => "proliferate".into(),
+        If { effects, .. } => format!(
+            "if the condition holds: {}",
+            effects.iter().map(describe).collect::<Vec<_>>().join(", ")
+        ),
         TempStatic { until_eot, .. } => {
             if *until_eot {
                 "a continuous effect until end of turn".into()
@@ -869,7 +914,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 remember: Some(what),
                 ..
             } => obj(what, k),
-            May { effects } => offset_targets(effects, k),
+            May { effects } | If { effects, .. } => offset_targets(effects, k),
             Unless { payer, effects, .. } => {
                 pl(payer, k);
                 offset_targets(effects, k)

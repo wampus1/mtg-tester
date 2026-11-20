@@ -431,6 +431,18 @@ impl GameState {
         let f = &self.def_of(card).faces[face as usize];
         for cr in &f.cost_reductions {
             if cr.self_only {
+                if let Some(c) = &cr.condition {
+                    if !self.condition_holds(c, p, None) {
+                        continue;
+                    }
+                }
+                if let Some(a) = &cr.amount {
+                    reduce += self.eval_amount(a, p, None).max(0) as u32;
+                    continue;
+                }
+                if cr.per.is_none() {
+                    reduce += cr.generic;
+                }
                 if let Some(per) = &cr.per {
                     reduce += cr.generic * self.count_matching(per, p, None) as u32;
                 }
@@ -722,6 +734,15 @@ impl GameState {
         });
         self.scan_triggers_ctx(
             |st, src, ev| match ev {
+                TriggerEvent::AnyCast(sel) => {
+                    st.matches(sel, st.obj(src).controller, Some(src), spell)
+                }
+                _ => false,
+            },
+            Some(caster),
+        );
+        self.scan_triggers_ctx(
+            |st, src, ev| match ev {
                 TriggerEvent::OpponentCasts(sel) => {
                     st.obj(src).controller != caster
                         && st.matches(sel, st.obj(src).controller, Some(src), spell)
@@ -1008,6 +1029,54 @@ impl GameState {
                 .try_obj(r.source)
                 .map(|o| *o.counters.get(&CounterKind::named(k)).unwrap_or(&0))
                 .unwrap_or(0),
+            other => self.eval_amount(other, r.controller, Some(r.source)),
+        }
+    }
+
+    /// Amounts that need no resolution context (statics, conditions).
+    pub(crate) fn eval_amount(&self, a: &Amount, me: PlayerId, src: Option<ObjectId>) -> i32 {
+        let src_obj = src.and_then(|s| self.try_obj(s));
+        match a {
+            Amount::N(n) => *n,
+            Amount::Count(sel) => self.count_matching(sel, me, src),
+            Amount::CountersOnSelf(k) => src_obj
+                .map(|o| *o.counters.get(&CounterKind::named(k)).unwrap_or(&0))
+                .unwrap_or(0),
+            Amount::CountZone { zone, filter } => {
+                let mut n = 0;
+                for p in self.seats.clone() {
+                    let cards: &Vec<ObjectId> = match zone.as_str() {
+                        "graveyard" => &self.zones.graveyard[p as usize],
+                        _ => &self.zones.hand[p as usize],
+                    };
+                    n += cards
+                        .iter()
+                        .filter(|&&c| self.matches_base(filter, me, src, c))
+                        .count() as i32;
+                }
+                n
+            }
+            Amount::SourcePower => src
+                .filter(|s| {
+                    self.try_obj(*s)
+                        .map(|o| o.zone == Zone::Battlefield)
+                        .unwrap_or(false)
+                })
+                .map(|s| self.chars(s).power)
+                .unwrap_or(0),
+            Amount::YourLife => self.player(me).life,
+            Amount::Devotion(bits) => self
+                .battlefield_of(me)
+                .map(|id| {
+                    let mc = &self.face_of(id).mana_cost;
+                    mtg_cards::Color::ALL
+                        .iter()
+                        .filter(|c| bits & c.bit() != 0)
+                        .map(|c| mc.pips(*c) as i32)
+                        .sum::<i32>()
+                })
+                .sum(),
+            _ => 0,
         }
     }
 
@@ -1225,6 +1294,17 @@ impl GameState {
                     self.deal_damage(r.source, DamageTarget::Object(o), n, false);
                 }
             }
+            Effect::If { condition, effects } => {
+                if self.condition_holds(
+                    &condition,
+                    r.controller,
+                    self.try_obj(r.source).map(|_| r.source),
+                ) {
+                    for e in effects.into_iter().rev() {
+                        r.queue.push((e, bound));
+                    }
+                }
+            }
             Effect::TempStatic {
                 statics,
                 remember,
@@ -1253,6 +1333,31 @@ impl GameState {
                     None => self.temp_effects.push(te),
                 }
                 self.bf_version += 1;
+            }
+            Effect::Proliferate => {
+                let me = r.controller;
+                for id in self.zones.battlefield.clone() {
+                    let mine = self.obj(id).controller == me;
+                    let kinds: Vec<CounterKind> = self
+                        .obj(id)
+                        .counters
+                        .iter()
+                        .filter(|(k, v)| {
+                            **v > 0
+                                && ((mine && **k != CounterKind::MinusOne)
+                                    || (!mine && **k == CounterKind::MinusOne))
+                        })
+                        .map(|(k, _)| *k)
+                        .collect();
+                    for k in kinds {
+                        *self.obj_mut(id).counters.entry(k).or_insert(0) += 1;
+                    }
+                }
+                for p in self.seats.clone() {
+                    if p != me && self.player(p).poison > 0 {
+                        self.player_mut(p).poison += 1;
+                    }
+                }
             }
             Effect::Regenerate { what } => {
                 for o in self.objects_of(&what, r) {
@@ -1834,7 +1939,9 @@ fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
     for e in effs {
         match e {
             Effect::CreateToken { token, .. } => out.push(token.clone()),
-            Effect::May { effects } | Effect::Unless { effects, .. } => {
+            Effect::May { effects }
+            | Effect::Unless { effects, .. }
+            | Effect::If { effects, .. } => {
                 collect_tokens(&effects.iter().collect::<Vec<_>>(), out)
             }
             _ => {}

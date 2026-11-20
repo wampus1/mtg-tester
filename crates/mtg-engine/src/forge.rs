@@ -387,6 +387,53 @@ fn stat_prop(p: &str) -> Option<(crate::script::StatKind, crate::script::Cmp, i3
     Some((stat, cmp, n))
 }
 
+/// A Forge SVar count expression as an amount (no resolution context needed except X).
+fn svar_amount(sv: &str) -> Option<Amount> {
+    if sv == "Count$xPaid" {
+        return Some(Amount::X);
+    }
+    if let Some(v) = sv.strip_prefix("Count$Valid ") {
+        return Some(Amount::Count(valid(v)?));
+    }
+    if let Some(v) = sv.strip_prefix("Count$ValidGraveyard ") {
+        return Some(Amount::CountZone {
+            zone: "graveyard".into(),
+            filter: valid(v)?,
+        });
+    }
+    if let Some(v) = sv.strip_prefix("Count$ValidHand ") {
+        return Some(Amount::CountZone {
+            zone: "hand".into(),
+            filter: valid(v)?,
+        });
+    }
+    if let Some(k) = sv.strip_prefix("Count$CardCounters.") {
+        return Some(Amount::CountersOnSelf(k.to_string()));
+    }
+    if let Some(c) = sv.strip_prefix("Count$Devotion.") {
+        let mut bits = 0u8;
+        for w in c.split(['.', ' ', ',']) {
+            if let Some((b, _)) = color_prop(w) {
+                bits |= b;
+            }
+        }
+        return (bits != 0).then_some(Amount::Devotion(bits));
+    }
+    match sv {
+        "Count$CardPower" => return Some(Amount::SourcePower),
+        "Count$YourLifeTotal" => return Some(Amount::YourLife),
+        _ => {}
+    }
+    if let Some(n) = sv.strip_prefix("Number$") {
+        return n.parse().ok().map(Amount::N);
+    }
+    fail(format!(
+        "amount {}",
+        sv.split([' ', '/']).next().unwrap_or(sv)
+    ));
+    None
+}
+
 fn mana_cost(s: &str) -> Option<ManaCost> {
     // Forge: "2 U U", "W/U", "2/W", "W/P", "X R"
     let mut out = String::new();
@@ -419,17 +466,7 @@ impl<'a> Tx<'a> {
             }
             _ => {}
         }
-        if let Some(v) = sv.strip_prefix("Count$Valid ") {
-            return Some(Amount::Count(valid(v)?));
-        }
-        if let Some(n) = sv.strip_prefix("Number$") {
-            return n.parse().ok().map(Amount::N);
-        }
-        fail(format!(
-            "amount {}",
-            sv.split([' ', '/']).next().unwrap_or(sv)
-        ));
-        None
+        svar_amount(sv)
     }
 
     fn add_target(&mut self, p: &BTreeMap<String, String>) -> Option<Option<u8>> {
@@ -591,7 +628,7 @@ impl<'a> Tx<'a> {
         let mut out = vec![];
         let tgt;
         macro_rules! allow {
-            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
+            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "ConditionCheckSVar", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
         }
         match api.as_str() {
             "Draw" => {
@@ -888,6 +925,10 @@ impl<'a> Tx<'a> {
                     remember,
                     until_eot,
                 });
+            }
+            "Proliferate" => {
+                allow!();
+                out.push(Effect::Proliferate);
             }
             "Regenerate" => {
                 allow!();
@@ -1484,6 +1525,30 @@ impl<'a> Tx<'a> {
         {
             out = vec![Effect::May { effects: out }];
         }
+        // "If ...": a resolution-time condition on this effect.
+        if p.contains_key("ConditionCheckSVar") || p.contains_key("ConditionPresent") {
+            if p.contains_key("ConditionDefined") {
+                fail("condition on defined objects");
+                return None;
+            }
+            let mut q: BTreeMap<String, String> = BTreeMap::new();
+            for (from, to) in [
+                ("ConditionCheckSVar", "CheckSVar"),
+                ("ConditionSVarCompare", "SVarCompare"),
+                ("ConditionPresent", "IsPresent"),
+                ("ConditionCompare", "PresentCompare"),
+            ] {
+                if let Some(v) = p.get(from) {
+                    q.insert(to.to_string(), v.clone());
+                }
+            }
+            if let Some(c) = condition(&q, self.face)? {
+                out = vec![Effect::If {
+                    condition: c,
+                    effects: out,
+                }];
+            }
+        }
         // Objects moved by this effect are "remembered" for the next effect in the chain.
         self.remembered = p.contains_key("RememberChanged") || p.contains_key("RememberTargets");
         if let Some(sub) = p.get("SubAbility") {
@@ -1980,6 +2045,8 @@ fn keyword_line(
                 generic: 1,
                 per: Some(per),
                 self_only: true,
+                amount: None,
+                condition: None,
             });
         }
         "etbCounter" => {
@@ -2236,19 +2303,20 @@ fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Co
     }
     if let Some(sv) = p.get("CheckSVar") {
         let body = face.svars.get(sv)?;
-        let Some(v) = body.strip_prefix("Count$Valid ") else {
-            fail(format!(
-                "condition svar {}",
-                body.split([' ', '/']).next().unwrap_or("")
-            ));
-            return None;
-        };
         let (min, max) = cmp(p.get("SVarCompare"))?;
-        return Some(Some(Condition::Present {
-            filter: valid(v)?,
-            min,
-            max,
-        }));
+        if let Some(v) = body.strip_prefix("Count$Valid ") {
+            return Some(Some(Condition::Present {
+                filter: valid(v)?,
+                min,
+                max,
+            }));
+        }
+        let amount = svar_amount(body)?;
+        if amount == Amount::X {
+            fail("condition on X");
+            return None;
+        }
+        return Some(Some(Condition::AmountIn { amount, min, max }));
     }
     if let Some(c) = p.get("Condition") {
         if c == "PlayerTurn" {
@@ -2311,6 +2379,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             Some("Opponent") | Some("Player.Opponent") => {
                 TriggerEvent::OpponentCasts(valid(vc.unwrap_or("Card"))?)
             }
+            None | Some("Player") => TriggerEvent::AnyCast(valid(vc.unwrap_or("Card"))?),
             other => {
                 fail(format!("SpellCast by {}", other.unwrap_or("anyone")));
                 return None;
@@ -2711,17 +2780,13 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 let neg = v.starts_with('-');
                 let name = v.trim_start_matches(['+', '-']);
                 let sv = face.svars.get(name)?;
-                if let Some(x) = sv.strip_prefix("Count$Valid ") {
-                    return Some((Amount::Count(valid(x)?), neg));
+                match svar_amount(sv)? {
+                    Amount::X | Amount::SourcePower => {
+                        fail("static amount X/own power");
+                        None
+                    }
+                    a => Some((a, neg)),
                 }
-                if let Some(x) = sv.strip_prefix("Count$CardCounters.") {
-                    return Some((Amount::CountersOnSelf(x.to_string()), neg));
-                }
-                fail(format!(
-                    "static amount {}",
-                    sv.split([' ', '.', '/']).next().unwrap_or(sv)
-                ));
-                None
             };
             let (pa, pn) = amt("AddPower")?;
             let (ta, tn) = amt("AddToughness")?;
@@ -2826,6 +2891,55 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 }
             }
         }
+        "ReduceCost"
+            if p.get("ValidCard")
+                .map(|s| s == "Card.Self")
+                .unwrap_or(false)
+                && p.get("EffectZone").map(|s| s == "All").unwrap_or(false) =>
+        {
+            // "This spell costs {N} less to cast [for each ...] [if ...]".
+            known_or_fail(
+                p,
+                &[
+                    "Mode",
+                    "ValidCard",
+                    "Type",
+                    "Amount",
+                    "EffectZone",
+                    "IsPresent",
+                    "PresentCompare",
+                    "CheckSVar",
+                    "SVarCompare",
+                ],
+            )?;
+            if p.get("Type").map(|s| s != "Spell").unwrap_or(false) {
+                fail("self ReduceCost not for spells");
+                return None;
+            }
+            let a = p.get("Amount")?;
+            let amount = match a.parse::<i32>() {
+                Ok(n) => Amount::N(n),
+                Err(_) => {
+                    let am = svar_amount(face.svars.get(a)?)?;
+                    if matches!(
+                        am,
+                        Amount::X | Amount::SourcePower | Amount::CountersOnSelf(_)
+                    ) {
+                        fail("self ReduceCost amount");
+                        return None;
+                    }
+                    am
+                }
+            };
+            fd.cost_reductions.push(CostReduction {
+                filter: Selector::default(),
+                generic: 0,
+                per: None,
+                self_only: true,
+                amount: Some(amount),
+                condition: condition(p, face)?,
+            });
+        }
         "ReduceCost" => {
             known_or_fail(p, &["Mode", "ValidCard", "Type", "Activator", "Amount"])?;
             if p.get("Type").map(|s| s.as_str()) != Some("Spell")
@@ -2838,6 +2952,8 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 generic: p.get("Amount")?.parse().ok()?,
                 per: None,
                 self_only: false,
+                amount: None,
+                condition: None,
             });
         }
         _ => return None,
@@ -3160,6 +3276,15 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     }
                 };
                 let mut cost = cost;
+                if p.contains_key("CheckSVar") {
+                    let mut q: BTreeMap<String, String> = BTreeMap::new();
+                    for k in ["CheckSVar", "SVarCompare"] {
+                        if let Some(v) = p.get(k) {
+                            q.insert(k.to_string(), v.clone());
+                        }
+                    }
+                    cost.activate_if = condition(&q, ff)?;
+                }
                 if let Some(l) = p.get("ActivationLimit") {
                     cost.per_turn_limit = Some(l.parse().ok().or_else(|| {
                         fail("ActivationLimit (variable)");

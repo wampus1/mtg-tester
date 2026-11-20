@@ -277,6 +277,10 @@ impl GameState {
                 n >= *min && max.map(|m| n <= m).unwrap_or(true)
             }
             crate::script::Condition::YourTurn => self.turn.active == me,
+            crate::script::Condition::AmountIn { amount, min, max } => {
+                let n = self.eval_amount(amount, me, src).max(0) as u32;
+                n >= *min && max.map(|m| n <= m).unwrap_or(true)
+            }
         }
     }
 

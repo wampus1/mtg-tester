@@ -1173,6 +1173,8 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
             generic: c[2].parse().ok()?,
             per: None,
             self_only: false,
+            amount: None,
+            condition: None,
         })]);
     }
     re!(AFFINITY, r"^affinity for (artifacts|creatures|equipment)$");
@@ -1186,6 +1188,8 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
             generic: 1,
             per: Some(per),
             self_only: true,
+            amount: None,
+            condition: None,
         })]);
     }
     re!(

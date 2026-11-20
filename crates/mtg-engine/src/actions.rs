@@ -728,6 +728,11 @@ impl GameState {
         if a.cost.untap_self && !o.tapped {
             return None;
         }
+        if let Some(c) = &a.cost.activate_if {
+            if !self.condition_holds(c, p, Some(src)) {
+                return None;
+            }
+        }
         if let Some((kind, n)) = &a.cost.remove_counters {
             if *o.counters.get(&CounterKind::named(kind)).unwrap_or(&0) < *n as i32 {
                 return None;

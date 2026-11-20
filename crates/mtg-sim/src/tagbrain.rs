@@ -92,7 +92,7 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
     for tr in &f.triggers {
         let name = match &tr.event {
             TriggerEvent::EntersSelf => "etb",
-            TriggerEvent::YouCast(_) => "cast_payoff",
+            TriggerEvent::YouCast(_) | TriggerEvent::AnyCast(_) => "cast_payoff",
             TriggerEvent::Dies(_) => "death_payoff",
             TriggerEvent::DiesSelf => "dies_value",
             TriggerEvent::LandfallYours => "landfall_payoff",
