@@ -108,6 +108,26 @@ library; more triggers. `explain` example shows why a card is not fully translat
 report ranks missing features by how many cards each one blocks (16,700 cards are blocked by
 exactly one missing feature).
 
+**Specific and conditional tags (round 3).** Tags now say what a card does in detail, read
+from its script (`removal:creature`, `removal:exile`, `burn:3`, `tokens:2`, `tutor:land`,
+`ramp:rock`, `payoff:landfall`, ...; ability and trigger effects carry a context prefix such as
+`etb:` or `ability:`), and the pilot computes conditional `now:` tags for every decision
+(`now:lethal`, `now:no_target`, `now:sweeper_favorable`, `now:wide_board`, `now:payoff_fuel`,
+`now:empty_graveyard`, ...). 187 knowledge-base rules; the learner (re-run on 60 decks with
+the new tags, duplicate lessons removed) uses them too. Benchmark: 12/12 with the tag brain.
+Measured effect on full games is still small: noise on 3 decks, Krenko +0.11 and Talrand +0.15
+turns slower with the tag brain on (goldfish).
+
+**Card coverage (round 4).** Tier A 29.1% of commander-legal cards (35.5% popularity-weighted;
+A or B 46.7% weighted). Most played cards: top 100 56% tier A / 85% A or B; top 500 46% / 66%;
+top 1000 41% / 54%. Added: temporary effects and emblems, conditional effects and activation
+restrictions, counts of graveyard/hand cards, power, life and devotion, proliferate, any-player
+cast triggers, self cost reductions, token copies, modal triggers, impulse draw (exile and
+play), combat restrictions, damage triggers.
+
+**Downloads.** `mtg` without a command sets itself up and opens the browser; the release
+workflow publishes ready-to-run zips (Windows, Mac, Linux) as the latest-build pre-release.
+
 **Web UI.** `mtg serve` (local only, default 127.0.0.1:8080): runs list, rendered reports
 with sortable tables, a replay viewer (turn list, events with the pilot's reasons, board panel,
 search, j/k/n/p keys, markdown export, state-hash verification), and deck import with a

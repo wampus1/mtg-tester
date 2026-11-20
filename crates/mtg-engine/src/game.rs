@@ -51,6 +51,7 @@ impl GameState {
             animations: vec![],
             temp_effects: vec![],
             at_end_step: vec![],
+            playable_exile: vec![],
             token_defs: BTreeMap::new(),
             bf_version: 0,
             static_cache: Default::default(),
@@ -784,6 +785,30 @@ impl GameState {
                     o.regen_shields = 0;
                 }
                 self.eot_pumps.clear();
+                if !self.playable_exile.is_empty() {
+                    // Permissions end: "this turn" at this cleanup; "until the end of your next
+                    // turn" at the cleanup of that player's next turn; others while exiled.
+                    let active = self.turn.active;
+                    let keep: Vec<bool> = self
+                        .playable_exile
+                        .iter()
+                        .map(|&(c, p, _t, tt, d)| {
+                            let exiled = self
+                                .try_obj(c)
+                                .map(|o| o.zone == Zone::Exile)
+                                .unwrap_or(false);
+                            let taken = self.player(p).turns_taken;
+                            exiled
+                                && match d {
+                                    0 => false,
+                                    1 => taken < tt + 1 || (taken == tt + 1 && active != p),
+                                    _ => true,
+                                }
+                        })
+                        .collect();
+                    let mut k = keep.into_iter();
+                    self.playable_exile.retain(|_| k.next().unwrap_or(false));
+                }
                 if self.temp_effects.iter().any(|t| t.until_eot) {
                     self.temp_effects.retain(|t| !t.until_eot);
                     self.bf_version += 1;

@@ -1416,6 +1416,22 @@ impl GameState {
                     }
                 }
             }
+            Effect::ImpulseExile { n, duration } => {
+                let n = self.amount(&n, r).max(0) as usize;
+                let p = r.controller;
+                r.previous.clear();
+                for _ in 0..n {
+                    let Some(&top) = self.zones.library[p as usize].first() else {
+                        break;
+                    };
+                    let id = self.move_to(top, Zone::Exile, false);
+                    r.previous.push(id);
+                    if duration <= 2 {
+                        let (t, tt) = (self.turn.number, self.player(p).turns_taken);
+                        self.playable_exile.push((id, p, t, tt, duration));
+                    }
+                }
+            }
             Effect::Proliferate => {
                 let me = r.controller;
                 for id in self.zones.battlefield.clone() {

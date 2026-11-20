@@ -675,6 +675,10 @@ pub struct GameState {
     pub animations: Vec<Animation>,
     #[serde(default)]
     pub temp_effects: Vec<TempEffect>,
+    /// Exiled cards a player may play: (card, player, turn number created, player's turns taken
+    /// when created, duration code as in Effect::ImpulseExile).
+    #[serde(default)]
+    pub playable_exile: Vec<(ObjectId, PlayerId, u32, u32, u8)>,
     /// Objects to exile (true) or sacrifice (false) at the beginning of the next end step.
     #[serde(default)]
     pub at_end_step: Vec<(ObjectId, bool)>,

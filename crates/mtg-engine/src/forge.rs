@@ -1483,8 +1483,74 @@ impl<'a> Tx<'a> {
                     "RestRandomOrder",
                     "ForceRevealToController",
                     "Reveal",
-                    "NoMove"
+                    "NoMove",
+                    "Defined"
                 );
+                if p.get("DestinationZone").map(|s| s.as_str()) == Some("Exile")
+                    && p.get("ChangeNum").map(|s| s == "All").unwrap_or(false)
+                    && !p.contains_key("ChangeValid")
+                    && p.get("Defined").map(|s| s == "You").unwrap_or(true)
+                {
+                    // Impulse draw: exile the top N; an Effect sub-ability grants "may play".
+                    let n = self.amount(p.get("DigNum"), 1)?;
+                    let mut duration = 3u8;
+                    let mut next = p.get("SubAbility").cloned();
+                    if let Some(sub) = next.clone() {
+                        let sp = params(self.face.svars.get(&sub)?);
+                        if sp.get("DB").map(|s| s == "Effect").unwrap_or(false) {
+                            let st_name = sp.get("StaticAbilities")?;
+                            let stp = params(self.face.svars.get(st_name)?);
+                            let play_static =
+                                stp.get("MayPlay").map(|s| s == "True").unwrap_or(false)
+                                    && stp
+                                        .get("AffectedZone")
+                                        .map(|s| s == "Exile")
+                                        .unwrap_or(false)
+                                    && stp
+                                        .get("Affected")
+                                        .map(|s| s == "Card.IsRemembered")
+                                        .unwrap_or(false)
+                                    && !stp.contains_key("MayPlayWithoutManaCost")
+                                    && !stp.contains_key("MayPlayAltManaCost")
+                                    && !stp.contains_key("MayPlayIgnoreType");
+                            let extra_keys = sp.keys().any(|k| {
+                                ![
+                                    "DB",
+                                    "StaticAbilities",
+                                    "Duration",
+                                    "RememberObjects",
+                                    "ForgetOnMoved",
+                                    "ExileOnMoved",
+                                    "SubAbility",
+                                    "StackDescription",
+                                    "SpellDescription",
+                                ]
+                                .contains(&k.as_str())
+                            });
+                            if !play_static || extra_keys || st_name.contains(',') {
+                                fail("impulse play permission variant");
+                                return None;
+                            }
+                            duration = match sp.get("Duration").map(|s| s.as_str()) {
+                                None => 0,
+                                Some("UntilTheEndOfYourNextTurn")
+                                | Some("UntilEndOfYourNextTurn") => 1,
+                                Some("Permanent") => 2,
+                                Some(d) => {
+                                    fail(format!("impulse duration {d}"));
+                                    return None;
+                                }
+                            };
+                            next = sp.get("SubAbility").cloned();
+                        }
+                    }
+                    out.push(Effect::ImpulseExile { n, duration });
+                    if let Some(sub) = next {
+                        let body = self.face.svars.get(&sub)?.clone();
+                        out.extend(self.effects(&body, depth + 1)?);
+                    }
+                    return Some(out);
+                }
                 if p.get("DestinationZone")
                     .map(|s| s.as_str())
                     .unwrap_or("Hand")

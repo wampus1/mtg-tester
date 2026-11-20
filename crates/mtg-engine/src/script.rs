@@ -266,6 +266,12 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Exile the top N cards of your library; you may play them: duration 0 = this turn,
+    /// 1 = until the end of your next turn, 2 = while they stay exiled, 3 = no play permission.
+    ImpulseExile {
+        n: Amount,
+        duration: u8,
+    },
     /// Create N token copies of each object (copiable values: its card definition and face).
     CopyToken {
         what: ObjRef,
@@ -826,6 +832,16 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        ImpulseExile { n, duration } => format!(
+            "exile the top {} card(s){}",
+            amt(n),
+            match duration {
+                0 => "; you may play them this turn",
+                1 => "; you may play them until the end of your next turn",
+                2 => "; you may play them while they stay exiled",
+                _ => "",
+            }
+        ),
         CopyToken { what, n, .. } => format!("create {} token copies of {what:?}", amt(n)),
         If { effects, .. } => format!(
             "if the condition holds: {}",
