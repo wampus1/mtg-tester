@@ -1360,11 +1360,31 @@ impl GameState {
                 }
             }
             Effect::If { condition, effects } => {
-                if self.condition_holds(
-                    &condition,
-                    r.controller,
-                    self.try_obj(r.source).map(|_| r.source),
-                ) {
+                let holds = match &condition {
+                    crate::script::Condition::DefinedMatches {
+                        what,
+                        filter,
+                        min,
+                        max,
+                    } => {
+                        let src = self.try_obj(r.source).map(|_| r.source);
+                        let n = self
+                            .objects_of(what, r)
+                            .into_iter()
+                            .filter(|&o| {
+                                self.try_obj(o).is_some()
+                                    && self.matches_base(filter, r.controller, src, o)
+                            })
+                            .count() as u32;
+                        n >= *min && max.map(|m| n <= m).unwrap_or(true)
+                    }
+                    c => self.condition_holds(
+                        c,
+                        r.controller,
+                        self.try_obj(r.source).map(|_| r.source),
+                    ),
+                };
+                if holds {
                     for e in effects.into_iter().rev() {
                         r.queue.push((e, bound));
                     }

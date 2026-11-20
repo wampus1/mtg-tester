@@ -643,7 +643,7 @@ impl<'a> Tx<'a> {
         let mut out = vec![];
         let tgt;
         macro_rules! allow {
-            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionCheckSVar", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
+            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
         }
         match api.as_str() {
             "Draw" => {
@@ -1786,11 +1786,51 @@ impl<'a> Tx<'a> {
             }
         }
         // "If ...": a resolution-time condition on this effect.
-        if p.contains_key("ConditionCheckSVar") || p.contains_key("ConditionPresent") {
-            if p.contains_key("ConditionDefined") {
-                fail("condition on defined objects");
-                return None;
-            }
+        if let Some(def) = p.get("ConditionDefined") {
+            // "If the remembered/targeted card is a creature ...".
+            let what = match def.as_str() {
+                "Remembered" | "RememberedLKI" if self.remembered => ObjRef::Previous,
+                "Targeted" | "ParentTarget" => {
+                    ObjRef::Target(self.targets.len().checked_sub(1)? as u8)
+                }
+                "Self" => ObjRef::This,
+                d => {
+                    fail(format!("condition on defined {d}"));
+                    return None;
+                }
+            };
+            let filter = valid(
+                p.get("ConditionPresent")
+                    .map(|s| s.as_str())
+                    .unwrap_or("Card"),
+            )?;
+            let cmp = p
+                .get("ConditionCompare")
+                .map(|s| s.as_str())
+                .unwrap_or("GE1");
+            let (op, n) = cmp.split_at(2);
+            let n: u32 = n.parse().ok()?;
+            let (min, max) = match op {
+                "GE" => (n, None),
+                "EQ" => (n, Some(n)),
+                "LE" => (0, Some(n)),
+                "LT" => (0, Some(n.checked_sub(1)?)),
+                "GT" => (n + 1, None),
+                _ => {
+                    fail("condition compare");
+                    return None;
+                }
+            };
+            out = vec![Effect::If {
+                condition: Condition::DefinedMatches {
+                    what,
+                    filter,
+                    min,
+                    max,
+                },
+                effects: out,
+            }];
+        } else if p.contains_key("ConditionCheckSVar") || p.contains_key("ConditionPresent") {
             let mut q: BTreeMap<String, String> = BTreeMap::new();
             for (from, to) in [
                 ("ConditionCheckSVar", "CheckSVar"),

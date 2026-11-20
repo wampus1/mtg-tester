@@ -569,6 +569,15 @@ pub enum TriggerEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Condition {
+    /// The number of the given objects (remembered, targeted, this) matching the filter is
+    /// within [min, max]. Only meaningful during a resolution.
+    DefinedMatches {
+        what: ObjRef,
+        filter: Selector,
+        min: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u32>,
+    },
     /// The source was cast with its kicker paid.
     Kicked,
     /// A computed amount is within [min, max].
