@@ -1,20 +1,23 @@
-# ADR-012: Licensing
+# ADR-012: Licensing — GPL-3.0
 
-Status: **open, needs the project owner's decision.**
+Status: accepted 2026-11-20 (owner decision).
 
-Until decided, the repository has no LICENSE file (all rights reserved by default), and
-no third-party engine code or card scripts are included.
+Decision: the project is licensed GPL-3.0 (LICENSE). Attribution in NOTICE.
 
-Facts that bear on the choice:
-- Card data comes from Scryfall bulk files, which we may cache and use under Scryfall's API
-  terms (attribution, no paywalling the data itself, rate limits). We do not redistribute images.
-  Card names and text are Wizards of the Coast IP, used under the Fan Content Policy.
-- The committed fixture `fixtures/cards-mini.json.gz` (~990 cards) is derived from Scryfall data.
-- **GPL-3.0** would let us import or translate Forge's card scripts (~30k cards), which is the
-  largest available shortcut for card coverage (risk R1). The whole project would then be GPL-3.0.
-- **MIT / Apache-2.0** keeps the project permissive. XMage (MIT) code can be consulted and
-  ported with attribution, but its cards are Java classes, so porting is slow. Forge scripts
-  could not be used.
-- Running Forge/XMage as separate processes for differential testing is fine under either choice.
+Reasons: the owner does not plan to publish the program, so GPL obligations (which apply on
+distribution) cost nothing in practice, and GPL-3.0 lets us translate Forge's GPL-3.0 card
+scripts, the largest available source of card behavior (risk R1).
 
-Revisit: when the owner decides; record the choice and add LICENSE + NOTICE files.
+Consequences:
+- Forge scripts are translated by `mtg-engine::forge` (whitelist-based; unknown constructs stay
+  inert). Each card uses whichever of our parser and the Forge translation reaches a better
+  fidelity tier; where both are exact they are cross-checked and disagreements demote the card
+  to tier B. Manifests record the script set (parser version + translator + Forge commit).
+- If the project is ever shared, it must remain GPL-3.0 with source available.
+- Scryfall terms and the WotC Fan Content Policy apply independently of this choice.
+
+Options considered: MIT/Apache-2.0 (no Forge scripts; XMage ports only), no license (unclear
+status once GPL scripts are mixed in).
+
+Revisit if: the owner decides to distribute under other terms (would require removing
+Forge-derived material).

@@ -30,7 +30,7 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
             let plan = match &a.plan {
                 Some(p) => serde_json::from_str(&std::fs::read_to_string(p)?).with_context(|| format!("reading plan {}", p.display()))?,
                 None => {
-                    let mut t = mtg_sim::decks::DefTable::default();
+                    let mut t = mtg_sim::decks::DefTable::with_forge(mtg_sim::scripts::default_forge());
                     let l = mtg_sim::decks::load_deck(&db, &deck, &mut t, UnsupportedPolicy::Stub)?;
                     mtg_sim::plan::generate(&deck.id, &deck.name, &t.defs, &l.commanders, &l.library)
                 }
@@ -39,6 +39,7 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
                 schema: MANIFEST_SCHEMA,
                 engine_version: mtg_engine::game::ENGINE_VERSION.into(),
                 compiler_version: mtg_engine::behavior::COMPILER_VERSION.into(),
+                script_set: mtg_sim::scripts::script_set_id(mtg_sim::scripts::default_forge().as_deref()),
                 tagger_version: mtg_cards::tags::TAGGER_VERSION.into(),
                 pilot_version: mtg_sim::heuristic::PILOT_VERSION.into(),
                 data_snapshot: db.snapshot_id.clone(),

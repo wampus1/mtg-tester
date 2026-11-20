@@ -25,6 +25,7 @@ pub struct DefTable {
     pub defs: Vec<CardDef>,
     by_oracle: BTreeMap<String, DefIdx>,
     overrides: BTreeMap<String, CardDef>,
+    forge: Option<std::sync::Arc<crate::scripts::ForgeIndex>>,
 }
 
 impl DefTable {
@@ -35,11 +36,19 @@ impl DefTable {
         }
         t
     }
+    /// Use translated Forge scripts where they reach a better tier than the parser.
+    pub fn with_forge(forge: Option<std::sync::Arc<crate::scripts::ForgeIndex>>) -> DefTable {
+        DefTable { forge, ..Default::default() }
+    }
     pub fn add(&mut self, card: &Card) -> DefIdx {
         if let Some(&i) = self.by_oracle.get(&card.oracle_id) {
             return i;
         }
-        let d = self.overrides.get(&card.oracle_id).cloned().unwrap_or_else(|| compile(card));
+        let d = match self.overrides.get(&card.oracle_id) {
+            Some(o) => o.clone(),
+            None if self.forge.is_some() => crate::scripts::best_def(card, self.forge.as_deref()).0,
+            None => compile(card),
+        };
         let i = self.defs.len() as DefIdx;
         self.by_oracle.insert(card.oracle_id.clone(), i);
         self.defs.push(d);

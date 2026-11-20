@@ -28,6 +28,9 @@ pub struct FidelityReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play_weighted_by_tier: Option<BTreeMap<String, f64>>,
     pub flagged_cards: Vec<FlaggedCard>,
+    /// Card count by script source (our parser, translated Forge script, manual override).
+    #[serde(default)]
+    pub by_source: BTreeMap<String, u32>,
     pub unresolved_removed: Vec<String>,
     /// Interactions between scripted objects not covered by tests (spec 5.5). Empty until
     /// card scripts with interacting effects exist.
@@ -117,6 +120,13 @@ pub fn deck_report(cards: &[(&CardDef, u32, bool)], games: Option<&[Vec<Event>]>
         percent_tier_x: pct(by_tier[3]),
         play_weighted_by_tier: play_weighted,
         flagged_cards: flagged,
+        by_source: {
+            let mut m = BTreeMap::new();
+            for (d, n, _) in cards {
+                *m.entry(d.script.clone()).or_insert(0) += n;
+            }
+            m
+        },
         unresolved_removed: removed.to_vec(),
         unvalidated_interactions: vec![],
         policy: policy.into(),
@@ -132,6 +142,10 @@ impl FidelityReport {
         if let Some(w) = &self.play_weighted_by_tier {
             let parts: Vec<String> = w.iter().map(|(k, v)| format!("{k} {v:.0}%")).collect();
             s.push_str(&format!("Card plays by tier: {}\n", parts.join(", ")));
+        }
+        if !self.by_source.is_empty() {
+            let parts: Vec<String> = self.by_source.iter().map(|(k, v)| format!("{k} {v}")).collect();
+            s.push_str(&format!("Script source by card: {} (Forge-translated scripts are cross-checked against the parser only where both compile)\n", parts.join(", ")));
         }
         if !self.unresolved_removed.is_empty() {
             s.push_str(&format!("Removed (unresolved): {}\n", self.unresolved_removed.join(", ")));

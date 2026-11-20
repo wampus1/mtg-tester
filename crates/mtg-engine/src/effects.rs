@@ -316,6 +316,9 @@ impl GameState {
                         _ => true,
                     }
                     && sel.token.map(|t| t == is_token).unwrap_or(true)
+                    && (sel.subtypes.is_empty() || sel.subtypes.iter().any(|st| tl.has_sub(st)))
+                    && sel.not_types.iter().all(|t| !tl.has(*t))
+                    && sel.all_types.iter().all(|t| tl.has(*t))
             }
             _ => false,
         });

@@ -17,6 +17,7 @@ fn manifest(db: &CardDb, games: usize) -> Manifest {
         schema: MANIFEST_SCHEMA,
         engine_version: "test".into(),
         compiler_version: "test".into(),
+        script_set: "parser-v1".into(),
         tagger_version: "test".into(),
         pilot_version: "test".into(),
         data_snapshot: db.snapshot_id.clone(),

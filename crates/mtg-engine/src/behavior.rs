@@ -338,7 +338,7 @@ fn parse_filter(words: &str, other: bool) -> Option<Filter> {
         match wl.as_str() {
             "artifact" => f.types.push(CardType::Artifact),
             "enchantment" => f.types.push(CardType::Enchantment),
-            "legendary" | "nontoken" | "token" | "attacking" | "blocking" | "tapped" | "untapped" | "white" | "blue" | "black" | "red" | "green" | "colorless" | "multicolored" => return None,
+            "legendary" | "nontoken" | "token" | "attacking" | "blocking" | "tapped" | "untapped" | "white" | "blue" | "black" | "red" | "green" | "colorless" | "multicolored" | "commander" | "historic" | "modified" | "outlaw" | "snow" => return None,
             _ => {
                 let mut c = w.chars();
                 let cap: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
@@ -622,10 +622,31 @@ pub(crate) fn compile_depth(card: &Card, depth: u32) -> CardDef {
     for i in 0..card.faces.len() {
         faces.push(compile_face(card, i, &mut notes));
     }
+    let tier = tier_of(&faces, &mut notes, card, depth);
+    CardDef {
+        oracle_id: card.oracle_id.clone(),
+        name: card.name.clone(),
+        layout: card.layout.clone(),
+        faces,
+        color_identity: card.color_identity,
+        tier,
+        notes,
+        tags: mtg_cards::tags::derive_tags(card).into_iter().map(String::from).collect(),
+        is_token: card.is_token,
+        script: COMPILER_VERSION.into(),
+    }
+}
+
+fn contains_may(effs: &[crate::script::Effect]) -> bool {
+    effs.iter().any(|e| matches!(e, crate::script::Effect::May { .. }))
+}
+
+/// Fidelity tier from line statuses, layout, card types, Auras and created tokens; adds notes.
+pub(crate) fn tier_of(faces: &[FaceDef], notes: &mut Vec<String>, card: &Card, depth: u32) -> Tier {
     let mut tier = Tier::A;
     let mut unparsed = 0;
     let mut total = 0;
-    for f in &faces {
+    for f in faces {
         for l in &f.lines {
             total += 1;
             match &l.status {
@@ -668,7 +689,7 @@ pub(crate) fn compile_depth(card: &Card, depth: u32) -> CardDef {
     // A card is only as exact as the tokens it creates.
     if depth < 2 {
         let mut specs = vec![];
-        for f in &faces {
+        for f in faces {
             specs.extend(crate::effects::token_specs_of_face(f));
         }
         for sp in specs {
@@ -679,20 +700,5 @@ pub(crate) fn compile_depth(card: &Card, depth: u32) -> CardDef {
             }
         }
     }
-    CardDef {
-        oracle_id: card.oracle_id.clone(),
-        name: card.name.clone(),
-        layout: card.layout.clone(),
-        faces,
-        color_identity: card.color_identity,
-        tier,
-        notes,
-        tags: mtg_cards::tags::derive_tags(card).into_iter().map(String::from).collect(),
-        is_token: card.is_token,
-        script: COMPILER_VERSION.into(),
-    }
-}
-
-fn contains_may(effs: &[crate::script::Effect]) -> bool {
-    effs.iter().any(|e| matches!(e, crate::script::Effect::May { .. }))
+    tier
 }

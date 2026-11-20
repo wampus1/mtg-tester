@@ -1,0 +1,16 @@
+mtg-tester
+Copyright (C) 2026 the mtg-tester authors. Licensed under the GNU General Public License v3.0
+(see LICENSE).
+
+Third-party material:
+
+- Forge (https://github.com/Card-Forge/forge), GPL-3.0. Card scripts from Forge's
+  forge-gui/res/cardsfolder and tokenscripts are translated by crates/mtg-engine/src/forge.rs.
+  fixtures/forge-mini.json.gz contains a subset of those scripts (Forge commit
+  9b6054482cdfac351413d0e48e4a4d8e0b8aa7f2). Full indexes are built locally with
+  `mtg scripts import-forge` and are not committed.
+- Card data from Scryfall (https://scryfall.com), used under Scryfall's API terms.
+  fixtures/cards-mini.json.gz is derived from Scryfall bulk data.
+- Card names and rules text are property of Wizards of the Coast, used under the Wizards of the
+  Coast Fan Content Policy. This project is unofficial and not endorsed by Wizards of the Coast.
+  No card images are distributed.

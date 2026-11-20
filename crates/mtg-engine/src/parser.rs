@@ -130,6 +130,10 @@ pub fn selector(phrase: &str) -> Option<Selector> {
                     continue;
                 }
                 // Subtype (e.g. goblin, forest, equipment): only single letters words.
+                // Color and status words are properties, not subtypes; not representable yet.
+                if ["colorles", "colorless", "multicolored", "monocolored", "white", "blue", "black", "red", "green", "commander", "legendary", "historic", "attacking", "blocking", "modified", "outlaw", "face-down", "snow"].contains(&w) || ["colorless", "multicolored"].contains(&w_full) {
+                    return None;
+                }
                 if w.chars().all(|c| c.is_ascii_alphabetic()) && w.len() > 2 && !["with", "that", "the", "this", "from", "your", "each", "any", "target", "power", "mana", "value", "less", "greater"].contains(&w) {
                     let sub = match w {
                         "forest" | "island" | "swamp" | "mountain" | "plain" => {
@@ -180,7 +184,7 @@ impl Ctx {
 
 fn token_spec(desc: &str) -> Option<TokenSpec> {
     // "1/1 colorless thopter artifact creature" [with flying]
-    re!(TOK, r"^(\d+)/(\d+) ((?:(?:white|blue|black|red|green|colorless)(?:,| and| ) ?)+)([a-z ]+?) ?((?:artifact |enchantment )*)creature$");
+    re!(TOK, r"^(\d+)/(\d+) ((?:(?:white|blue|black|red|green|colorless)(?:,| and| ) ?)+)([a-z ]+?) ?((?:artifact |enchantment |land )*)creature$");
     let (body, kws) = match desc.split_once(" with ") {
         Some((b, k)) => (b, Some(k)),
         None => (desc, None),
@@ -752,7 +756,9 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
             }
             let mut targets = vec![];
             let effs = effects(&eff, &mut targets)?;
-            return Some(vec![Parsed::Ability(AbilityDef { cost, sorcery_speed: sorcery, zone: AbilityZone::Battlefield, targets, effects: effs, text: l.into() })]);
+            // "Discard ~" costs (channel, cycling-like) are activated from the hand.
+            let zone = if cost.discard_self { AbilityZone::Hand } else { AbilityZone::Battlefield };
+            return Some(vec![Parsed::Ability(AbilityDef { cost, sorcery_speed: sorcery, zone, targets, effects: effs, text: l.into() })]);
         }
     }
     // Spell text on instants and sorceries.

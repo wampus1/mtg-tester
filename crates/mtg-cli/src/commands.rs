@@ -28,6 +28,11 @@ enum Cmd {
     Import(ImportArgs),
     /// Validate a deck for Commander legality
     Validate(ImportArgs),
+    /// Card script commands
+    Scripts {
+        #[command(subcommand)]
+        cmd: ScriptsCmd,
+    },
     /// Generate the Plan Profile for a deck (editable JSON)
     Plan {
         input: String,
@@ -102,6 +107,20 @@ pub struct RunArgs {
 }
 
 #[derive(Subcommand)]
+enum ScriptsCmd {
+    /// Index Forge card scripts (GPL-3.0) from a Forge checkout's forge-gui/res directory
+    ImportForge {
+        res_dir: PathBuf,
+        /// Forge git commit of the checkout (recorded in manifests)
+        #[arg(long)]
+        commit: String,
+        /// Output index (default: $MTG_TESTER_DATA/forge-index.json.gz)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 enum CardsCmd {
     /// Download Scryfall bulk data (Oracle Cards, Rulings) and build a snapshot
     Update {
@@ -131,7 +150,9 @@ pub fn load_db(path: &Option<PathBuf>) -> Result<CardDb> {
     if !p.exists() {
         anyhow::bail!("card data snapshot not found at {}. Next step: run `mtg cards update`.", p.display());
     }
-    Ok(CardDb::from_snapshot(scryfall::load_snapshot(&p)?))
+    let db = CardDb::from_snapshot(scryfall::load_snapshot(&p)?);
+    mtg_sim::scripts::install_subtypes(&db);
+    Ok(db)
 }
 
 pub fn read_deck_input(input: &str) -> Result<(String, String)> {
@@ -229,7 +250,7 @@ pub fn run() -> Result<()> {
         Cmd::Plan { input, commanders, out } => {
             let db = load_db(&cli.snapshot)?;
             let (deck, _) = import(&db, &ImportArgs { input: input.clone(), commanders: commanders.clone(), out: None, strict: false })?;
-            let mut table = mtg_sim::decks::DefTable::default();
+            let mut table = mtg_sim::decks::DefTable::with_forge(mtg_sim::scripts::default_forge());
             let loaded = mtg_sim::decks::load_deck(&db, &deck, &mut table, mtg_sim::decks::UnsupportedPolicy::Stub)?;
             let plan = mtg_sim::plan::generate(&deck.id, &deck.name, &table.defs, &loaded.commanders, &loaded.library);
             let path = out.clone().unwrap_or_else(|| PathBuf::from(format!("{}.plan.json", input.trim_end_matches(".txt"))));
@@ -250,6 +271,13 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Cmd::Run(a) => crate::run::run(&cli.snapshot, a, cli.json),
+        Cmd::Scripts { cmd: ScriptsCmd::ImportForge { res_dir, commit, out } } => {
+            let idx = mtg_sim::scripts::ForgeIndex::from_dir(res_dir, commit)?;
+            let path = out.clone().unwrap_or_else(|| mtg_cards::data_dir().join("forge-index.json.gz"));
+            idx.save(&path)?;
+            println!("indexed {} Forge card scripts and {} token scripts (commit {}) -> {}", idx.cards.len(), idx.tokens.len(), commit, path.display());
+            Ok(())
+        }
         Cmd::Report { run_dir } => {
             print!("{}", std::fs::read_to_string(run_dir.join("report.md")).with_context(|| format!("no report.md in {}", run_dir.display()))?);
             Ok(())
@@ -260,7 +288,7 @@ pub fn run() -> Result<()> {
             match input {
                 Some(i) => {
                     let (deck, _) = import(&db, &ImportArgs { input: i.clone(), commanders: vec![], out: None, strict: false })?;
-                    let mut table = mtg_sim::decks::DefTable::default();
+                    let mut table = mtg_sim::decks::DefTable::with_forge(mtg_sim::scripts::default_forge());
                     let loaded = mtg_sim::decks::load_deck(&db, &deck, &mut table, mtg_sim::decks::UnsupportedPolicy::Stub)?;
                     let mut cards = vec![];
                     for &c in &loaded.commanders {
@@ -273,7 +301,8 @@ pub fn run() -> Result<()> {
                     for (c, n) in counts {
                         cards.push((&table.defs[c as usize], n, false));
                     }
-                    let r = mtg_sim::fidelity::deck_report(&cards, None, &loaded.removed, "stub");
+                    let mut r = mtg_sim::fidelity::deck_report(&cards, None, &loaded.removed, "stub");
+                    r.compiler = mtg_sim::scripts::script_set_id(mtg_sim::scripts::default_forge().as_deref());
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&r)?);
                     } else {
@@ -285,13 +314,13 @@ pub fn run() -> Result<()> {
                         .cards()
                         .iter()
                         .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal)
-                        .map(|c| (mtg_engine::behavior::compile(c), c.edhrec_rank))
+                        .map(|c| (mtg_sim::scripts::best_def(c, mtg_sim::scripts::default_forge().as_deref()).0, c.edhrec_rank))
                         .collect();
                     let cov = mtg_sim::fidelity::pool_coverage(&defs, *top);
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&cov)?);
                     } else {
-                        println!("Coverage of {} commander-legal cards ({}):", cov.cards, cov.compiler);
+                        println!("Coverage of {} commander-legal cards ({}):", cov.cards, mtg_sim::scripts::script_set_id(mtg_sim::scripts::default_forge().as_deref()));
                         for (k, v) in &cov.by_tier {
                             println!("  tier {k}: {v} cards ({:.1}%), {:.1}% popularity-weighted", 100.0 * *v as f64 / cov.cards as f64, cov.popularity_weighted.get(k).unwrap_or(&0.0));
                         }

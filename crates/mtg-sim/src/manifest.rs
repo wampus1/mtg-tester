@@ -16,6 +16,9 @@ pub struct Manifest {
     pub schema: u32,
     pub engine_version: String,
     pub compiler_version: String,
+    /// Card script set: parser version, or parser + Forge translator @ Forge commit.
+    #[serde(default = "default_script_set")]
+    pub script_set: String,
     pub tagger_version: String,
     pub pilot_version: String,
     pub data_snapshot: String,
@@ -28,6 +31,10 @@ pub struct Manifest {
     pub deck: Deck,
     pub plan: PlanProfile,
     pub metrics: Vec<String>,
+}
+
+fn default_script_set() -> String {
+    "parser-v1".into()
 }
 
 impl Manifest {
@@ -48,7 +55,12 @@ pub fn prepare(db: &CardDb, m: &Manifest) -> anyhow::Result<(std::sync::Arc<Vec<
     if db.snapshot_id != m.data_snapshot {
         anyhow::bail!("manifest needs card data snapshot {} but {} is loaded. Next step: load the matching snapshot from .cache/snapshots/{}.json.gz with --snapshot.", m.data_snapshot, db.snapshot_id, m.data_snapshot);
     }
-    let mut table = DefTable::default();
+    let forge = if m.script_set.contains("forge") { crate::scripts::default_forge() } else { None };
+    let have = crate::scripts::script_set_id(forge.as_deref());
+    if have != m.script_set {
+        anyhow::bail!("manifest needs card script set {} but {} is available. Next step: import the matching Forge scripts with `mtg scripts import-forge`.", m.script_set, have);
+    }
+    let mut table = DefTable::with_forge(forge);
     let loaded = load_deck(db, &m.deck, &mut table, m.policy)?;
     Ok((table.freeze(), loaded))
 }
@@ -91,6 +103,7 @@ pub fn run(db: &CardDb, m: &Manifest, keep_events_for: &[usize], progress: Optio
         cards.push((&defs[*c as usize], *n, false));
     }
     let mut fidelity = deck_report(&cards, None, &loaded.removed, &format!("{:?}", m.policy).to_lowercase());
+    fidelity.compiler = m.script_set.clone();
     // Play weighting from game summaries.
     let mut plays_by_tier: std::collections::BTreeMap<String, u32> = Default::default();
     let mut total = 0u32;

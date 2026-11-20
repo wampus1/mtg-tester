@@ -13,6 +13,9 @@ fn main() {
     let path = std::env::args().nth(1).unwrap_or_else(|| "fixtures/cards-mini.json.gz".into());
     let games: u64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(2000);
     let db = CardDb::from_snapshot(scryfall::load_snapshot(std::path::Path::new(&path)).unwrap());
+    mtg_sim::scripts::install_subtypes(&db);
+    let forge = if std::env::var("FORGE").is_ok() { mtg_sim::scripts::default_forge() } else { None };
+    eprintln!("script set: {}", mtg_sim::scripts::script_set_id(forge.as_deref()));
     let t0 = std::time::Instant::now();
     let recs: Vec<_> = (0..games)
         .into_par_iter()
@@ -20,7 +23,7 @@ fn main() {
             let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
             let n_active = 1 + (seed % 4) as usize;
             let n_dummy = if n_active == 1 { 1 } else { 0 };
-            let mut table = DefTable::default();
+            let mut table = DefTable::with_forge(forge.clone());
             let mut setups = vec![];
             for i in 0..n_active {
                 let d = random_deck(&db, &mut rng);

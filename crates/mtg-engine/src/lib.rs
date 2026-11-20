@@ -12,6 +12,7 @@ pub mod behavior;
 pub mod combat;
 pub mod effects;
 pub mod events;
+pub mod forge;
 pub mod game;
 pub mod invariants;
 pub mod layers;

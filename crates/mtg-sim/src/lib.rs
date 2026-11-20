@@ -5,6 +5,7 @@ pub mod goldfish;
 pub mod manifest;
 pub mod metrics;
 pub mod report;
+pub mod scripts;
 pub mod stats;
 pub mod heuristic;
 pub mod plan;
