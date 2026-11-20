@@ -49,6 +49,43 @@ impl GameState {
         {
             return false;
         }
+        let b_art = b.types.has(CardType::Artifact);
+        if a.keywords.has(Keyword::Fear) && !(b_art || b.colors.contains(mtg_cards::Color::B)) {
+            return false;
+        }
+        if a.keywords.has(Keyword::Intimidate) && !(b_art || (a.colors.0 & b.colors.0) != 0) {
+            return false;
+        }
+        // Shadow: blocks and is blocked only by shadow creatures.
+        if a.keywords.has(Keyword::Shadow) != b.keywords.has(Keyword::Shadow) {
+            return false;
+        }
+        if a.keywords.has(Keyword::Horsemanship) && !b.keywords.has(Keyword::Horsemanship) {
+            return false;
+        }
+        if a.keywords.has(Keyword::Skulk) && b.power > a.power {
+            return false;
+        }
+        if Keyword::protected_from(a.keywords, b.colors) {
+            return false;
+        }
+        // Landwalk: unblockable while the defending player controls a land of that type.
+        let walks = [
+            (Keyword::Swampwalk, "Swamp"),
+            (Keyword::Islandwalk, "Island"),
+            (Keyword::Forestwalk, "Forest"),
+            (Keyword::Mountainwalk, "Mountain"),
+            (Keyword::Plainswalk, "Plains"),
+        ];
+        for (k, land) in walks {
+            if a.keywords.has(k)
+                && self
+                    .battlefield_of(b.controller)
+                    .any(|l| self.types_of(l).has(CardType::Land) && self.types_of(l).has_sub(land))
+            {
+                return false;
+            }
+        }
         true
     }
 
@@ -306,6 +343,16 @@ impl GameState {
             return;
         }
         let ch = self.chars(src);
+        if let DamageTarget::Object(o) = t {
+            if self
+                .try_obj(o)
+                .map(|x| x.zone == Zone::Battlefield)
+                .unwrap_or(false)
+                && Keyword::protected_from(self.chars(o).keywords, ch.colors)
+            {
+                return; // protection: damage from sources of that color is prevented
+            }
+        }
         let src_name = ch.name.clone();
         let infect = ch.keywords.has(Keyword::Infect);
         let wither = ch.keywords.has(Keyword::Wither);

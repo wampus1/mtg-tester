@@ -12,7 +12,7 @@ const MAX_TARGET_COMBOS: usize = 60;
 impl GameState {
     // ---------- selectors and targets ----------
 
-    fn types_of(&self, id: ObjectId) -> mtg_cards::TypeLine {
+    pub(crate) fn types_of(&self, id: ObjectId) -> mtg_cards::TypeLine {
         if self.obj(id).zone == Zone::Battlefield {
             self.chars(id).types
         } else {
@@ -1032,8 +1032,28 @@ impl GameState {
                 }
             }
             Effect::Exile { what } => {
-                for o in self.objects_of(&what, r) {
-                    self.move_to(o, Zone::Exile, false);
+                let objs = self.objects_of(&what, r);
+                r.previous.clear();
+                for o in objs {
+                    let n = self.move_to(o, Zone::Exile, false);
+                    r.previous.push(n);
+                }
+            }
+            Effect::ReturnToBattlefield { what, tapped } => {
+                let objs = self.objects_of(&what, r);
+                r.previous.clear();
+                for o in objs {
+                    if self.obj(o).zone == Zone::Battlefield || self.obj(o).zone == Zone::Stack {
+                        continue;
+                    }
+                    let owner = self.obj(o).owner;
+                    let n = self.move_to(o, Zone::Battlefield, false);
+                    self.enter_battlefield(n, owner);
+                    if tapped {
+                        self.obj_mut(n).tapped = true;
+                    }
+                    self.on_enter(n);
+                    r.previous.push(n);
                 }
             }
             Effect::Bounce { what } => {
@@ -1203,6 +1223,34 @@ impl GameState {
                     });
                 }
             }
+            Effect::PumpBy {
+                what,
+                power,
+                toughness,
+                negate,
+                keywords,
+            } => {
+                let mut ks = KeywordSet::default();
+                for k in keywords {
+                    ks.insert(k);
+                }
+                let mut pw = self.amount(&power, r);
+                let mut tg = self.amount(&toughness, r);
+                if negate.0 {
+                    pw = -pw;
+                }
+                if negate.1 {
+                    tg = -tg;
+                }
+                for o in self.objects_of(&what, r) {
+                    self.eot_pumps.push(EotPump {
+                        object: o,
+                        power: pw,
+                        toughness: tg,
+                        keywords: ks,
+                    });
+                }
+            }
             Effect::AddMana { produce, any_color } => {
                 let p = r.controller;
                 for t in produce {
@@ -1314,7 +1362,7 @@ impl GameState {
             }
             Effect::AddNamedCounters { what, counter, n } => {
                 let n = self.amount(&n, r);
-                let kind = CounterKind::Other((crate::rng::fnv1a64(&counter) & 0xffff) as u16);
+                let kind = CounterKind::named(&counter);
                 for o in self.objects_of(&what, r) {
                     *self.obj_mut(o).counters.entry(kind).or_insert(0) += n;
                 }

@@ -237,6 +237,22 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Until end of turn, objects get +P/+T where P and T are computed amounts (negated if set).
+    PumpBy {
+        what: ObjRef,
+        power: Amount,
+        toughness: Amount,
+        #[serde(default)]
+        negate: (bool, bool),
+        #[serde(default)]
+        keywords: Vec<crate::behavior::Keyword>,
+    },
+    /// Put objects (from exile, graveyard or hand) onto the battlefield under their owner's control.
+    ReturnToBattlefield {
+        what: ObjRef,
+        #[serde(default)]
+        tapped: bool,
+    },
     Draw {
         who: PlayerRef,
         n: Amount,
@@ -461,6 +477,21 @@ pub struct CostDef {
     pub discard_cards: u32,
     /// Remove N +1/+1 counters from this permanent as a cost.
     pub remove_plus_counters: u32,
+    /// Exile this card (from the zone the ability works in) as a cost.
+    #[serde(default)]
+    pub exile_self: bool,
+    /// Exile N other cards matching the selector from your graveyard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exile_from_graveyard: Option<(u32, Selector)>,
+    /// Remove N counters of a named kind from this permanent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove_counters: Option<(String, u32)>,
+    /// {Q}: untap this permanent as a cost.
+    #[serde(default)]
+    pub untap_self: bool,
+    /// "Activate only once each turn" (N times per turn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_turn_limit: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -660,6 +691,20 @@ pub fn describe(e: &Effect) -> String {
             format!("put {} {counter} counter(s) on {what:?}", amt(n))
         }
         ExileGraveyard { who } => format!("exile the graveyard of {who:?}"),
+        ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
+        PumpBy {
+            what,
+            power,
+            toughness,
+            negate,
+            ..
+        } => format!(
+            "{what:?} gets {}{}/{}{} until end of turn",
+            if negate.0 { "-" } else { "+" },
+            amt(power),
+            if negate.1 { "-" } else { "+" },
+            amt(toughness)
+        ),
         Unless {
             payer,
             cost,
@@ -708,7 +753,21 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Untap { what }
             | AddCounters { what, .. }
             | Pump { what, .. }
+            | ReturnToBattlefield { what, .. }
             | AddNamedCounters { what, .. } => obj(what, k),
+            PumpBy {
+                what,
+                power,
+                toughness,
+                ..
+            } => {
+                obj(what, k);
+                for a in [power, toughness] {
+                    if let Amount::TargetPower(i) | Amount::TargetManaValue(i) = a {
+                        *i += k;
+                    }
+                }
+            }
             May { effects } => offset_targets(effects, k),
             Unless { payer, effects, .. } => {
                 pl(payer, k);

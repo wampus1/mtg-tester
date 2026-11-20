@@ -199,7 +199,27 @@ impl GameState {
                 if m.tap && (o.tapped || (creature && self.summoning_sick(id))) {
                     continue;
                 }
-                let Some((slots, same)) = prod_slots(&m.prod) else {
+                let scaled;
+                let prod = match &m.scale {
+                    None => &m.prod,
+                    Some(sc) => {
+                        let n = match sc {
+                            crate::behavior::ManaScale::Count(sel) => {
+                                self.count_matching(sel, p, Some(id)).max(0) as u32
+                            }
+                            crate::behavior::ManaScale::CountersOnSelf(k) => {
+                                (*o.counters.get(&CounterKind::named(k)).unwrap_or(&0)).max(0)
+                                    as u32
+                            }
+                        };
+                        if n == 0 {
+                            continue;
+                        }
+                        scaled = m.prod.scaled(n.min(40));
+                        &scaled
+                    }
+                };
+                let Some((slots, same)) = prod_slots(prod) else {
                     continue;
                 };
                 if m.life > 0 && self.player(p).life <= m.life as i32 {
@@ -629,6 +649,35 @@ impl GameState {
         if a.cost.pay_life > 0 && self.player(p).life < a.cost.pay_life as i32 {
             return None;
         }
+        if a.cost.untap_self && !o.tapped {
+            return None;
+        }
+        if let Some((kind, n)) = &a.cost.remove_counters {
+            if *o.counters.get(&CounterKind::named(kind)).unwrap_or(&0) < *n as i32 {
+                return None;
+            }
+        }
+        if let Some((n, sel)) = &a.cost.exile_from_graveyard {
+            let have = self.zones.graveyard[p as usize]
+                .iter()
+                .filter(|&&c| c != src && self.matches(sel, p, Some(src), c))
+                .count();
+            if have < *n as usize {
+                return None;
+            }
+        }
+        if let Some(lim) = a.cost.per_turn_limit {
+            let h = crate::rng::fnv1a64(&a.text);
+            let used = o
+                .ability_uses
+                .iter()
+                .find(|u| u.0 == h && u.1 == self.turn.number)
+                .map(|u| u.2)
+                .unwrap_or(0);
+            if used >= lim {
+                return None;
+            }
+        }
         if let Some(l) = a.cost.loyalty {
             if o.zone != Zone::Battlefield
                 || o.loyalty_turn == self.turn.number
@@ -717,6 +766,30 @@ impl GameState {
             for (i, a) in self.face_of(card).activated.iter().enumerate() {
                 if let ActivatedDef::Ability(ab) = a {
                     if ab.zone == crate::script::AbilityZone::Hand
+                        && (!ab.sorcery_speed || sorcery_ok)
+                        && self.ability_costs_ok(p, card, ab).is_some()
+                    {
+                        let combos = if ab.targets.is_empty() {
+                            vec![vec![]]
+                        } else {
+                            self.target_combos(p, &ab.targets, Some(card))
+                        };
+                        for t in combos {
+                            out.push(Action::Activate {
+                                source: card,
+                                ability: i as u8,
+                                targets: t,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        // Abilities that work from the graveyard (unearth-like returns, flashback-like abilities).
+        for &card in &self.zones.graveyard[p as usize] {
+            for (i, a) in self.face_of(card).activated.iter().enumerate() {
+                if let ActivatedDef::Ability(ab) = a {
+                    if ab.zone == crate::script::AbilityZone::Graveyard
                         && (!ab.sorcery_speed || sorcery_ok)
                         && self.ability_costs_ok(p, card, ab).is_some()
                     {
@@ -1040,6 +1113,15 @@ impl GameState {
                                 .entry(CounterKind::PlusOne)
                                 .or_insert(0) -= ab.cost.remove_plus_counters as i32;
                         }
+                        if ab.cost.per_turn_limit.is_some() {
+                            let (h, turn) = (crate::rng::fnv1a64(&ab.text), self.turn.number);
+                            let o = self.obj_mut(source);
+                            o.ability_uses.retain(|u| u.1 == turn);
+                            match o.ability_uses.iter_mut().find(|u| u.0 == h) {
+                                Some(u) => u.2 += 1,
+                                None => o.ability_uses.push((h, turn, 1)),
+                            }
+                        }
                         if let Some(l) = ab.cost.loyalty {
                             let turn = self.turn.number;
                             let o = self.obj_mut(source);
@@ -1066,9 +1148,33 @@ impl GameState {
                             name,
                             ability: ab.text.clone(),
                         });
+                        if ab.cost.untap_self {
+                            self.obj_mut(source).tapped = false;
+                        }
+                        if let Some((kind, n)) = &ab.cost.remove_counters {
+                            *self
+                                .obj_mut(source)
+                                .counters
+                                .entry(CounterKind::named(kind))
+                                .or_insert(0) -= *n as i32;
+                        }
+                        if let Some((n, sel)) = &ab.cost.exile_from_graveyard {
+                            // Exile the least valuable matching cards (lowest mana value first).
+                            let mut cands: Vec<ObjectId> = self.zones.graveyard[p as usize]
+                                .iter()
+                                .copied()
+                                .filter(|&c| c != source && self.matches(sel, p, Some(source), c))
+                                .collect();
+                            cands.sort_by_key(|&c| (self.face_of(c).mana_cost.mana_value(), c));
+                            for c in cands.into_iter().take(*n as usize) {
+                                self.move_to(c, Zone::Exile, false);
+                            }
+                        }
                         if ab.cost.sacrifice_self {
                             let owner = self.obj(source).owner;
                             self.move_to(source, Zone::Graveyard(owner), false);
+                        } else if ab.cost.exile_self {
+                            self.move_to(source, Zone::Exile, false);
                         }
                         if ab.cost.discard_self {
                             let name = self.name(source);
@@ -1118,6 +1224,26 @@ impl GameState {
                 self.pending = Pending::DeclareAttackers { player: p };
             }
             (Pending::DeclareAttackers { .. }, Action::FinishDeclaration) => {
+                // Exalted: a creature attacking alone gets +1/+1 for each exalted instance.
+                let alone = self
+                    .combat
+                    .as_ref()
+                    .filter(|c| c.attackers.len() == 1)
+                    .map(|c| c.attackers[0].id);
+                if let Some(a) = alone {
+                    let n = self
+                        .battlefield_of(p)
+                        .filter(|&id| self.has_kw(id, Keyword::Exalted))
+                        .count() as i32;
+                    if n > 0 {
+                        self.eot_pumps.push(EotPump {
+                            object: a,
+                            power: n,
+                            toughness: n,
+                            keywords: Default::default(),
+                        });
+                    }
+                }
                 self.flow = Flow::Priority;
             }
             (Pending::DeclareBlockers { .. }, Action::Block { blocker, attacker }) => {
@@ -1332,6 +1458,7 @@ impl GameState {
                     self.emit(EventKind::Resolve { card: id, name });
                     let new = self.move_to(id, Zone::Battlefield, false);
                     self.obj_mut(new).face = o.face;
+                    self.obj_mut(new).x = o.x;
                     self.enter_battlefield(new, o.controller);
                     if f.type_line.has_sub("Aura") {
                         if let Some(Target::Object(t)) = o.targets.first() {
@@ -1475,6 +1602,13 @@ impl GameState {
         }
         if f.etb_plus_counters > 0 {
             *o.counters.entry(CounterKind::PlusOne).or_insert(0) += f.etb_plus_counters;
+        }
+        let x = o.x as i32;
+        for (name, n, plus_x) in &f.etb_counters {
+            let n = n + if *plus_x { x } else { 0 };
+            if n > 0 {
+                *o.counters.entry(CounterKind::named(name)).or_insert(0) += n;
+            }
         }
     }
 }

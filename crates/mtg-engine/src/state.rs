@@ -115,6 +115,19 @@ pub enum CounterKind {
     Other(u16),
 }
 
+impl CounterKind {
+    /// Counter kind for a Forge/oracle counter name ("P1P1", "M1M1", "LOYALTY", others by name).
+    pub fn named(name: &str) -> CounterKind {
+        match name.to_ascii_uppercase().as_str() {
+            "P1P1" => CounterKind::PlusOne,
+            "M1M1" => CounterKind::MinusOne,
+            "LOYALTY" => CounterKind::Loyalty,
+            "DEFENSE" => CounterKind::Defense,
+            _ => CounterKind::Other((crate::rng::fnv1a64(&name.to_lowercase()) & 0xffff) as u16),
+        }
+    }
+}
+
 /// A game object (card, token, or copy) in some zone. A card that changes zones becomes a new
 /// object with a new id (rule 400.7).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -147,6 +160,9 @@ pub struct GameObject {
     /// Turn number in which a loyalty ability of this permanent was last activated.
     #[serde(default)]
     pub loyalty_turn: u32,
+    /// Activations of limited abilities this turn: (ability text hash, turn, count).
+    #[serde(default)]
+    pub ability_uses: Vec<(u64, u32, u32)>,
     /// Alternative cost used to cast this spell (0 = normal cost, k = alt_costs[k-1]).
     #[serde(default)]
     pub alt: u8,

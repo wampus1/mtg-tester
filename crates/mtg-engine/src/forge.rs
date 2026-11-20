@@ -146,6 +146,8 @@ struct Tx<'a> {
     multi_min: usize,
     /// A translated construct is a declared approximation (line becomes tier B).
     approx: bool,
+    /// The previous effect remembered the objects it moved ("Defined$ Remembered" refers to them).
+    remembered: bool,
 }
 
 fn known_or_fail(p: &BTreeMap<String, String>, allowed: &[&str]) -> Option<()> {
@@ -532,7 +534,11 @@ impl<'a> Tx<'a> {
                 "Self" => ObjRef::This,
                 "Enchanted" | "Equipped" => ObjRef::Attached,
                 "Targeted" => ObjRef::Target(self.targets.len().checked_sub(1)? as u8),
-                _ => return None,
+                "Remembered" if self.remembered => ObjRef::Previous,
+                d => {
+                    fail(format!("Defined {d}"));
+                    return None;
+                }
             },
         )
     }
@@ -562,7 +568,7 @@ impl<'a> Tx<'a> {
         let mut out = vec![];
         let tgt;
         macro_rules! allow {
-            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
+            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
         }
         match api.as_str() {
             "Draw" => {
@@ -775,7 +781,13 @@ impl<'a> Tx<'a> {
                 let mut kws = vec![];
                 if let Some(k) = p.get("KW") {
                     for w in k.split(" & ") {
-                        kws.push(Keyword::parse(w)?);
+                        match Keyword::parse(w) {
+                            Some(kw) => kws.push(kw),
+                            None => {
+                                fail(format!("pump keyword {}", w.split(':').next().unwrap_or(w)));
+                                return None;
+                            }
+                        }
                     }
                 }
                 let what = if api == "PumpAll" {
@@ -784,12 +796,36 @@ impl<'a> Tx<'a> {
                     tgt = self.add_target(&p)?;
                     self.obj(&p, tgt)?
                 };
-                out.push(Effect::Pump {
-                    what,
-                    power: num("NumAtt")?,
-                    toughness: num("NumDef")?,
-                    keywords: kws,
-                });
+                match (num("NumAtt"), num("NumDef")) {
+                    (Some(pw), Some(tg)) => out.push(Effect::Pump {
+                        what,
+                        power: pw,
+                        toughness: tg,
+                        keywords: kws,
+                    }),
+                    _ => {
+                        // Variable amounts: "+X", "-X" with X defined by an SVar.
+                        let var = |k: &str| -> Option<(Amount, bool)> {
+                            match p.get(k) {
+                                None => Some((Amount::N(0), false)),
+                                Some(v) => {
+                                    let neg = v.starts_with('-');
+                                    let name = v.trim_start_matches(['+', '-']).to_string();
+                                    Some((self.amount(Some(&name), 0)?, neg))
+                                }
+                            }
+                        };
+                        let (pa, pn) = var("NumAtt")?;
+                        let (ta, tn) = var("NumDef")?;
+                        out.push(Effect::PumpBy {
+                            what,
+                            power: pa,
+                            toughness: ta,
+                            negate: (pn, tn),
+                            keywords: kws,
+                        });
+                    }
+                }
             }
             "Token" => {
                 allow!("TokenScript", "TokenAmount", "TokenTapped");
@@ -815,7 +851,8 @@ impl<'a> Tx<'a> {
                     "Reorder",
                     "LibraryPosition",
                     "DefinedPlayer",
-                    "ShuffleNonMandatory"
+                    "ShuffleNonMandatory",
+                    "GainControl"
                 );
                 let origin = p.get("Origin")?.as_str();
                 let dest = p.get("Destination")?.as_str();
@@ -836,6 +873,84 @@ impl<'a> Tx<'a> {
                             .map(|s| s.parse().ok())
                             .unwrap_or(Some(1))?,
                     });
+                } else if origin == "Library"
+                    && dest == "Library"
+                    && p.contains_key("RememberChanged")
+                    && p.contains_key("ChangeType")
+                {
+                    // Cultivate pattern: find N cards, then put remembered ones onto the battlefield
+                    // and the rest into the hand. Translated as two searches of the same filter.
+                    let filter = valid(p.get("ChangeType")?)?;
+                    let n: u32 = p
+                        .get("ChangeNum")
+                        .map(|s| s.parse().ok())
+                        .unwrap_or(Some(1))?;
+                    let mut sub = p.get("SubAbility").cloned();
+                    let mut placed = 0u32;
+                    let mut rest_to: Option<SearchDest> = None;
+                    let mut guard = 0;
+                    while let Some(name) = sub.clone() {
+                        guard += 1;
+                        if guard > 6 {
+                            break;
+                        }
+                        let sp = params(self.face.svars.get(&name)?);
+                        let api = sp.get("DB").map(|s| s.as_str()).unwrap_or("");
+                        if api == "Cleanup" {
+                            sub = sp.get("SubAbility").cloned();
+                            continue;
+                        }
+                        if api != "ChangeZone"
+                            || sp.get("Origin").map(|s| s.as_str()) != Some("Library")
+                            || !sp
+                                .get("ChangeType")
+                                .map(|s| s.contains("IsRemembered"))
+                                .unwrap_or(false)
+                        {
+                            fail("ChangeZone remembered library pattern");
+                            return None;
+                        }
+                        let k: Option<u32> = sp.get("ChangeNum").and_then(|s| s.parse().ok());
+                        let to = match sp.get("Destination").map(|s| s.as_str()) {
+                            Some("Battlefield") => SearchDest::Battlefield {
+                                tapped: sp.get("Tapped").map(|s| s == "True").unwrap_or(false),
+                            },
+                            Some("Hand") => SearchDest::Hand,
+                            _ => {
+                                fail("ChangeZone remembered library pattern");
+                                return None;
+                            }
+                        };
+                        match k {
+                            Some(k) if placed + k < n => {
+                                out.push(Effect::Search {
+                                    filter: filter.clone(),
+                                    n: k,
+                                    to,
+                                    who: PlayerRef::You,
+                                });
+                                placed += k;
+                            }
+                            _ => rest_to = Some(to),
+                        }
+                        sub = sp.get("SubAbility").cloned();
+                    }
+                    let Some(rest) = rest_to else {
+                        fail("ChangeZone remembered library pattern");
+                        return None;
+                    };
+                    if n > placed {
+                        out.push(Effect::Search {
+                            filter,
+                            n: n - placed,
+                            to: rest,
+                            who: PlayerRef::You,
+                        });
+                    }
+                    self.notes.push(
+                        "the found cards are split by two searches with the same filter".into(),
+                    );
+                    return Some(out);
                 } else if origin == "Library" && p.contains_key("ChangeType") {
                     let filter = valid(p.get("ChangeType")?)?;
                     let n: u32 = p
@@ -935,6 +1050,24 @@ impl<'a> Tx<'a> {
                     out.push(Effect::PutLandFromHand {
                         tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false),
                     });
+                } else if !p.contains_key("ValidTgts")
+                    && !p.contains_key("ChangeType")
+                    && p.contains_key("Defined")
+                {
+                    // Move a defined object: "return it to the battlefield", "exile CARDNAME".
+                    let what = self.obj(&p, None)?;
+                    match dest {
+                        "Battlefield" => out.push(Effect::ReturnToBattlefield {
+                            what,
+                            tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false),
+                        }),
+                        "Exile" => out.push(Effect::Exile { what }),
+                        "Hand" => out.push(Effect::Bounce { what }),
+                        d => {
+                            fail(format!("ChangeZone defined to {d}"));
+                            return None;
+                        }
+                    }
                 } else {
                     return None;
                 }
@@ -1115,9 +1248,12 @@ impl<'a> Tx<'a> {
         if p.get("OptionalDecider")
             .map(|s| s == "You")
             .unwrap_or(false)
+            || p.get("Optional").map(|s| s == "True").unwrap_or(false)
         {
             out = vec![Effect::May { effects: out }];
         }
+        // Objects moved by this effect are "remembered" for the next effect in the chain.
+        self.remembered = p.contains_key("RememberChanged") || p.contains_key("RememberTargets");
         if let Some(sub) = p.get("SubAbility") {
             let body = self.face.svars.get(sub)?.clone();
             out.extend(self.effects(&body, depth + 1)?);
@@ -1244,12 +1380,63 @@ pub fn token_from_script(text: &str) -> Option<TokenSpec> {
     })
 }
 
+/// Split a Forge cost into parts; spaces inside `<...>` belong to the part.
+fn cost_parts(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut depth = 0;
+    for ch in s.chars() {
+        match ch {
+            '<' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            '>' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            ' ' if depth == 0 => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 fn cost_def(s: &str) -> Option<CostDef> {
     let mut c = CostDef::default();
     let mut mana = vec![];
-    for t in s.split_whitespace() {
+    let parts = cost_parts(s);
+    for t in parts.iter().map(|x| x.as_str()) {
         if t == "T" {
             c.tap = true;
+        } else if t == "Q" {
+            c.untap_self = true;
+        } else if t.starts_with("ExileFromGrave<1/CARDNAME") || t.starts_with("Exile<1/CARDNAME") {
+            c.exile_self = true;
+        } else if let Some(x) = t
+            .strip_prefix("ExileFromGrave<")
+            .and_then(|x| x.strip_suffix('>'))
+        {
+            let mut it = x.split('/');
+            let n: u32 = it.next()?.parse().ok()?;
+            let ty = it.next()?;
+            c.exile_from_graveyard = Some((n, valid(ty)?));
+        } else if let Some(x) = t
+            .strip_prefix("SubCounter<")
+            .and_then(|x| x.strip_suffix('>'))
+            .filter(|x| !x.ends_with("/LOYALTY") && !x.ends_with("/P1P1"))
+        {
+            let mut it = x.split('/');
+            let n: u32 = it.next()?.parse().ok()?;
+            let kind = it.next()?;
+            c.remove_counters = Some((kind.to_string(), n));
         } else if t.starts_with("Sac<1/CARDNAME") {
             c.sacrifice_self = true;
         } else if t.starts_with("Discard<1/CARDNAME") {
@@ -1400,7 +1587,28 @@ fn mana_ability(
             return None;
         }
     }
-    let amount: u32 = p.get("Amount").map(|s| s.parse().ok()).unwrap_or(Some(1))?;
+    let mut scale = None;
+    let amount: u32 = match p.get("Amount") {
+        None => 1,
+        Some(a) => match a.parse() {
+            Ok(n) => n,
+            Err(_) => {
+                let sv = face.svars.get(a)?;
+                if let Some(v) = sv.strip_prefix("Count$Valid ") {
+                    scale = Some(crate::behavior::ManaScale::Count(valid(v)?));
+                } else if let Some(k) = sv.strip_prefix("Count$CardCounters.") {
+                    scale = Some(crate::behavior::ManaScale::CountersOnSelf(k.to_string()));
+                } else {
+                    fail(format!(
+                        "mana amount {}",
+                        sv.split([' ', '.']).next().unwrap_or(sv)
+                    ));
+                    return None;
+                }
+                1
+            }
+        },
+    };
     let produced = p.get("Produced")?;
     let colors = ManaTypeSet::of(&ManaType::COLORS);
     let prod = if produced == "Any" {
@@ -1444,12 +1652,21 @@ fn mana_ability(
             tap_others: c.tap_others,
             input_generic: input,
             condition: cond,
+            scale,
         },
         note,
     ))
 }
 
-fn keyword_line(v: &str, fd: &mut FaceDef) -> Option<LineStatus> {
+fn face_svar_is_xpaid(svars: &BTreeMap<String, String>, k: &str) -> bool {
+    svars.get(k).map(|v| v == "Count$xPaid").unwrap_or(false)
+}
+
+fn keyword_line(
+    v: &str,
+    fd: &mut FaceDef,
+    fd_svars: &BTreeMap<String, String>,
+) -> Option<LineStatus> {
     if let Some(k) = Keyword::parse(v) {
         fd.keywords.insert(k);
         return Some(LineStatus::Implemented);
@@ -1532,13 +1749,30 @@ fn keyword_line(v: &str, fd: &mut FaceDef) -> Option<LineStatus> {
             });
         }
         "etbCounter" => {
+            // etbCounter:TYPE:AMOUNT[:condition:description]
             let mut it = arg.split(':');
-            if it.next()? != "P1P1" {
-                return None;
+            let kind = it.next()?.to_string();
+            let amt = it.next().unwrap_or("1");
+            if let Some(cond) = it.next() {
+                if !cond.trim().is_empty() && cond.trim() != "no Condition" {
+                    fail(format!("etbCounter condition {cond}"));
+                    return None;
+                }
             }
-            fd.etb_plus_counters += it.next()?.parse::<i32>().ok()?;
-            if it.next().is_some() {
-                return None;
+            let (n, x) = match amt {
+                "X" if face_svar_is_xpaid(fd_svars, "X") => (0, true),
+                _ => match amt.parse::<i32>() {
+                    Ok(n) => (n, false),
+                    Err(_) => {
+                        fail(format!("etbCounter amount {amt}"));
+                        return None;
+                    }
+                },
+            };
+            if kind == "P1P1" && !x {
+                fd.etb_plus_counters += n;
+            } else {
+                fd.etb_counters.push((kind, n, x));
             }
         }
         "Enchant" => {
@@ -2097,6 +2331,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.cost_reductions.clear();
     fd.pump_per = None;
     fd.etb_plus_counters = 0;
+    fd.etb_counters.clear();
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();
@@ -2118,9 +2353,10 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             multi: 0,
             multi_min: 0,
             approx: false,
+            remembered: false,
         };
         let status: Option<LineStatus> = match k.as_str() {
-            "K" => keyword_line(v, &mut fd),
+            "K" => keyword_line(v, &mut fd, &ff.svars),
             "R" => replacement_line(&p, ff, &mut fd),
             "S" => static_line(&p, ff, &mut fd).map(|_| LineStatus::Implemented),
             "T" => (|| {
@@ -2270,6 +2506,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 multi: 0,
                                 multi_min: 0,
                                 approx: false,
+                                remembered: false,
                             };
                             let e = t2.effects(ff.svars.get(c)?, 0)?;
                             single.push((t2.targets, e));
@@ -2336,11 +2573,19 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 let zone = match p.get("ActivationZone").map(|s| s.as_str()) {
                     None => AbilityZone::Battlefield,
                     Some("Hand") => AbilityZone::Hand,
+                    Some("Graveyard") => AbilityZone::Graveyard,
                     Some(z) => {
                         fail(format!("activation zone {z}"));
                         return None;
                     }
                 };
+                let mut cost = cost;
+                if let Some(l) = p.get("ActivationLimit") {
+                    cost.per_turn_limit = Some(l.parse().ok().or_else(|| {
+                        fail("ActivationLimit (variable)");
+                        None
+                    })?);
+                }
                 let effs = tx.effects(v, 0)?;
                 let approx = cost.sacrifice_other.is_some() || cost.discard_cards > 0;
                 let sorcery = p.get("SorcerySpeed").map(|s| s == "True").unwrap_or(false)

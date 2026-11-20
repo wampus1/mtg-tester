@@ -155,6 +155,7 @@ impl GameState {
                 cast_from: None,
                 mode: 0,
                 loyalty_turn: 0,
+                ability_uses: vec![],
                 alt: 0,
             },
         );

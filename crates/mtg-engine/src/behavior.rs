@@ -45,10 +45,42 @@ pub enum Keyword {
     DoesntUntap,
     Changeling,
     CantBlock,
+    Fear,
+    Intimidate,
+    Shadow,
+    Horsemanship,
+    Skulk,
+    Swampwalk,
+    Islandwalk,
+    Forestwalk,
+    Mountainwalk,
+    Plainswalk,
+    Exalted,
+    ProtectionFromWhite,
+    ProtectionFromBlue,
+    ProtectionFromBlack,
+    ProtectionFromRed,
+    ProtectionFromGreen,
 }
 
 impl Keyword {
-    pub const ALL: [Keyword; 21] = [
+    /// Protection keyword for a color.
+    pub fn protection_from(c: mtg_cards::Color) -> Keyword {
+        match c {
+            mtg_cards::Color::W => Keyword::ProtectionFromWhite,
+            mtg_cards::Color::U => Keyword::ProtectionFromBlue,
+            mtg_cards::Color::B => Keyword::ProtectionFromBlack,
+            mtg_cards::Color::R => Keyword::ProtectionFromRed,
+            mtg_cards::Color::G => Keyword::ProtectionFromGreen,
+        }
+    }
+    /// Is an object with keywords `kw` protected from a source with colors `c`?
+    pub fn protected_from(kw: KeywordSet, c: mtg_cards::Colors) -> bool {
+        mtg_cards::Color::ALL
+            .iter()
+            .any(|col| c.contains(*col) && kw.has(Keyword::protection_from(*col)))
+    }
+    pub const ALL: [Keyword; 37] = [
         Keyword::Flying,
         Keyword::Reach,
         Keyword::FirstStrike,
@@ -70,6 +102,22 @@ impl Keyword {
         Keyword::DoesntUntap,
         Keyword::Changeling,
         Keyword::CantBlock,
+        Keyword::Fear,
+        Keyword::Intimidate,
+        Keyword::Shadow,
+        Keyword::Horsemanship,
+        Keyword::Skulk,
+        Keyword::Swampwalk,
+        Keyword::Islandwalk,
+        Keyword::Forestwalk,
+        Keyword::Mountainwalk,
+        Keyword::Plainswalk,
+        Keyword::Exalted,
+        Keyword::ProtectionFromWhite,
+        Keyword::ProtectionFromBlue,
+        Keyword::ProtectionFromBlack,
+        Keyword::ProtectionFromRed,
+        Keyword::ProtectionFromGreen,
     ];
     pub fn parse(s: &str) -> Option<Keyword> {
         Some(match s.trim().to_ascii_lowercase().as_str() {
@@ -91,19 +139,35 @@ impl Keyword {
             "infect" => Keyword::Infect,
             "wither" => Keyword::Wither,
             "changeling" => Keyword::Changeling,
+            "fear" => Keyword::Fear,
+            "intimidate" => Keyword::Intimidate,
+            "shadow" => Keyword::Shadow,
+            "horsemanship" => Keyword::Horsemanship,
+            "skulk" => Keyword::Skulk,
+            "swampwalk" | "landwalk:swamp" => Keyword::Swampwalk,
+            "islandwalk" | "landwalk:island" => Keyword::Islandwalk,
+            "forestwalk" | "landwalk:forest" => Keyword::Forestwalk,
+            "mountainwalk" | "landwalk:mountain" => Keyword::Mountainwalk,
+            "plainswalk" | "landwalk:plains" => Keyword::Plainswalk,
+            "exalted" => Keyword::Exalted,
+            "protection from white" => Keyword::ProtectionFromWhite,
+            "protection from blue" => Keyword::ProtectionFromBlue,
+            "protection from black" => Keyword::ProtectionFromBlack,
+            "protection from red" => Keyword::ProtectionFromRed,
+            "protection from green" => Keyword::ProtectionFromGreen,
             _ => return None,
         })
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub struct KeywordSet(pub u32);
+pub struct KeywordSet(pub u64);
 impl KeywordSet {
     pub fn has(self, k: Keyword) -> bool {
-        self.0 & (1 << k as u32) != 0
+        self.0 & (1u64 << k as u32) != 0
     }
     pub fn insert(&mut self, k: Keyword) {
-        self.0 |= 1 << k as u32;
+        self.0 |= 1u64 << k as u32;
     }
     pub fn union(self, o: KeywordSet) -> KeywordSet {
         KeywordSet(self.0 | o.0)
@@ -144,6 +208,30 @@ pub struct ManaAbilityDef {
     /// The ability can be activated only while this holds (metalcraft, "if you control 5+ lands").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<crate::script::Condition>,
+    /// The production is multiplied by a count ("Add {G} for each Elf you control").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<ManaScale>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ManaScale {
+    /// Number of permanents matching the selector.
+    Count(crate::script::Selector),
+    /// Number of counters of this kind on the source.
+    CountersOnSelf(String),
+}
+
+impl ManaProd {
+    /// The production repeated `n` times (one unit becomes n units).
+    pub fn scaled(&self, n: u32) -> ManaProd {
+        match self {
+            ManaProd::Fixed(v) => ManaProd::Fixed((0..n).flat_map(|_| v.iter().copied()).collect()),
+            ManaProd::OneOf(_) => ManaProd::AnyOneColor(n),
+            ManaProd::AnyOneColor(k) => ManaProd::AnyOneColor(k * n),
+            ManaProd::AnyCombination(k) => ManaProd::AnyCombination(k * n),
+            ManaProd::CommanderIdentity => ManaProd::AnyOneColor(n),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -239,6 +327,9 @@ pub struct FaceDef {
     pub pump_per: Option<crate::script::Selector>,
     #[serde(default)]
     pub etb_plus_counters: i32,
+    /// Other counters the permanent enters with: (counter name, fixed amount, plus X paid).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub etb_counters: Vec<(String, i32, bool)>,
     #[serde(default)]
     pub must_attack: bool,
     /// Flashback cost: may be cast from the graveyard for this cost, then exiled.
@@ -456,6 +547,7 @@ pub(crate) fn parse_line_v0(line: &str) -> Option<Vec<Parsed>> {
                 tap_others: None,
                 input_generic: 0,
                 condition: None,
+                scale: None,
             },
             note,
         )]);
@@ -610,6 +702,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         cda_power_only: false,
         pump_per: None,
         etb_plus_counters: 0,
+        etb_counters: vec![],
         must_attack: false,
         flashback: None,
         alt_costs: vec![],
@@ -657,6 +750,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
                 tap_others: None,
                 input_generic: 0,
                 condition: None,
+                scale: None,
             });
         }
     }

@@ -1288,6 +1288,7 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
                         tap_others: cost.tap_others.clone(),
                         input_generic: input,
                         condition: None,
+                        scale: None,
                     },
                     None,
                 )]);
