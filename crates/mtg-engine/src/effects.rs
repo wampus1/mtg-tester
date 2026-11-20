@@ -22,6 +22,9 @@ impl GameState {
 
     /// Does object `id` match selector `s`, from the point of view of player `me` and source `src`?
     pub fn matches(&self, s: &Selector, me: PlayerId, src: Option<ObjectId>, id: ObjectId) -> bool {
+        if !s.or.is_empty() {
+            return s.or.iter().any(|x| self.matches(x, me, src, id));
+        }
         let o = self.obj(id);
         let tl = self.types_of(id);
         if !s.any_type.is_empty() && !s.any_type.iter().any(|t| tl.has(*t)) {
@@ -65,6 +68,9 @@ impl GameState {
             return false;
         }
         if s.basic && !tl.has_super(mtg_cards::Supertype::Basic) {
+            return false;
+        }
+        if s.nonbasic && tl.has_super(mtg_cards::Supertype::Basic) {
             return false;
         }
         if let Some(t) = s.token {
@@ -197,6 +203,9 @@ impl GameState {
         src: Option<ObjectId>,
         id: ObjectId,
     ) -> bool {
+        if !s.or.is_empty() {
+            return s.or.iter().any(|x| self.matches_base(x, me, src, id));
+        }
         let o = self.obj(id);
         let tl = &self.face_of(id).type_line;
         if !s.any_type.is_empty() && !s.any_type.iter().any(|t| tl.has(*t)) {
@@ -219,6 +228,9 @@ impl GameState {
             }
         }
         if s.basic && !tl.has_super(mtg_cards::Supertype::Basic) {
+            return false;
+        }
+        if s.nonbasic && tl.has_super(mtg_cards::Supertype::Basic) {
             return false;
         }
         if s.token.map(|t| o.is_token != t).unwrap_or(false)
@@ -492,6 +504,12 @@ impl GameState {
 
     /// A card (face) about to be cast matches a cost-reduction filter of `src`.
     fn matches_card_face(&self, s: &Selector, src: ObjectId, card: ObjectId, face: u8) -> bool {
+        if !s.or.is_empty() {
+            return s
+                .or
+                .iter()
+                .any(|x| self.matches_card_face(x, src, card, face));
+        }
         let f = &self.def_of(card).faces[face as usize];
         let tl = &f.type_line;
         if !((s.any_type.is_empty() || s.any_type.iter().any(|t| tl.has(*t)))

@@ -214,6 +214,7 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "Other",
                         "StrictlyOther",
                         "Basic",
+                        "nonBasic",
                         "token",
                         "nonToken",
                         "untapped",
@@ -233,6 +234,18 @@ pub fn valid(expr: &str) -> Option<Selector> {
 }
 
 fn valid_inner(expr: &str) -> Option<Selector> {
+    // Alternatives with different properties ("Artifact.OppCtrl,Land.nonBasic+OppCtrl").
+    let props: Vec<&str> = expr
+        .split(',')
+        .map(|a| a.split_once('.').map(|(_, p)| p).unwrap_or(""))
+        .collect();
+    if props.iter().any(|p| *p != props[0]) {
+        let or: Option<Vec<Selector>> = expr.split(',').map(valid_inner).collect();
+        return Some(Selector {
+            or: or?,
+            ..Default::default()
+        });
+    }
     let mut sel = Selector::default();
     let mut props_seen: Option<String> = None;
     for alt in expr.split(',') {
@@ -277,6 +290,7 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "IsCommander" => sel.commander = Some(true),
             "Other" | "StrictlyOther" => sel.other = true,
             "Basic" => sel.basic = true,
+            "nonBasic" => sel.nonbasic = true,
             "token" => sel.token = Some(true),
             "nonToken" => sel.token = Some(false),
             "untapped" => sel.tapped = Some(false),
@@ -3324,7 +3338,9 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                     "Graveyard",
                     "Card.Self" | "Card.Self+Creature" | "Creature.Self",
                 ) => TriggerEvent::DiesSelf,
-                ("Battlefield", "Graveyard", v) => TriggerEvent::Dies(valid(v)?),
+                ("Battlefield", "Graveyard", v) => {
+                    TriggerEvent::Dies(valid(v).filter(|s| s.or.is_empty())?)
+                }
                 (_, "Battlefield", v) => {
                     let s = valid(v)?;
                     if s.any_type == vec![CardType::Land]
@@ -3353,7 +3369,9 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                 p.get("Destination")?.as_str(),
             ) {
                 (_, "Battlefield") => TriggerEvent::Enters(valid(vcs)?),
-                ("Battlefield", "Graveyard") => TriggerEvent::Dies(valid(vcs)?),
+                ("Battlefield", "Graveyard") => {
+                    TriggerEvent::Dies(valid(vcs).filter(|s| s.or.is_empty())?)
+                }
                 (o, d) => {
                     fail(format!("trigger ChangesZoneAll {o}->{d}"));
                     return None;
@@ -4589,7 +4607,36 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     let is_spell = fd.type_line.has(CardType::Instant) || fd.type_line.has(CardType::Sorcery);
     for (li, (k, v)) in ff.lines.iter().enumerate() {
         let _ = take_fail();
-        let p = params(v);
+        let mut p = params(v);
+        // "This ability costs {1} less for each ...": the full cost is paid (conservative).
+        let reduce_ignored = k == "A" && p.contains_key("AB") && p.remove("ReduceCost").is_some();
+        let stripped: String;
+        let bf_zone = k == "S"
+            && p.get("EffectZone")
+                .map(|z| z == "Battlefield")
+                .unwrap_or(false);
+        let v = if reduce_ignored || bf_zone {
+            stripped = v
+                .split('|')
+                .filter(|part| {
+                    let t = part.trim_start();
+                    !(t.starts_with("ReduceCost$")
+                        || (k == "S" && t.starts_with("EffectZone$ Battlefield")))
+                })
+                .collect::<Vec<_>>()
+                .join("|");
+            &stripped
+        } else {
+            v
+        };
+        // "Works on the battlefield" is the default for static abilities.
+        if k == "S"
+            && p.get("EffectZone")
+                .map(|z| z == "Battlefield")
+                .unwrap_or(false)
+        {
+            p.remove("EffectZone");
+        }
         let mut tx = Tx {
             face: ff,
             targets: vec![],
@@ -5067,6 +5114,10 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             })(),
             _ => None,
         };
+        if reduce_ignored {
+            tx.notes
+                .push("the ability's cost reduction is ignored (the full cost is paid)".into());
+        }
         let status = match status {
             Some(LineStatus::Implemented) if tx.approx || !tx.notes.is_empty() => {
                 Some(LineStatus::Approximated(tx.notes.join("; ")))

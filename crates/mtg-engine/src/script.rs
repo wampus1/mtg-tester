@@ -79,6 +79,13 @@ pub struct Selector {
     /// Counter comparisons: (counter name, comparison, number).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<(String, Cmp, i32)>,
+    /// Not basic ("nonbasic land").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nonbasic: bool,
+    /// Alternatives with different properties: matches if any of them matches (the other
+    /// fields are then unused).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub or: Vec<Selector>,
 }
 
 fn is_zero(x: &u8) -> bool {
