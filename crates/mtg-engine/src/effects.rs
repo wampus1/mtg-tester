@@ -575,7 +575,13 @@ impl GameState {
         event_player: Option<PlayerId>,
     ) {
         if let Some(c) = &self.defs[def as usize].faces[face as usize].triggers[index].condition {
-            if !self.condition_holds(c, controller, self.try_obj(source).map(|_| source)) {
+            let who = match c {
+                crate::script::Condition::CasterSpellCount { .. } => {
+                    event_player.unwrap_or(controller)
+                }
+                _ => controller,
+            };
+            if !self.condition_holds(c, who, self.try_obj(source).map(|_| source)) {
                 return;
             }
         }
@@ -1174,9 +1180,16 @@ impl GameState {
         bound: Option<PlayerId>,
     ) -> Vec<PlayerId> {
         if let Some(p) = bound {
-            return vec![p];
+            // A bound player stands for the expanded "each player/opponent" or the loop player.
+            if matches!(
+                who,
+                PlayerRef::EachOpponent | PlayerRef::EachPlayer | PlayerRef::Iterated
+            ) {
+                return vec![p];
+            }
         }
         match who {
+            PlayerRef::Iterated => vec![],
             PlayerRef::You => vec![r.controller],
             PlayerRef::EachOpponent => self.opponents(r.controller),
             PlayerRef::EachPlayer => self
@@ -1760,6 +1773,14 @@ impl GameState {
                     }
                     if to == "library" {
                         self.shuffle_library(p);
+                    }
+                }
+            }
+            Effect::ForEachPlayer { who, effects } => {
+                let ps = self.players_of(&who, r, None);
+                for p in ps.into_iter().rev() {
+                    for e in effects.iter().rev() {
+                        r.queue.push((e.clone(), Some(p)));
                     }
                 }
             }

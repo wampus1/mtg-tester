@@ -208,6 +208,8 @@ pub enum PlayerRef {
     Target(u8),
     /// The player who caused the trigger ("that player").
     EventPlayer,
+    /// The current player of a "for each player" loop.
+    Iterated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,6 +270,12 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// For each of these players (in turn order), do the effects with that player as
+    /// `PlayerRef::Iterated`.
+    ForEachPlayer {
+        who: PlayerRef,
+        effects: Vec<Effect>,
+    },
     /// Move up to N cards matching the filter from your `zone` ("hand" | "graveyard") to `to`;
     /// the cards are chosen by a fixed rule (highest mana value first).
     MoveChosen {
@@ -613,6 +621,13 @@ pub enum TriggerEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Condition {
+    /// The casting player (the trigger's "that player", else the controller) has cast this many
+    /// spells this turn ("your second spell each turn"). Checked when the trigger event happens.
+    CasterSpellCount {
+        min: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u32>,
+    },
     /// The number of the given objects (remembered, targeted, this) matching the filter is
     /// within [min, max]. Only meaningful during a resolution.
     DefinedMatches {
@@ -914,6 +929,10 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        ForEachPlayer { who, effects } => format!(
+            "for each of {who:?}: {}",
+            effects.iter().map(describe).collect::<Vec<_>>().join(", ")
+        ),
         MoveChosen { zone, n, to, .. } => {
             format!("put {n} chosen card(s) from your {zone} to {to:?}")
         }
@@ -1061,7 +1080,9 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 remember: Some(what),
                 ..
             } => obj(what, k),
-            May { effects } | If { effects, .. } => offset_targets(effects, k),
+            May { effects } | If { effects, .. } | ForEachPlayer { effects, .. } => {
+                offset_targets(effects, k)
+            }
             Fight { a, b } => {
                 obj(a, k);
                 obj(b, k);

@@ -1653,7 +1653,9 @@ impl GameState {
                             t.targets = mt;
                             t.effects = me;
                         }
-                        if let Some(c) = &t.condition {
+                        if let Some(c) = t.condition.as_ref().filter(|c| {
+                            !matches!(c, crate::script::Condition::CasterSpellCount { .. })
+                        }) {
                             let src = self.try_obj(ab.source).map(|_| ab.source);
                             if !self.condition_holds(c, ab.controller, src) {
                                 return; // intervening "if" no longer true: does nothing

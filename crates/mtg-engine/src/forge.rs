@@ -148,6 +148,8 @@ struct Tx<'a> {
     approx: bool,
     /// The previous effect remembered the objects it moved ("Defined$ Remembered" refers to them).
     remembered: bool,
+    /// Inside a "for each player" loop: "Remembered" players are the loop player.
+    iter_player: bool,
 }
 
 fn known_or_fail(p: &BTreeMap<String, String>, allowed: &[&str]) -> Option<()> {
@@ -575,14 +577,15 @@ impl<'a> Tx<'a> {
         Some(
             match p.get("Defined").map(|s| s.as_str()).unwrap_or("You") {
                 "You" => PlayerRef::You,
-                "Player.Opponent" | "Opponent" => PlayerRef::EachOpponent,
+                "Player.Opponent" | "Opponent" | "Player.Other" => PlayerRef::EachOpponent,
                 "Player" => PlayerRef::EachPlayer,
-                "TargetedPlayer" | "TargetedController" | "Targeted" => {
+                "TargetedPlayer" | "TargetedController" | "Targeted" | "ParentTarget" => {
                     PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
                 }
                 "TriggeredPlayer" | "TriggeredActivator" | "TriggeredCardController" => {
                     PlayerRef::EventPlayer
                 }
+                "Remembered" | "Player.IsRemembered" if self.iter_player => PlayerRef::Iterated,
                 d => {
                     fail(format!("Defined player {d}"));
                     return None;
@@ -1125,6 +1128,7 @@ impl<'a> Tx<'a> {
                     multi_min: 0,
                     approx: false,
                     remembered: remember.is_some(),
+                    iter_player: false,
                 };
                 let effects = t2.effects(&body, depth + 1)?;
                 if !t2.targets.is_empty() {
@@ -1216,6 +1220,53 @@ impl<'a> Tx<'a> {
                     filter: valid(p.get("Valid").map(|s| s.as_str()).unwrap_or("Card"))?,
                     found_to: found_to.into(),
                     rest_to: rest_to.into(),
+                });
+            }
+            "ImmediateTrigger" => {
+                // Reflexive trigger ("when you do, ..."): its effects follow directly; its targets
+                // are chosen with the parent's (slightly earlier than the rules say).
+                allow!("Execute", "RememberObjects", "TriggerDescription");
+                if p.get("RememberObjects")
+                    .map(|r| !(r == "Remembered" && self.remembered) && r != "Targeted")
+                    .unwrap_or(false)
+                {
+                    fail("reflexive trigger remembers other objects");
+                    return None;
+                }
+                let body = self.face.svars.get(p.get("Execute")?)?.clone();
+                let had = self.targets.len();
+                out.extend(self.effects(&body, depth + 1)?);
+                if self.targets.len() > had {
+                    self.notes.push(
+                        "a reflexive trigger's targets are chosen with the parent ability".into(),
+                    );
+                }
+            }
+            "RepeatEach" if p.contains_key("RepeatPlayers") => {
+                allow!(
+                    "RepeatPlayers",
+                    "RepeatSubAbility",
+                    "StartingWith",
+                    "ClearRememberedBeforeLoop",
+                    "ChangeZoneTable",
+                    "DamageMap"
+                );
+                let who = match p.get("RepeatPlayers")?.as_str() {
+                    "Player" => PlayerRef::EachPlayer,
+                    "Player.Opponent" | "Opponent" => PlayerRef::EachOpponent,
+                    o => {
+                        fail(format!("repeat for players {o}"));
+                        return None;
+                    }
+                };
+                let body = self.face.svars.get(p.get("RepeatSubAbility")?)?.clone();
+                let before = self.iter_player;
+                self.iter_player = true;
+                let effects = self.effects(&body, depth + 1);
+                self.iter_player = before;
+                out.push(Effect::ForEachPlayer {
+                    who,
+                    effects: effects?,
                 });
             }
             "TargetOnly" => {
@@ -2818,6 +2869,7 @@ fn keyword_line(
                     multi_min: 0,
                     approx: false,
                     remembered: false,
+                    iter_player: false,
                 };
                 let effects = tx.effects(body, 0)?;
                 if !tx.notes.is_empty() || tx.approx {
@@ -3698,6 +3750,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             multi_min: 0,
             approx: false,
             remembered: false,
+            iter_player: false,
         };
         let status: Option<LineStatus> = match k.as_str() {
             "K" => keyword_line(v, &mut fd, &ff.svars),
@@ -3714,6 +3767,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "Execute",
                         "ValidActivatingPlayer",
                         "Number",
+                        "ActivatorThisTurnCast",
                         "ValidCards",
                         "ActivationLimit",
                         "ValidSource",
@@ -3729,6 +3783,29 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     ],
                 )?;
                 let mut cond = condition(&p, ff)?;
+                if let Some(c) = p.get("ActivatorThisTurnCast") {
+                    if cond.is_some()
+                        || !matches!(
+                            p.get("Mode").map(|s| s.as_str()),
+                            Some("SpellCast") | Some("SpellCastOrCopy")
+                        )
+                    {
+                        fail("ActivatorThisTurnCast with another condition");
+                        return None;
+                    }
+                    let (op, n) = c.split_at(2);
+                    let n: u32 = n.parse().ok()?;
+                    let (min, max) = match op {
+                        "EQ" => (n, Some(n)),
+                        "GE" => (n, None),
+                        "LE" => (0, Some(n)),
+                        _ => {
+                            fail("ActivatorThisTurnCast compare");
+                            return None;
+                        }
+                    };
+                    cond = Some(Condition::CasterSpellCount { min, max });
+                }
                 // "When this enters, if it was kicked": the kicked status becomes a condition.
                 let mut p = p.clone();
                 if let Some(vc) = p.get("ValidCard").cloned() {
@@ -3777,6 +3854,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             multi_min: 0,
                             approx: false,
                             remembered: false,
+                            iter_player: false,
                         };
                         let e = t2.effects(ff.svars.get(c.trim())?, 0)?;
                         tx.notes.extend(t2.notes);
@@ -3908,6 +3986,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 multi_min: 0,
                                 approx: false,
                                 remembered: false,
+                                iter_player: false,
                             };
                             let e = t2.effects(ff.svars.get(c)?, 0)?;
                             single.push((t2.targets, e));
@@ -4041,6 +4120,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             multi_min: 0,
                             approx: false,
                             remembered: false,
+                            iter_player: false,
                         };
                         let body = ff.svars.get(c)?;
                         let e = t2.effects(body, 0)?;
