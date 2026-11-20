@@ -1,8 +1,8 @@
 {
- "version": "play-knowledge-1",
+ "version": "play-knowledge-2",
  "rules": [
   {
-   "id": "ramp-turns-1-3",
+   "id": "ramp-early-game",
    "applies": [
     "cast"
    ],
@@ -15,9 +15,9 @@
    ],
    "none": [],
    "when": {
-    "turn": [
-     null,
-     3
+    "phase": [
+     0,
+     0
     ]
    },
    "board": {},
@@ -25,7 +25,7 @@
    "why": "Mana development is worth most in the first turns."
   },
   {
-   "id": "ramp-turns-4-5",
+   "id": "ramp-mid-game",
    "applies": [
     "cast"
    ],
@@ -38,14 +38,14 @@
    ],
    "none": [],
    "when": {
-    "turn": [
-     4,
-     5
+    "phase": [
+     1,
+     1
     ]
    },
    "board": {},
-   "score": 3,
-   "why": "Ramp still accelerates the mid game."
+   "score": 2,
+   "why": "Ramp still accelerates the mid game, less than early."
   },
   {
    "id": "ramp-late",
@@ -61,9 +61,9 @@
    ],
    "none": [],
    "when": {
-    "turn": [
-     8,
-     null
+    "phase": [
+     2,
+     2
     ]
    },
    "board": {
@@ -182,9 +182,9 @@
    "any": [],
    "none": [],
    "when": {
-    "turn": [
-     null,
-     5
+    "phase": [
+     0,
+     1
     ]
    },
    "board": {},
@@ -260,9 +260,9 @@
    "any": [],
    "none": [],
    "when": {
-    "turn": [
-     null,
-     6
+    "phase": [
+     0,
+     1
     ]
    },
    "board": {},
@@ -415,7 +415,11 @@
    "when": {
     "turn": [
      2,
-     6
+     null
+    ],
+    "phase": [
+     0,
+     1
     ]
    },
    "board": {},
@@ -509,9 +513,9 @@
    "any": [],
    "none": [],
    "when": {
-    "turn": [
-     5,
-     null
+    "phase": [
+     1,
+     2
     ]
    },
    "board": {},
@@ -536,9 +540,9 @@
     "token_maker"
    ],
    "when": {
-    "turn": [
-     8,
-     null
+    "phase": [
+     2,
+     2
     ]
    },
    "board": {},
@@ -631,9 +635,9 @@
    "any": [],
    "none": [],
    "when": {
-    "turn": [
-     null,
-     7
+    "phase": [
+     0,
+     1
     ]
    },
    "board": {},
@@ -1103,9 +1107,9 @@
    "any": [],
    "none": [],
    "when": {
-    "turn": [
-     5,
-     null
+    "phase": [
+     1,
+     2
     ]
    },
    "board": {},
@@ -1699,9 +1703,9 @@
    "any": [],
    "none": [],
    "when": {
-    "turn": [
-     null,
-     4
+    "phase": [
+     0,
+     0
     ]
    },
    "board": {},
@@ -1725,9 +1729,9 @@
     "protection"
    ],
    "when": {
-    "turn": [
-     9,
-     null
+    "phase": [
+     2,
+     2
     ]
    },
    "board": {},
@@ -1896,9 +1900,9 @@
    "any": [],
    "none": [],
    "when": {
-    "turn": [
-     6,
-     null
+    "phase": [
+     1,
+     2
     ]
    },
    "board": {},
@@ -1917,9 +1921,9 @@
    "any": [],
    "none": [],
    "when": {
-    "turn": [
-     null,
-     6
+    "phase": [
+     0,
+     1
     ]
    },
    "board": {},
@@ -2005,6 +2009,986 @@
    "board": {},
    "score": -1,
    "why": "Utility lands with abilities: play later when the basics are already out."
+  },
+  {
+   "id": "early-cheap-development",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "cheap"
+   ],
+   "any": [
+    "type:creature",
+    "type:artifact",
+    "type:enchantment"
+   ],
+   "none": [],
+   "when": {
+    "phase": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 1.5,
+   "why": "Early: cheap permanents build the board while mana is scarce."
+  },
+  {
+   "id": "early-tutor-wait",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "tutor"
+   ],
+   "any": [],
+   "none": [
+    "land_tutor"
+   ],
+   "when": {
+    "phase": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -2,
+   "why": "Early: tutors are better once the mana can cast what they find."
+  },
+  {
+   "id": "early-removal-wait",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "removal"
+   ],
+   "any": [],
+   "none": [
+    "sweeper"
+   ],
+   "when": {
+    "phase": [
+     0,
+     0
+    ],
+    "opp_power_max": [
+     null,
+     3
+    ]
+   },
+   "board": {},
+   "score": -1.5,
+   "why": "Early: save removal for a threat worth answering."
+  },
+  {
+   "id": "early-sweeper-wait",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "sweeper"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "Early: sweepers are rarely needed before opponents develop."
+  },
+  {
+   "id": "early-finisher-wait",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "win_con_candidate"
+   ],
+   "any": [],
+   "none": [
+    "engine",
+    "ramp"
+   ],
+   "when": {
+    "phase": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -2,
+   "why": "Early: finishers do little before the board is built."
+  },
+  {
+   "id": "early-engine",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "engine",
+    "cast_payoff",
+    "enters_payoff",
+    "landfall_payoff",
+    "tax_engine"
+   ],
+   "none": [],
+   "when": {
+    "phase": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Early: engines that land first generate the most value."
+  },
+  {
+   "id": "early-land-tutor",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "land_tutor"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Early: land searches fix colors and ramp."
+  },
+  {
+   "id": "mid-card-advantage",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     1,
+     1
+    ],
+    "hand": [
+     null,
+     4
+    ]
+   },
+   "board": {},
+   "score": 1.5,
+   "why": "Mid game: card advantage keeps threats flowing."
+  },
+  {
+   "id": "mid-removal-threat",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "removal"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     1,
+     2
+    ],
+    "opp_power_max": [
+     5,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Mid game: answer the biggest threat before it snowballs."
+  },
+  {
+   "id": "mid-protect-engine",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "protection"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     1,
+     2
+    ]
+   },
+   "board": {
+    "engine": [
+     1,
+     null
+    ]
+   },
+   "score": 1.5,
+   "why": "Mid game: protect engines that are already running."
+  },
+  {
+   "id": "mid-tutor-finisher",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "tutor"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     1,
+     2
+    ]
+   },
+   "board": {},
+   "score": 1.5,
+   "why": "Mid game: tutor for the piece that ends the game."
+  },
+  {
+   "id": "late-finisher",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "win_con_candidate",
+    "extra_combat",
+    "extra_turn"
+   ],
+   "none": [],
+   "when": {
+    "phase": [
+     2,
+     2
+    ]
+   },
+   "board": {},
+   "score": 4,
+   "why": "Late: finishers turn the board into a win."
+  },
+  {
+   "id": "late-anthem-wide",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "anthem"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     2,
+     2
+    ],
+    "my_creatures": [
+     3,
+     null
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Late: anthems on a wide board are often lethal."
+  },
+  {
+   "id": "late-haste-damage",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "haste",
+    "type:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     2,
+     2
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Late: haste damage arrives before opponents can answer."
+  },
+  {
+   "id": "late-evasion",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "evasion"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     2,
+     2
+    ]
+   },
+   "board": {},
+   "score": 1.5,
+   "why": "Late: evasive damage gets through stalled boards."
+  },
+  {
+   "id": "late-cheap-draw-dig",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw",
+    "cheap"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     2,
+     2
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Late: cheap draw digs for the last piece."
+  },
+  {
+   "id": "late-mana-dork-weak",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "mana_dork"
+   ],
+   "any": [],
+   "none": [
+    "engine",
+    "evasion"
+   ],
+   "when": {
+    "phase": [
+     2,
+     2
+    ]
+   },
+   "board": {},
+   "score": -3,
+   "why": "Late: a mana creature is a poor topdeck."
+  },
+  {
+   "id": "late-land-ramp-weak",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "land_ramp"
+   ],
+   "any": [],
+   "none": [
+    "draw",
+    "landfall_payoff"
+   ],
+   "when": {
+    "phase": [
+     2,
+     2
+    ]
+   },
+   "board": {
+    "landfall_payoff": [
+     null,
+     0
+    ]
+   },
+   "score": -3,
+   "why": "Late: putting a land into play rarely matters."
+  },
+  {
+   "id": "late-reanimation",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "reanimation"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     1,
+     2
+    ],
+    "my_graveyard": [
+     3,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Late: graveyards are full; reanimation brings back the best threat."
+  },
+  {
+   "id": "late-x-spell",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "x_spell"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "phase": [
+     2,
+     2
+    ],
+    "mana": [
+     7,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Late: X spells scale with the mana available."
+  },
+  {
+   "id": "closing-push-damage",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "haste",
+    "anthem",
+    "double_strike",
+    "evasion",
+    "extra_combat"
+   ],
+   "none": [],
+   "when": {
+    "closing": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 4,
+   "why": "Closing: my board kills within two turns; add damage now."
+  },
+  {
+   "id": "closing-remove-blocker",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "removal"
+   ],
+   "any": [],
+   "none": [
+    "sweeper"
+   ],
+   "when": {
+    "closing": [
+     1,
+     1
+    ],
+    "opp_creatures_max": [
+     1,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Closing: removing a blocker pushes lethal damage through."
+  },
+  {
+   "id": "closing-no-sweeper",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "sweeper"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "closing": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": -15,
+   "why": "Closing: a sweeper would destroy the winning board."
+  },
+  {
+   "id": "closing-no-slow-value",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "engine",
+    "ramp",
+    "cost_reducer"
+   ],
+   "none": [
+    "haste",
+    "evasion",
+    "anthem"
+   ],
+   "when": {
+    "closing": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": -2,
+   "why": "Closing: slow value engines matter less than damage now."
+  },
+  {
+   "id": "pressure-blockers",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "pressure": [
+     1,
+     1
+    ],
+    "my_turn": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Under pressure: bodies that block buy turns."
+  },
+  {
+   "id": "pressure-removal",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "removal",
+    "sweeper"
+   ],
+   "none": [],
+   "when": {
+    "pressure": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 4,
+   "why": "Under pressure: remove the creatures that are killing me."
+  },
+  {
+   "id": "pressure-lifegain",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "lifelink",
+    "lifegain",
+    "forge:has:lifegain"
+   ],
+   "none": [],
+   "when": {
+    "pressure": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Under pressure: life gain buys a turn."
+  },
+  {
+   "id": "pressure-greedy-ramp",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "ramp"
+   ],
+   "any": [],
+   "none": [
+    "type:creature"
+   ],
+   "when": {
+    "pressure": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": -3,
+   "why": "Under pressure: ramp that does not affect the board is too slow."
+  },
+  {
+   "id": "pressure-fog",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "fog",
+    "protection"
+   ],
+   "none": [],
+   "when": {
+    "pressure": [
+     1,
+     1
+    ],
+    "my_turn": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Under pressure: a fog or protection effect buys a full turn."
+  },
+  {
+   "id": "slow-clock-build",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "engine",
+    "draw",
+    "token_maker"
+   ],
+   "none": [],
+   "when": {
+    "my_clock": [
+     6,
+     null
+    ],
+    "phase": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 1.5,
+   "why": "No clock yet: build engines and card flow before committing threats."
+  },
+  {
+   "id": "fast-clock-add-threats",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_clock": [
+     3,
+     5
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "A short clock: more threats shorten it further."
+  },
+  {
+   "id": "board-empty-creatures",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     0,
+     0
+    ],
+    "turn": [
+     2,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "My board is empty: creatures come first."
+  },
+  {
+   "id": "board-wide-token-payoff",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "anthem",
+    "forge:hints:token"
+   ],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     5,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "A wide board: token payoffs and anthems multiply."
+  },
+  {
+   "id": "board-tall-protection",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "protection"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_power": [
+     6,
+     null
+    ],
+    "my_creatures": [
+     null,
+     2
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "One big threat: protection keeps it alive."
+  },
+  {
+   "id": "board-artifact-count",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:artifact"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "artifact_synergy": [
+     1,
+     null
+    ]
+   },
+   "score": 0.3,
+   "why": "Artifact count feeds artifact synergies.",
+   "per": "my_artifacts",
+   "per_cap": 10
+  },
+  {
+   "id": "board-graveyard-big",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "recursion",
+    "reanimation"
+   ],
+   "none": [],
+   "when": {
+    "my_graveyard": [
+     6,
+     null
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "A big graveyard feeds recursion and reanimation."
+  },
+  {
+   "id": "board-ahead-commit-less",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:creature"
+   ],
+   "any": [],
+   "none": [
+    "haste",
+    "evasion",
+    "engine"
+   ],
+   "when": {
+    "board_diff": [
+     10,
+     null
+    ],
+    "opponents_active": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": -1.5,
+   "why": "Far ahead on board: avoid overextending into sweepers."
+  },
+  {
+   "id": "board-behind-catch-up",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "removal",
+    "sweeper",
+    "token_maker"
+   ],
+   "none": [],
+   "when": {
+    "board_diff": [
+     null,
+     -5
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Behind on board: cards that affect the board now."
+  },
+  {
+   "id": "hand-empty-engine",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "engine",
+    "draw"
+   ],
+   "none": [],
+   "when": {
+    "hand": [
+     null,
+     1
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Empty hand: card-flow engines are the way back."
+  },
+  {
+   "id": "hand-many-lands",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "ramp"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "hand_lands": [
+     3,
+     null
+    ]
+   },
+   "board": {},
+   "score": -1,
+   "why": "Hand full of lands: card draw beats more mana."
+  },
+  {
+   "id": "library-low",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "mill",
+    "forge:has:mill",
+    "draw"
+   ],
+   "none": [],
+   "when": {
+    "library": [
+     null,
+     10
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "Library is low: avoid self-mill and extra draws."
+  },
+  {
+   "id": "life-high-pay-life",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "pay_life"
+   ],
+   "none": [],
+   "when": {
+    "life": [
+     30,
+     null
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Plenty of life: life payments are cheap."
+  },
+  {
+   "id": "life-low-pay-life",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "pay_life"
+   ],
+   "none": [],
+   "when": {
+    "life": [
+     null,
+     10
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "Low life: avoid paying life."
   }
  ]
 }

@@ -588,11 +588,31 @@ pub fn run() -> Result<()> {
                 }
                 eprintln!("{used}: {} done ({} tag/turn cells)", c.name, total.len());
             }
-            let kb = mtg_sim::learn::to_rules(&total, 40, 3.0);
+            let learned = mtg_sim::learn::to_rules(&total, 40, 3.0);
+            let kb = learned.kb;
             let path = out
                 .clone()
                 .unwrap_or_else(|| mtg_cards::data_dir().join("learned-tag-weights.json"));
             std::fs::write(&path, serde_json::to_string_pretty(&kb)?)?;
+            let ppath = path.with_file_name("learned-phase-weights.json");
+            std::fs::write(&ppath, serde_json::to_string_pretty(&learned.phase)?)?;
+            println!(
+                "{} per-phase tag values -> {}",
+                learned.phase.weights.len(),
+                ppath.display()
+            );
+            for (t, v) in learned
+                .phase
+                .weights
+                .iter()
+                .filter(|(_, v)| v.iter().any(|x| x.abs() >= 1.0))
+                .take(30)
+            {
+                println!(
+                    "  {t:<28} early {:+.2}  mid {:+.2}  late {:+.2}",
+                    v[0], v[1], v[2]
+                );
+            }
             std::fs::write(
                 path.with_extension("stats.json"),
                 serde_json::to_string(&total)?,

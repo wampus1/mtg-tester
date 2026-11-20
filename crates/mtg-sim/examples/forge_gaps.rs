@@ -9,6 +9,7 @@ fn main() {
     let idx = mtg_sim::scripts::ForgeIndex::load(std::path::Path::new(&a[2])).unwrap();
     let show = a.get(3).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
     let mut reasons: BTreeMap<String, (usize, f64, usize, Vec<String>)> = BTreeMap::new();
+    let mut hist: BTreeMap<usize, usize> = BTreeMap::new();
     for c in db
         .cards()
         .iter()
@@ -44,14 +45,22 @@ fn main() {
                 e.3.push(format!("{}: {raw}", c.name));
             }
         }
+        *hist.entry(distinct.len().min(6)).or_insert(0usize) += 1;
         if distinct.len() == 1 {
             reasons.get_mut(&distinct[0]).unwrap().2 += 1;
         }
     }
     let mut v: Vec<_> = reasons.into_iter().collect();
     v.sort_by(|a, b| b.1 .1.partial_cmp(&a.1 .1).unwrap());
+    println!(
+        "cards by number of distinct blocking reasons (0 = fully translated, 6 = 6+): {hist:?}"
+    );
     println!("lines  weight  sole-blocker-cards  reason");
-    for (k, (n, w, sole, ex)) in v.iter().take(60) {
+    let top: usize = std::env::var("TOP")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(60);
+    for (k, (n, w, sole, ex)) in v.iter().take(top) {
         println!("{n:>6} {w:>7.3} {sole:>6}  {k}");
         for e in ex {
             println!("          {e}");

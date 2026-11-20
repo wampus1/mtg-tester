@@ -115,6 +115,19 @@ const IGNORED: &[&str] = &[
     "AnnounceType",
     "ReplacementResult",
     "Mandatory",
+    "ValidTgtsDesc",
+    "ValidDescription",
+    "NoResolvingCheck",
+    "AINoRecursiveCheck",
+    "AIHintCheck",
+    "TgtPromptPlayer",
+    "ChoiceTitle",
+    "AILifeThreshold",
+    "AIPhase",
+    "AILogic2",
+    "TokenDesc",
+    "Image",
+    "SpellDescriptionNoun",
     "Planeswalker",
     "Ultimate",
     "AmountDesc",
@@ -259,6 +272,31 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "nonToken" => sel.token = Some(false),
             "untapped" => sel.tapped = Some(false),
             "tapped" => sel.tapped = Some(true),
+            "attacking" => sel.attacking = Some(true),
+            "blocking" => sel.blocking = Some(true),
+            "Legendary" => sel.legendary = Some(true),
+            "nonLegendary" => sel.legendary = Some(false),
+            "Colorless" => sel.colorless = Some(true),
+            "nonColorless" => sel.colorless = Some(false),
+            "MultiColor" | "Multicolor" => sel.multicolor = Some(true),
+            "nonMultiColor" | "MonoColor" => sel.multicolor = Some(false),
+            _ if color_prop(p).is_some() => {
+                let (c, neg) = color_prop(p).unwrap();
+                if neg {
+                    sel.colors_none |= c;
+                } else {
+                    sel.colors_any |= c;
+                }
+            }
+            _ if p.starts_with("with") && Keyword::parse(&kw_words(&p[4..])).is_some() => {
+                sel.keywords
+                    .push((Keyword::parse(&kw_words(&p[4..])).unwrap(), true));
+            }
+            _ if p.starts_with("without") && Keyword::parse(&kw_words(&p[7..])).is_some() => {
+                sel.keywords
+                    .push((Keyword::parse(&kw_words(&p[7..])).unwrap(), false));
+            }
+            _ if stat_prop(p).is_some() => sel.compare.push(stat_prop(p).unwrap()),
             _ => {
                 if let Some(t) = p.strip_prefix("non").and_then(|x| ctype(x).flatten()) {
                     sel.not_types.push(t);
@@ -273,6 +311,55 @@ fn valid_inner(expr: &str) -> Option<Selector> {
         }
     }
     Some(sel)
+}
+
+/// Forge color properties: "White", "nonBlack" -> (color bits, negated).
+fn color_prop(p: &str) -> Option<(u8, bool)> {
+    let (neg, name) = match p.strip_prefix("non") {
+        Some(x) => (true, x),
+        None => (false, p),
+    };
+    let c = match name {
+        "White" => mtg_cards::Color::W,
+        "Blue" => mtg_cards::Color::U,
+        "Black" => mtg_cards::Color::B,
+        "Red" => mtg_cards::Color::R,
+        "Green" => mtg_cards::Color::G,
+        _ => return None,
+    };
+    Some((c.bit(), neg))
+}
+
+/// "FirstStrike" -> "first strike".
+fn kw_words(s: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if ch.is_uppercase() && i > 0 {
+            out.push(' ');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    out
+}
+
+/// "powerGE4", "toughnessLE2", "cmcLE3" -> numeric comparison.
+fn stat_prop(p: &str) -> Option<(crate::script::StatKind, crate::script::Cmp, i32)> {
+    use crate::script::StatKind;
+    let (stat, rest) = if let Some(r) = p.strip_prefix("power") {
+        (StatKind::Power, r)
+    } else if let Some(r) = p.strip_prefix("toughness") {
+        (StatKind::Toughness, r)
+    } else if let Some(r) = p.strip_prefix("cmc") {
+        (StatKind::ManaValue, r)
+    } else {
+        return None;
+    };
+    if rest.len() < 3 {
+        return None;
+    }
+    let cmp = crate::script::Cmp::parse(&rest[..2])?;
+    let n: i32 = rest[2..].parse().ok()?;
+    Some((stat, cmp, n))
 }
 
 fn mana_cost(s: &str) -> Option<ManaCost> {
@@ -452,6 +539,21 @@ impl<'a> Tx<'a> {
 
     /// Translate an API call and its SubAbility chain.
     fn effects(&mut self, body: &str, depth: u32) -> Option<Vec<Effect>> {
+        let r = self.effects_inner(body, depth);
+        if r.is_none() && FAIL.with(|f| f.borrow().is_none()) {
+            let p = params(body);
+            let api = p
+                .get("AB")
+                .or(p.get("SP"))
+                .or(p.get("DB"))
+                .cloned()
+                .unwrap_or_default();
+            fail(format!("effect {api} (other)"));
+        }
+        r
+    }
+
+    fn effects_inner(&mut self, body: &str, depth: u32) -> Option<Vec<Effect>> {
         if depth > 8 {
             return None;
         }
@@ -2267,7 +2369,18 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
         };
         notes.extend(tx.notes);
         if status.is_none() {
-            let why = take_fail().unwrap_or_else(|| format!("unhandled {k}"));
+            let why = take_fail().unwrap_or_else(|| {
+                // Name the API / mode so the gap report can rank what to implement next.
+                let p = params(v);
+                let api = ["AB", "SP", "DB", "Mode", "Event"]
+                    .iter()
+                    .find_map(|a| p.get(*a).cloned());
+                match (k.as_str(), api) {
+                    ("K", _) => format!("unhandled K {}", v.split(':').next().unwrap_or("")),
+                    (_, Some(a)) => format!("unhandled {k} {a}"),
+                    _ => format!("unhandled {k}"),
+                }
+            });
             let fi = FACE_INDEX.with(|f| *f.borrow());
             LINE_REASONS.with(|r| r.borrow_mut().push((fi, li, why)));
         }

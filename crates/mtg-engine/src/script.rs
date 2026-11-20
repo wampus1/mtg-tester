@@ -40,6 +40,88 @@ pub struct Selector {
     /// Must (or must not) be a commander.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commander: Option<bool>,
+    /// Must have at least one of these colors (bitmask of Colors; 0 = any).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub colors_any: u8,
+    /// Must have none of these colors.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub colors_none: u8,
+    /// Colorless (true) / colored (false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colorless: Option<bool>,
+    /// Multicolored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multicolor: Option<bool>,
+    /// Must have (true) / lack (false) these keywords.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<(crate::behavior::Keyword, bool)>,
+    /// Numeric comparisons on power, toughness or mana value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compare: Vec<(StatKind, Cmp, i32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legendary: Option<bool>,
+}
+
+fn is_zero(x: &u8) -> bool {
+    *x == 0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatKind {
+    Power,
+    Toughness,
+    ManaValue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cmp {
+    LT,
+    LE,
+    EQ,
+    NE,
+    GE,
+    GT,
+}
+
+impl Cmp {
+    pub fn parse(s: &str) -> Option<Cmp> {
+        Some(match s {
+            "LT" => Cmp::LT,
+            "LE" => Cmp::LE,
+            "EQ" => Cmp::EQ,
+            "NE" => Cmp::NE,
+            "GE" => Cmp::GE,
+            "GT" => Cmp::GT,
+            _ => return None,
+        })
+    }
+    pub fn test(self, a: i32, b: i32) -> bool {
+        match self {
+            Cmp::LT => a < b,
+            Cmp::LE => a <= b,
+            Cmp::EQ => a == b,
+            Cmp::NE => a != b,
+            Cmp::GE => a >= b,
+            Cmp::GT => a > b,
+        }
+    }
+}
+
+impl Selector {
+    /// Needs effective characteristics (keywords, power, colors) to evaluate.
+    pub fn needs_chars(&self) -> bool {
+        !self.keywords.is_empty()
+            || !self.compare.is_empty()
+            || self.colors_any != 0
+            || self.colors_none != 0
+            || self.colorless.is_some()
+            || self.multicolor.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

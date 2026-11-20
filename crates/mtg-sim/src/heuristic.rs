@@ -9,7 +9,7 @@ use mtg_engine::view::{InfoSetView, ObjectView};
 use mtg_engine::{Action, AttackTarget, Pending, PlayerId, Step, Target, Zone};
 use std::collections::BTreeMap;
 
-pub const PILOT_VERSION: &str = "heuristic-2+tagbrain-1";
+pub const PILOT_VERSION: &str = "heuristic-3+tagbrain-2+phase-1";
 
 #[derive(Clone)]
 pub struct HeuristicPilot {
@@ -21,6 +21,29 @@ pub struct HeuristicPilot {
     /// Decisions led by the tag brain (low understanding) vs. assisted.
     pub brain_led: u32,
     pub brain_assisted: u32,
+}
+
+static PW: std::sync::OnceLock<std::sync::Arc<crate::phase::PhaseWeights>> =
+    std::sync::OnceLock::new();
+
+static PW_BASE: std::sync::OnceLock<std::sync::Arc<crate::phase::PhaseWeights>> =
+    std::sync::OnceLock::new();
+static KB_BASE: std::sync::OnceLock<std::sync::Arc<crate::tagbrain::KnowledgeBase>> =
+    std::sync::OnceLock::new();
+
+fn phase_weights() -> std::sync::Arc<crate::phase::PhaseWeights> {
+    PW.get_or_init(|| std::sync::Arc::new(crate::phase::PhaseWeights::load_default()))
+        .clone()
+}
+
+fn phase_weights_for(learned: bool) -> std::sync::Arc<crate::phase::PhaseWeights> {
+    if learned {
+        phase_weights()
+    } else {
+        PW_BASE
+            .get_or_init(|| std::sync::Arc::new(crate::phase::PhaseWeights::load_base()))
+            .clone()
+    }
 }
 
 static KB: std::sync::OnceLock<std::sync::Arc<crate::tagbrain::KnowledgeBase>> =
@@ -35,18 +58,28 @@ pub fn pilot_version() -> String {
     h.update(serde_json::to_vec(&kb.rules).unwrap_or_default());
     let learned = kb.rules.iter().filter(|r| r.source == "learned").count();
     format!(
-        "{PILOT_VERSION}+kb:{}({} rules, {} learned)",
+        "{PILOT_VERSION}+kb:{}({} rules, {} learned)+pw:{}",
         mtg_cards::scryfall::hex16(&h.finalize()),
         kb.rules.len(),
-        learned
+        learned,
+        phase_weights().fingerprint()
     )
 }
 
 impl HeuristicPilot {
     pub fn new(plan: PlanProfile) -> Self {
-        let kb = KB
-            .get_or_init(|| std::sync::Arc::new(crate::tagbrain::KnowledgeBase::load_default()))
-            .clone();
+        let kb = if plan.use_learned {
+            KB.get_or_init(|| std::sync::Arc::new(crate::tagbrain::KnowledgeBase::load_default()))
+                .clone()
+        } else {
+            KB_BASE
+                .get_or_init(|| {
+                    let mut k = crate::tagbrain::KnowledgeBase::load_default();
+                    k.rules.retain(|r| r.source != "learned");
+                    std::sync::Arc::new(k)
+                })
+                .clone()
+        };
         HeuristicPilot {
             plan,
             activations: BTreeMap::new(),
@@ -617,6 +650,8 @@ impl HeuristicPilot {
         }
         // 2. Spells.
         let turn = view.players[view.me as usize].turns_taken;
+        let phase = crate::phase::assess(view, defs);
+        let pw = phase_weights_for(self.plan.use_learned);
         // Keep mana open for the cheapest counterspell in hand (from turn 3, if opponents can act).
         let opponents_act = view
             .players
@@ -658,7 +693,7 @@ impl HeuristicPilot {
                     if reserve > 0
                         && view.mana_available < cost_mv + reserve
                         && o.zone != Zone::Command
-                        && !(tag(d, "ramp") && turn <= 4)
+                        && !(tag(d, "ramp") && phase.phase == crate::phase::GamePhase::Early)
                     {
                         continue;
                     }
@@ -679,11 +714,24 @@ impl HeuristicPilot {
                     let mut s =
                         10 + mv * 2 + *self.plan.card_priorities.get(&d.name).unwrap_or(&0) * 2;
                     let mut why = vec![format!("mv {mv}")];
-                    if (tag(d, "ramp") || tag(d, "land_ramp") || tag(d, "cost_reducer"))
-                        && turn <= 5
-                    {
-                        s += 8;
-                        why.push("early ramp".into());
+                    // Game phase: what this kind of card is worth now (ramp early, finishers late).
+                    if self.plan.phase_weight > 0.0 {
+                        let ptags = self.tags(defs, o.def);
+                        let (pv, parts) = pw.value(&ptags, &phase);
+                        let adj = (pv * 1.5 * self.plan.phase_weight).round() as i32;
+                        if adj != 0 {
+                            s += adj;
+                            let top: Vec<String> = parts
+                                .iter()
+                                .take(2)
+                                .map(|(t, v)| format!("{t} {v:+.1}"))
+                                .collect();
+                            why.push(format!(
+                                "{}: {adj:+} ({})",
+                                phase.describe(),
+                                top.join(", ")
+                            ));
+                        }
                     }
                     if o.zone == Zone::Command {
                         s += 4;

@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod metrics;
 pub mod opponents;
 pub mod optimize;
+pub mod phase;
 pub mod pilot;
 pub mod plan;
 pub mod pod;

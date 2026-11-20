@@ -57,6 +57,12 @@ pub struct PlanProfile {
     /// How strongly the tag brain adjusts decisions on cards the pilot understands (0-1).
     #[serde(default = "assist")]
     pub tag_brain_assist: f64,
+    /// Strength of game-phase adjustments (early/mid/late value of each card type; 0 = off).
+    #[serde(default = "one")]
+    pub phase_weight: f64,
+    /// Use learned knowledge (learned rules and learned phase values) if present.
+    #[serde(default = "yes")]
+    pub use_learned: bool,
 }
 
 fn yes() -> bool {
@@ -64,6 +70,9 @@ fn yes() -> bool {
 }
 fn assist() -> f64 {
     0.3
+}
+fn one() -> f64 {
+    1.0
 }
 
 fn has(d: &CardDef, t: &str) -> bool {
@@ -278,5 +287,7 @@ pub fn generate(
         user_edited: false,
         tag_brain: true,
         tag_brain_assist: 0.3,
+        phase_weight: 1.0,
+        use_learned: true,
     }
 }

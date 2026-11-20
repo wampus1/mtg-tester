@@ -48,13 +48,39 @@ impl Stat {
     }
 }
 
-fn bucket(turn: u32) -> (&'static str, f64, f64) {
-    match turn {
-        0..=3 => ("t1-3", 1.0, 3.0),
-        4..=6 => ("t4-6", 4.0, 6.0),
-        7..=10 => ("t7-10", 7.0, 10.0),
-        _ => ("t11+", 11.0, 99.0),
-    }
+/// Tags worth learning about: what a card does, not its mana value, colors or fidelity.
+pub fn functional(t: &str) -> bool {
+    !(t.starts_with("mv:")
+        || t.starts_with("fidelity:")
+        || t.starts_with("text:")
+        || t.starts_with("forge:hints:color")
+        || t.starts_with("forge:has:type")
+        || t.starts_with("forge:hints:type")
+        || t.starts_with("forge:needs:type")
+        || t == "type:legendary")
+}
+
+/// Special situations a decision can be in (each has a feature condition for the rule).
+pub const CONTEXTS: &[(&str, &str, f64, f64)] = &[
+    ("closing", "closing", 1.0, 1.0),
+    ("pressure", "pressure", 1.0, 1.0),
+    ("behind", "board_diff", -999.0, -5.0),
+    ("ahead", "board_diff", 5.0, 999.0),
+    ("hand_low", "hand", 0.0, 2.0),
+    ("hand_full", "hand", 7.0, 99.0),
+    ("flooded", "hand_lands", 3.0, 99.0),
+    ("no_creatures", "my_creatures", 0.0, 0.0),
+];
+
+fn contexts(f: &BTreeMap<String, f64>) -> Vec<&'static str> {
+    CONTEXTS
+        .iter()
+        .filter(|(_, k, lo, hi)| {
+            let v = f.get(*k).copied().unwrap_or(0.0);
+            v >= *lo && v <= *hi
+        })
+        .map(|c| c.0)
+        .collect()
 }
 
 /// Play the game to the end with `pilot` (and optional disruption); return the kill turn
@@ -115,6 +141,7 @@ pub fn learn_deck(
             let mut stats: BTreeMap<String, Stat> = BTreeMap::new();
             let mut base_plan = plan.clone();
             base_plan.tag_brain = false;
+            base_plan.use_learned = false;
             let mut pilot = HeuristicPilot::new(base_plan);
             let mut dis = cfg
                 .scenario
@@ -127,6 +154,7 @@ pub fn learn_deck(
                 crate::goldfish::setups(commanders, library, &cfg.scenario),
             );
             let mut rng = mtg_engine::rng::stream_rng(seed, "learn-sampling");
+            let mut tag_cache: BTreeMap<u32, std::collections::BTreeSet<String>> = BTreeMap::new();
             let mut guard = 0;
             while !st.is_over() && guard < 20_000 {
                 guard += 1;
@@ -187,8 +215,25 @@ pub fn learn_deck(
                         ));
                     }
                     let mean = outcomes.iter().map(|o| o.1).sum::<f64>() / outcomes.len() as f64;
-                    let turn = st.player(0).turns_taken;
-                    let (b, _, _) = bucket(turn);
+                    // Situation of this decision: game phase, special contexts, my board's tags.
+                    let view0 = st.view_for(0);
+                    let tagf = |i: u32| -> std::collections::BTreeSet<String> {
+                        tag_cache
+                            .entry(i)
+                            .or_insert_with(|| crate::tagbrain::play_tags(&st.defs[i as usize]))
+                            .clone()
+                    };
+                    let tagf_cell = std::cell::RefCell::new(tagf);
+                    let (feats, board) = crate::tagbrain::features(&view0, &st.defs, &|i| {
+                        (tagf_cell.borrow_mut())(i)
+                    });
+                    let phase = crate::phase::assess(&view0, &st.defs).phase.name();
+                    let ctxs = contexts(&feats);
+                    let board_tags: Vec<&String> = board
+                        .iter()
+                        .filter(|(k, v)| **v >= 1.0 && !k.starts_with("hand:") && functional(k))
+                        .map(|(k, _)| k)
+                        .collect();
                     for (i, kt) in &outcomes {
                         let Some(i) = i else { continue };
                         let card = match &acts[*i] {
@@ -203,11 +248,27 @@ pub fn learn_deck(
                         };
                         // Advantage in turns: positive = this play made the kill faster.
                         let adv = mean - kt;
-                        for t in crate::tagbrain::play_tags(&st.defs[st.obj(card).def as usize]) {
-                            if t.starts_with("mv:") || t.starts_with("fidelity:") {
-                                continue;
+                        let tags = (tagf_cell.borrow_mut())(st.obj(card).def);
+                        for t in tags.iter().filter(|t| functional(t)) {
+                            stats.entry(format!("{kind}|{t}|all")).or_default().add(adv);
+                            stats
+                                .entry(format!("{kind}|{t}|phase:{phase}"))
+                                .or_default()
+                                .add(adv);
+                            for c in &ctxs {
+                                stats
+                                    .entry(format!("{kind}|{t}|ctx:{c}"))
+                                    .or_default()
+                                    .add(adv);
                             }
-                            stats.entry(format!("{kind}|{t}|{b}")).or_default().add(adv);
+                            for bt in &board_tags {
+                                if *bt != t {
+                                    stats
+                                        .entry(format!("{kind}|{t}|board:{bt}"))
+                                        .or_default()
+                                        .add(adv);
+                                }
+                            }
                         }
                     }
                 }
@@ -233,46 +294,113 @@ pub fn learn_deck(
     all
 }
 
-/// Turn statistics into learned rules: keep entries with n >= min_n whose 95% interval excludes 0.
-pub fn to_rules(stats: &BTreeMap<String, Stat>, min_n: u64, scale: f64) -> KnowledgeBase {
+/// Learned output: situational rules (contexts and board synergies) and per-phase tag values.
+pub struct Learned {
+    pub kb: KnowledgeBase,
+    pub phase: crate::phase::PhaseWeights,
+}
+
+/// Turn statistics into learned knowledge.
+///
+/// - Phase cells (`tag|phase:p`) become per-phase tag values (`learned-phase-weights.json`), used
+///   by the pilot's phase adjustment for every card.
+/// - Context cells (`tag|ctx:c`) and board cells (`tag|board:b`) become rules, scored by their
+///   difference from the tag's overall effect (so they only say what the situation adds).
+///
+/// A cell is kept when n >= min_n and its 95% interval excludes zero. Values are shrunk toward
+/// zero by n / (n + shrink) and clamped.
+pub fn to_rules(stats: &BTreeMap<String, Stat>, min_n: u64, scale: f64) -> Learned {
+    const SHRINK: f64 = 150.0;
     let mut rules = vec![];
+    let mut weights: BTreeMap<String, [f64; 3]> = BTreeMap::new();
     for (k, s) in stats {
         if s.n < min_n {
             continue;
         }
-        let m = s.mean();
-        let se = s.se();
-        if (m.abs() - 1.96 * se) <= 0.0 {
+        let mut it = k.splitn(3, '|');
+        let (kind, tag, cell) = (
+            it.next().unwrap(),
+            it.next().unwrap_or(""),
+            it.next().unwrap_or(""),
+        );
+        if cell == "all" || cell.is_empty() {
             continue;
         }
-        let mut it = k.split('|');
-        let (kind, tag, b) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
-        let (lo, hi) = match b {
-            "t1-3" => (1.0, 3.0),
-            "t4-6" => (4.0, 6.0),
-            "t7-10" => (7.0, 10.0),
-            _ => (11.0, 99.0),
-        };
-        let score = (m * scale).clamp(-6.0, 6.0);
+        let base = stats.get(&format!("{kind}|{tag}|all"));
+        let shrink = s.n as f64 / (s.n as f64 + SHRINK);
+        if let Some(p) = cell.strip_prefix("phase:") {
+            if kind != "cast" {
+                continue;
+            }
+            let (m, se) = (s.mean(), s.se());
+            if m.abs() - 1.96 * se <= 0.0 {
+                continue;
+            }
+            let idx = match p {
+                "early" => 0,
+                "mid" => 1,
+                _ => 2,
+            };
+            weights.entry(tag.to_string()).or_insert([0.0; 3])[idx] =
+                (m * scale * shrink).clamp(-4.0, 4.0);
+            continue;
+        }
+        // Residual over the tag's overall effect.
+        let (bm, bse) = base.map(|b| (b.mean(), b.se())).unwrap_or((0.0, 0.0));
+        let m = s.mean() - bm;
+        let se = (s.se().powi(2) + bse.powi(2)).sqrt();
+        if m.abs() - 1.96 * se <= 0.0 {
+            continue;
+        }
+        let score = (m * scale * shrink).clamp(-6.0, 6.0);
+        if score.abs() < 0.25 {
+            continue;
+        }
         let mut when = BTreeMap::new();
-        when.insert("turn".to_string(), (Some(lo), Some(hi)));
+        let mut board = BTreeMap::new();
+        let situation;
+        if let Some(c) = cell.strip_prefix("ctx:") {
+            let Some((_, feat, lo, hi)) = CONTEXTS.iter().find(|x| x.0 == c) else {
+                continue;
+            };
+            when.insert(feat.to_string(), (Some(*lo), Some(*hi)));
+            situation = format!("when {c}");
+        } else if let Some(b) = cell.strip_prefix("board:") {
+            board.insert(b.to_string(), (Some(1.0), None));
+            situation = format!("with a '{b}' permanent on my battlefield");
+        } else {
+            continue;
+        }
         rules.push(Rule {
-            id: format!("learned:{kind}:{tag}:{b}"),
+            id: format!("learned:{kind}:{tag}:{cell}"),
             applies: vec![kind.to_string()],
             all: vec![tag.to_string()],
             any: vec![],
             none: vec![],
             when,
-            board: BTreeMap::new(),
+            board,
             score,
             per: None,
             per_cap: None,
-            why: format!("learned from {} counterfactual rollouts: playing a '{tag}' card now changes the kill turn by {:+.2} turns (±{:.2}) vs. the alternatives", s.n, -m, 1.96 * se),
+            why: format!(
+                "learned from {} counterfactual rollouts: playing a '{tag}' card {situation} changes the kill turn by {:+.2} turns (±{:.2}) beyond its usual effect",
+                s.n,
+                -m,
+                1.96 * se
+            ),
             source: "learned".into(),
         });
     }
-    KnowledgeBase {
-        version: format!("learned-{}", crate::tagbrain::TAG_BRAIN_VERSION),
-        rules,
+    Learned {
+        kb: KnowledgeBase {
+            version: format!("learned-{}", crate::tagbrain::TAG_BRAIN_VERSION),
+            rules,
+        },
+        phase: crate::phase::PhaseWeights {
+            version: "learned-phase-1".into(),
+            weights,
+            closing: BTreeMap::new(),
+            pressure: BTreeMap::new(),
+        },
     }
 }

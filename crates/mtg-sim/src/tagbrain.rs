@@ -208,6 +208,32 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             }
         }
     }
+    // Descriptive tags from the whole rules text (any fidelity): what the card does, for
+    // situational rules that do not depend on whether the engine executes it.
+    let mut all_text = String::new();
+    for face in &d.faces {
+        for l in &face.lines {
+            all_text.push_str(&l.text.to_lowercase());
+            all_text.push('\n');
+        }
+    }
+    for (needle, tag) in [
+        ("prevent all combat damage", "fog"),
+        (" life:", "pay_life"),
+        ("pay 1 life", "pay_life"),
+        ("pay 2 life", "pay_life"),
+        ("mill", "mill"),
+        ("gain ", "lifegain"),
+        ("an additional combat", "extra_combat"),
+        ("extra turn", "extra_turn"),
+        ("each opponent loses", "drain"),
+        ("proliferate", "counters"),
+        ("+1/+1 counter", "counters"),
+    ] {
+        if all_text.contains(needle) {
+            t.insert(tag.into());
+        }
+    }
     t.insert(match d.tier {
         Tier::A => "fidelity:exact".into(),
         Tier::B => "fidelity:approximate".into(),
@@ -361,6 +387,13 @@ pub fn features(
             .map(|o| (o.controller != me) as u8)
             .unwrap_or(0) as f64,
     );
+    // Game phase (see phase.rs).
+    let ph = crate::phase::assess(view, defs);
+    f.insert("phase".into(), ph.phase.index() as f64);
+    f.insert("phase_score".into(), ph.score);
+    f.insert("closing".into(), ph.closing as u8 as f64);
+    f.insert("pressure".into(), ph.pressure as u8 as f64);
+    f.insert("my_clock".into(), ph.my_clock);
     // Counts of my permanents (and hand cards) carrying each tag, for synergy rules.
     let mut board: BTreeMap<String, f64> = BTreeMap::new();
     for o in &mine {

@@ -78,6 +78,87 @@ impl GameState {
                 return false;
             }
         }
+        self.matches_extra(s, id, true)
+    }
+
+    /// Checks of the extended selector fields (colors, keywords, numeric comparisons, combat
+    /// status, legendary). `layered`: use effective characteristics (else printed ones).
+    pub(crate) fn matches_extra(&self, s: &Selector, id: ObjectId, layered: bool) -> bool {
+        if let Some(l) = s.legendary {
+            if self
+                .face_of(id)
+                .type_line
+                .has_super(mtg_cards::Supertype::Legendary)
+                != l
+            {
+                return false;
+            }
+        }
+        if s.attacking.is_some() || s.blocking.is_some() {
+            let att = self
+                .combat
+                .as_ref()
+                .map(|c| c.attackers.iter().any(|a| a.id == id))
+                .unwrap_or(false);
+            let blk = self
+                .combat
+                .as_ref()
+                .map(|c| c.blocks.contains_key(&id))
+                .unwrap_or(false);
+            if s.attacking.map(|a| a != att).unwrap_or(false)
+                || s.blocking.map(|b| b != blk).unwrap_or(false)
+            {
+                return false;
+            }
+        }
+        if !s.needs_chars() {
+            return true;
+        }
+        let f = self.face_of(id);
+        let (colors, keywords, power, toughness) =
+            if layered && self.obj(id).zone == Zone::Battlefield {
+                let c = self.chars(id);
+                (c.colors, c.keywords, c.power, c.toughness)
+            } else {
+                (
+                    f.colors,
+                    f.keywords,
+                    f.power.unwrap_or(0),
+                    f.toughness.unwrap_or(0),
+                )
+            };
+        let bits = colors.0;
+        if s.colors_any != 0 && bits & s.colors_any == 0 {
+            return false;
+        }
+        if bits & s.colors_none != 0 {
+            return false;
+        }
+        if let Some(cl) = s.colorless {
+            if (bits == 0) != cl {
+                return false;
+            }
+        }
+        if let Some(m) = s.multicolor {
+            if (bits.count_ones() >= 2) != m {
+                return false;
+            }
+        }
+        for (k, want) in &s.keywords {
+            if keywords.has(*k) != *want {
+                return false;
+            }
+        }
+        for (stat, cmp, n) in &s.compare {
+            let v = match stat {
+                crate::script::StatKind::Power => power,
+                crate::script::StatKind::Toughness => toughness,
+                crate::script::StatKind::ManaValue => f.mana_cost.mana_value() as i32,
+            };
+            if !cmp.test(v, *n) {
+                return false;
+            }
+        }
         true
     }
 
@@ -118,7 +199,20 @@ impl GameState {
                 return false;
             }
         }
-        !(s.other && Some(id) == src)
+        if s.basic && !tl.has_super(mtg_cards::Supertype::Basic) {
+            return false;
+        }
+        if s.token.map(|t| o.is_token != t).unwrap_or(false)
+            || s.tapped.map(|t| o.tapped != t).unwrap_or(false)
+        {
+            return false;
+        }
+        if let Some(mv) = s.max_mv {
+            if self.face_of(id).mana_cost.mana_value() > mv {
+                return false;
+            }
+        }
+        !(s.other && Some(id) == src) && self.matches_extra(s, id, false)
     }
 
     pub fn legal_targets(

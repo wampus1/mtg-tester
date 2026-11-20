@@ -646,3 +646,47 @@ fn opponent_cast_trigger_unless_pays() {
         "opponent declined to pay: we draw"
     );
 }
+
+#[test]
+fn selector_colors_power_and_keywords() {
+    // "Destroy target creature with power 4 or greater" and "Destroy each nongreen creature".
+    let big = fdef("Big Hunt", "{1}{B}", "Sorcery", None, None, "A:SP$ Destroy | ValidTgts$ Creature.powerGE4 | SpellDescription$ Destroy target creature with power 4 or greater.");
+    assert_eq!(big.tier, Tier::A, "{:?}", big.faces[0].lines);
+    let sweep = fdef("Green Mercy", "{2}{B}{B}", "Sorcery", None, None, "A:SP$ DestroyAll | ValidCards$ Creature.nonGreen | SpellDescription$ Destroy each nongreen creature.");
+    assert_eq!(sweep.tier, Tier::A, "{:?}", sweep.faces[0].lines);
+    let ogre = mtg_engine::behavior::compile(&card(
+        "Ogre",
+        "{3}{R}",
+        "Creature — Ogre",
+        "",
+        Some(("4", "4")),
+    ));
+    let w = world(
+        vec![big, sweep, ogre],
+        &["Forest", "Forest", "Forest", "Forest"],
+        &["Bear", "Ogre"],
+        &[],
+    );
+    let st = &w.st;
+    let bear = st
+        .zones
+        .battlefield
+        .iter()
+        .copied()
+        .find(|&id| st.name(id) == "Bear")
+        .unwrap();
+    let ogre = st
+        .zones
+        .battlefield
+        .iter()
+        .copied()
+        .find(|&id| st.name(id) == "Ogre")
+        .unwrap();
+    let sel = mtg_engine::forge::valid("Creature.powerGE4").unwrap();
+    assert!(st.matches(&sel, 0, None, ogre));
+    assert!(!st.matches(&sel, 0, None, bear));
+    let nongreen = mtg_engine::forge::valid("Creature.nonGreen").unwrap();
+    assert!(st.matches(&nongreen, 0, None, ogre));
+    assert!(!st.matches(&nongreen, 0, None, bear));
+    let _ = w.defs;
+}

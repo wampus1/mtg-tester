@@ -45,7 +45,15 @@ fn main() {
             m.scenario.disruption = Some(mtg_sim::opponents::preset(&p).unwrap().0);
         }
         let mut off = m.clone();
-        off.plan.tag_brain = false;
+        match std::env::var("AB").as_deref() {
+            Ok("phase") => off.plan.phase_weight = 0.0,
+            Ok("learned") => off.plan.use_learned = false,
+            Ok("all") => {
+                off.plan.tag_brain = false;
+                off.plan.phase_weight = 0.0;
+            }
+            _ => off.plan.tag_brain = false,
+        }
         let (c, _, _) = mtg_sim::compare::compare(&db, &off, &m, true, games, games, None).unwrap();
         let k = &c.metrics[0];
         println!(

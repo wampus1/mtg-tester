@@ -27,6 +27,8 @@ struct Pos {
     /// Opponent is a real (active) player rather than a goldfish dummy.
     opponent_active: bool,
     opp_life: i32,
+    /// Turns the pilot has taken at the decision (game phase depends on it).
+    turns: u32,
     expected: &'static str,
     check: fn(&GameState, &Action) -> bool,
 }
@@ -47,6 +49,7 @@ fn cards() -> Vec<mtg_cards::Card> {
         card("Blade", "{1}", "Artifact — Equipment", "Equipped creature gets +3/+0.\nEquip {1}", None),
         card("No Spell", "{U}{U}", "Instant", "Counter target spell.", None),
         card("Bolt", "{R}", "Instant", "Bolt deals 3 damage to any target.", None),
+        card("Rush Raptor", "{2}{R}", "Creature — Dinosaur", "Haste", Some(("3", "2"))),
         card("Elder Dragon", "{4}{R}{R}", "Legendary Creature — Dragon", "Flying", Some(("6", "6"))),
     ]
 }
@@ -64,6 +67,7 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: false,
             opp_life: 40,
+            turns: 2,
             expected: "play the Island (enables Sky Spirit {U}{U})",
             check: |st, a| matches!(a, Action::PlayLand { card, .. } if st.name(*card) == "Island"),
         },
@@ -76,6 +80,7 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: false,
             opp_life: 40,
+            turns: 2,
             expected: "cast Grow Path before the bear on turn 2",
             check: |st, a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Grow Path"),
         },
@@ -88,6 +93,7 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: true,
             opp_life: 40,
+            turns: 2,
             expected: "do not cast Wrath Wave while ahead",
             check: |st, a| !matches!(a, Action::Cast { card, .. } if st.name(*card) == "Wrath Wave"),
         },
@@ -100,6 +106,7 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: true,
             opp_life: 40,
+            turns: 2,
             expected: "cast Wrath Wave when far behind",
             check: |st, a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Wrath Wave"),
         },
@@ -112,6 +119,7 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: false,
             opp_life: 40,
+            turns: 2,
             expected: "cast the creature before the anthem (empty board)",
             check: |st, a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Tiny Elf"),
         },
@@ -124,6 +132,7 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: false,
             opp_life: 40,
+            turns: 2,
             expected: "cast the 4-drop first (Ogre), then the 1-drop: uses all 5 mana",
             check: |st, a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Ogre"),
         },
@@ -136,6 +145,7 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: true,
             opp_life: 3,
+            turns: 2,
             expected: "Bolt the opponent at 3 life",
             check: |_, a| matches!(a, Action::Cast { targets, .. } if targets.first() == Some(&Target::Player(1))),
         },
@@ -148,6 +158,7 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: true,
             opp_life: 40,
+            turns: 2,
             expected: "do not cast a counterspell with nothing to counter",
             check: |st, a| !matches!(a, Action::Cast { card, .. } if st.name(*card) == "No Spell"),
         },
@@ -160,8 +171,35 @@ fn positions() -> Vec<Pos> {
             step: Step::Main1,
             opponent_active: false,
             opp_life: 40,
+            turns: 2,
             expected: "equip the Blade onto the Ogre before combat",
             check: |st, a| matches!(a, Action::Activate { source, targets, .. } if st.name(*source) == "Blade" && matches!(targets.first(), Some(Target::Object(o)) if st.name(*o) == "Ogre")),
+        },
+        Pos {
+            id: "late-threat-over-ramp",
+            skill: "game phase",
+            mine: vec!["Mountain", "Forest", "Forest", "Ogre", "Ogre"],
+            theirs: vec![],
+            hand: vec!["Grow Path", "Rush Raptor"],
+            step: Step::Main1,
+            opponent_active: false,
+            opp_life: 12,
+            turns: 10,
+            expected: "late game, closing: cast the haste creature, not the ramp spell",
+            check: |st, a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Rush Raptor"),
+        },
+        Pos {
+            id: "early-ramp-over-threat",
+            skill: "game phase",
+            mine: vec!["Mountain", "Forest", "Forest"],
+            theirs: vec![],
+            hand: vec!["Grow Path", "Rush Raptor"],
+            step: Step::Main1,
+            opponent_active: false,
+            opp_life: 40,
+            turns: 2,
+            expected: "early game: cast the ramp spell before the 3-drop",
+            check: |st, a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Grow Path"),
         },
     ]
 }
@@ -256,6 +294,7 @@ pub fn run(tag_brain: bool) -> Vec<BenchResult> {
             st.apply_unchecked(p, a);
             // Restore the hand if a draw added cards: keep only position cards plus draws (fine).
         }
+        st.players[0].turns_taken = pos.turns;
         // Single-decision positions: the land drop is already made unless the position is about lands.
         if !pos.id.starts_with("land") {
             st.players[0].lands_played = st.players[0].land_plays_allowed;
