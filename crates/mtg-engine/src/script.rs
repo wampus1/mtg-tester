@@ -268,6 +268,21 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Move up to N cards matching the filter from your `zone` ("hand" | "graveyard") to `to`;
+    /// the cards are chosen by a fixed rule (highest mana value first).
+    MoveChosen {
+        zone: String,
+        filter: Selector,
+        n: u32,
+        to: SearchDest,
+    },
+    /// Move all cards matching the filter from the graveyards of `who` to `to`
+    /// ("battlefield" | "hand" | "library" | "exile").
+    MoveAllFromGraveyard {
+        who: PlayerRef,
+        filter: Selector,
+        to: String,
+    },
     /// Sacrifice the objects (the source itself, or defined permanents you control).
     SacrificeObj {
         what: ObjRef,
@@ -899,6 +914,12 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        MoveChosen { zone, n, to, .. } => {
+            format!("put {n} chosen card(s) from your {zone} to {to:?}")
+        }
+        MoveAllFromGraveyard { who, to, .. } => {
+            format!("move all matching cards from the graveyards of {who:?} to {to}")
+        }
         SacrificeObj { what } => format!("sacrifice {what:?}"),
         Fight { a, b } => format!("{a:?} fights {b:?}"),
         Attach { what, to } => format!("attach {what:?} to {to:?}"),
@@ -1007,7 +1028,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             DamageTarget { target, .. }
             | CounterSpell { target, .. }
             | ReturnFromGraveyard { target, .. } => *target += k,
-            ExileGraveyard { who } => pl(who, k),
+            ExileGraveyard { who } | MoveAllFromGraveyard { who, .. } => pl(who, k),
             Destroy { what }
             | Exile { what }
             | Bounce { what }

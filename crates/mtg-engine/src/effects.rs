@@ -1694,6 +1694,75 @@ impl GameState {
                     }
                 }
             }
+            Effect::MoveChosen {
+                zone,
+                filter,
+                n,
+                to,
+            } => {
+                let p = r.controller;
+                let src = self.try_obj(r.source).map(|_| r.source);
+                let pool: Vec<ObjectId> = match zone.as_str() {
+                    "hand" => self.zones.hand[p as usize].clone(),
+                    _ => self.zones.graveyard[p as usize].clone(),
+                };
+                let mut cands: Vec<ObjectId> = pool
+                    .into_iter()
+                    .filter(|&c| self.matches_base(&filter, p, src, c))
+                    .collect();
+                cands.sort_by_key(|&c| {
+                    (std::cmp::Reverse(self.face_of(c).mana_cost.mana_value()), c)
+                });
+                r.previous.clear();
+                for c in cands.into_iter().take(n as usize) {
+                    let nid = match to {
+                        SearchDest::Hand => self.move_to(c, Zone::Hand(p), false),
+                        SearchDest::LibraryTop => self.move_to(c, Zone::Library(p), true),
+                        SearchDest::Battlefield { tapped } => {
+                            let nid = self.move_to(c, Zone::Battlefield, false);
+                            self.enter_battlefield(nid, p);
+                            if tapped {
+                                self.obj_mut(nid).tapped = true;
+                            }
+                            self.on_enter(nid);
+                            nid
+                        }
+                    };
+                    r.previous.push(nid);
+                }
+            }
+            Effect::MoveAllFromGraveyard { who, filter, to } => {
+                let src = self.try_obj(r.source).map(|_| r.source);
+                for p in self.players_of(&who, r, bound) {
+                    let cards: Vec<ObjectId> = self.zones.graveyard[p as usize]
+                        .clone()
+                        .into_iter()
+                        .filter(|&c| self.matches_base(&filter, r.controller, src, c))
+                        .collect();
+                    for c in cards {
+                        let owner = self.obj(c).owner;
+                        match to.as_str() {
+                            "battlefield" => {
+                                let nid = self.move_to(c, Zone::Battlefield, false);
+                                self.enter_battlefield(nid, r.controller);
+                                self.on_enter(nid);
+                            }
+                            "hand" => {
+                                self.move_to(c, Zone::Hand(owner), false);
+                            }
+                            "library" => {
+                                self.move_to(c, Zone::Library(owner), false);
+                            }
+                            _ => {
+                                self.move_to(c, Zone::Exile, false);
+                            }
+                        }
+                    }
+                    if to == "library" {
+                        self.shuffle_library(p);
+                    }
+                }
+            }
             Effect::Proliferate => {
                 let me = r.controller;
                 for id in self.zones.battlefield.clone() {

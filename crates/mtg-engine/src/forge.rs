@@ -1697,8 +1697,45 @@ impl<'a> Tx<'a> {
                         tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false),
                     });
                 } else if !p.contains_key("ValidTgts")
+                    && p.contains_key("ChangeType")
+                    && (origin == "Hand" || origin == "Graveyard")
+                    && matches!(dest, "Battlefield" | "Hand")
+                    && p.get("DefinedPlayer").is_none()
+                {
+                    let mut filter = valid(p.get("ChangeType")?)?;
+                    filter.controller = None; // own hand/graveyard
+                    let n: u32 = match p.get("ChangeNum").map(|s| s.as_str()) {
+                        None => 1,
+                        Some(x) => match x.parse() {
+                            Ok(n) => n,
+                            Err(_) => {
+                                fail("ChangeZone variable number");
+                                return None;
+                            }
+                        },
+                    };
+                    let to = if dest == "Hand" {
+                        SearchDest::Hand
+                    } else {
+                        SearchDest::Battlefield {
+                            tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false),
+                        }
+                    };
+                    out.push(Effect::MoveChosen {
+                        zone: origin.to_lowercase(),
+                        filter,
+                        n,
+                        to,
+                    });
+                    self.notes.push(
+                        "the card(s) are chosen by a fixed rule: highest mana value first".into(),
+                    );
+                } else if !p.contains_key("ValidTgts")
                     && !p.contains_key("ChangeType")
-                    && (p.contains_key("Defined") || origin == "Graveyard" || origin == "Exile")
+                    && (p.contains_key("Defined")
+                        || origin == "Graveyard"
+                        || origin == "Exile"
+                        || origin == "Battlefield")
                 {
                     // Move a defined object: "return it to the battlefield", "exile CARDNAME".
                     let what = self.obj(&p, None)?;
@@ -1715,6 +1752,22 @@ impl<'a> Tx<'a> {
                         }
                     }
                 } else {
+                    fail(format!(
+                        "ChangeZone {origin}->{dest}{}{}{}",
+                        if p.contains_key("ValidTgts") {
+                            " targeted"
+                        } else {
+                            ""
+                        },
+                        if p.contains_key("ChangeType") {
+                            " typed"
+                        } else {
+                            ""
+                        },
+                        p.get("Defined")
+                            .map(|d| format!(" defined {d}"))
+                            .unwrap_or_default()
+                    ));
                     return None;
                 }
             }
@@ -1741,6 +1794,41 @@ impl<'a> Tx<'a> {
                     },
                 };
                 out.push(Effect::ExileGraveyard { who });
+            }
+            "ChangeZoneAll" if p.get("Origin").map(|s| s == "Graveyard").unwrap_or(false) => {
+                allow!("Origin", "Destination", "ChangeType", "Shuffle");
+                tgt = self.add_target(&p)?;
+                let who = match tgt {
+                    Some(t) => PlayerRef::Target(t),
+                    None => match p.get("Defined").map(|s| s.as_str()) {
+                        None | Some("You") => PlayerRef::You,
+                        Some("Player") => PlayerRef::EachPlayer,
+                        Some("Player.Opponent") => PlayerRef::EachOpponent,
+                        Some(d) => {
+                            fail(format!("ChangeZoneAll graveyard of {d}"));
+                            return None;
+                        }
+                    },
+                };
+                let to = match p.get("Destination")?.as_str() {
+                    "Battlefield" => "battlefield",
+                    "Hand" => "hand",
+                    "Library" => "library",
+                    "Exile" => "exile",
+                    d => {
+                        fail(format!("ChangeZoneAll graveyard to {d}"));
+                        return None;
+                    }
+                };
+                let mut filter = valid(p.get("ChangeType").map(|s| s.as_str()).unwrap_or("Card"))?;
+                if who == PlayerRef::You {
+                    filter.controller = None;
+                }
+                out.push(Effect::MoveAllFromGraveyard {
+                    who,
+                    filter,
+                    to: to.into(),
+                });
             }
             "ChangeZoneAll" => {
                 allow!("Origin", "Destination", "ChangeType");
