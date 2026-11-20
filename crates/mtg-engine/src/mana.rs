@@ -423,10 +423,19 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
     let mut order: Vec<usize> = (0..req.sources.len()).collect();
     let src_min_harm = |s: &ManaSource| s.base_harm + s.options.iter().map(|o| o.life_cost as f64 * LIFE_HARM + o.extra_harm).fold(f64::INFINITY, f64::min);
     let flex = |s: &ManaSource| s.options.iter().map(|o| o.slots.iter().map(|sl| sl.choices.count()).sum::<u32>()).max().unwrap_or(0);
+    // Interchangeable sources (same options, harm, snow) get the same signature and are adjacent
+    // in the order; the search then only decides how many of them to use (symmetry breaking).
+    let sig = |s: &ManaSource| format!("{:?}|{}|{}", s.options, s.base_harm, s.snow);
     order.sort_by(|&a, &b| {
         let (sa, sb) = (&req.sources[a], &req.sources[b]);
-        src_min_harm(sa).partial_cmp(&src_min_harm(sb)).unwrap().then(flex(sa).cmp(&flex(sb))).then(sa.id.cmp(&sb.id))
+        src_min_harm(sa).partial_cmp(&src_min_harm(sb)).unwrap().then(flex(sa).cmp(&flex(sb))).then(sig(sa).cmp(&sig(sb))).then(sa.id.cmp(&sb.id))
     });
+    let sigs: Vec<String> = order.iter().map(|&i| sig(&req.sources[i])).collect();
+    // next_group[k] = first position after k with a different signature
+    let mut next_group = vec![order.len(); order.len()];
+    for k in (0..order.len()).rev() {
+        next_group[k] = if k + 1 < order.len() && sigs[k + 1] == sigs[k] { next_group[k + 1] } else { k + 1 };
+    }
     let mut best: Option<(f64, Vec<(usize, usize)>, usize)> = None; // (harm, chosen (src, option), variant)
     let mut nodes = 0u64;
     let mut budget_hit = false;
@@ -467,6 +476,7 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
             nodes: &mut u64,
             budget_hit: &mut bool,
             remaining_units: &[usize],
+            next_group: &[usize],
         ) {
             *nodes += 1;
             if *nodes > req.node_budget {
@@ -499,11 +509,12 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
                 }
                 chosen.push((si, oi));
                 let h = harm + s.base_harm + o.life_cost as f64 * LIFE_HARM + o.extra_harm;
-                dfs(k + 1, order, req, slots, units, chosen, h, need, best, vi, nodes, budget_hit, remaining_units);
+                dfs(k + 1, order, req, slots, units, chosen, h, need, best, vi, nodes, budget_hit, remaining_units, next_group);
                 chosen.pop();
                 units.truncate(before);
             }
-            dfs(k + 1, order, req, slots, units, chosen, harm, need, best, vi, nodes, budget_hit, remaining_units);
+            // Skipping this source skips the rest of its identical group too.
+            dfs(next_group[k], order, req, slots, units, chosen, harm, need, best, vi, nodes, budget_hit, remaining_units, next_group);
         }
         // remaining_units[k] = max units obtainable from order[k..]
         let mut remaining = vec![0usize; order.len() + 1];
@@ -511,7 +522,7 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
             let s = &req.sources[order[k]];
             remaining[k] = remaining[k + 1] + s.options.iter().map(|o| o.slots.len()).max().unwrap_or(0);
         }
-        dfs(0, &order, req, slots, &mut units, &mut chosen, life_harm, need, &mut best, vi, &mut nodes, &mut budget_hit, &remaining);
+        dfs(0, &order, req, slots, &mut units, &mut chosen, life_harm, need, &mut best, vi, &mut nodes, &mut budget_hit, &remaining, &next_group);
     }
     let (harm, chosen, vi) = best?;
     let slots = &variants[vi];
@@ -724,6 +735,13 @@ mod tests {
         let n = rng.gen_range(0..=6);
         let mut sources = vec![];
         for id in 0..n {
+            // Duplicates exercise the symmetry breaking for interchangeable sources.
+            if id > 0 && rng.gen_bool(0.35) {
+                let mut dup: ManaSource = sources.last().cloned().unwrap();
+                dup.id = id;
+                sources.push(dup);
+                continue;
+            }
             let nopt = rng.gen_range(1..=2);
             let mut opts = vec![];
             for _ in 0..nopt {
@@ -766,6 +784,20 @@ mod tests {
             }
         }
         assert!(feasible_count > 500, "test instances should often be feasible ({feasible_count})");
+    }
+
+    /// Many identical sources (an Urza board): solved exactly within budget.
+    #[test]
+    fn many_identical_sources() {
+        let cost = ManaCost::parse("{7}{U}{U}").unwrap();
+        let pool = ManaPool::default();
+        let mut s: Vec<ManaSource> = (0..30).map(|i| src(i, vec![(vec![&[C]], false, 0), (vec![&[U]], false, 0)], 1.2)).collect();
+        s.extend((30..40).map(|i| src(i, vec![(vec![&[U]], false, 0)], 1.0)));
+        let r = SolveRequest { cost: &cost, pool: &pool, sources: &s, life: 40, allow_phyrexian_life: true, node_budget: 200_000 };
+        let p = solve(&r).unwrap();
+        assert!(!p.budget_hit);
+        assert_eq!(p.activations.len(), 9);
+        assert!(p.activations.iter().filter(|a| a.source >= 30).count() == 9, "cheaper single-option lands used first");
     }
 
     /// The payment returned must actually pay the cost.

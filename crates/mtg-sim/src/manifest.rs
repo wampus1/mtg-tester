@@ -31,6 +31,14 @@ pub struct Manifest {
     pub deck: Deck,
     pub plan: PlanProfile,
     pub metrics: Vec<String>,
+    /// Library order reference (oracle ids). Paired comparisons align both decks' libraries to
+    /// the same reference so that unchanged cards keep their positions and the same seed shuffles
+    /// them to the same places (common random numbers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align_library: Option<Vec<String>>,
+    /// Offset added to game indexes when deriving seeds (used for independent-seed controls).
+    #[serde(default)]
+    pub seed_offset: u64,
 }
 
 fn default_script_set() -> String {
@@ -39,11 +47,12 @@ fn default_script_set() -> String {
 
 impl Manifest {
     pub fn game_seed(&self, i: usize) -> u64 {
-        mtg_engine::rng::derive_seed(self.master_seed, &format!("game/{i}"))
+        mtg_engine::rng::derive_seed(self.master_seed, &format!("game/{}", i as u64 + self.seed_offset))
     }
 }
 
 pub struct RunOutput {
+    pub anomalies: Vec<crate::anomaly::Anomaly>,
     pub results: GoldfishResults,
     pub fidelity: FidelityReport,
     pub games: Vec<GameSummary>,
@@ -61,7 +70,10 @@ pub fn prepare(db: &CardDb, m: &Manifest) -> anyhow::Result<(std::sync::Arc<Vec<
         anyhow::bail!("manifest needs card script set {} but {} is available. Next step: import the matching Forge scripts with `mtg scripts import-forge`.", m.script_set, have);
     }
     let mut table = DefTable::with_forge(forge);
-    let loaded = load_deck(db, &m.deck, &mut table, m.policy)?;
+    let mut loaded = load_deck(db, &m.deck, &mut table, m.policy)?;
+    if let Some(order) = &m.align_library {
+        loaded.library = crate::decks::align_library(&loaded.library, &table.defs, order);
+    }
     Ok((table.freeze(), loaded))
 }
 
@@ -120,5 +132,21 @@ pub fn run(db: &CardDb, m: &Manifest, keep_events_for: &[usize], progress: Optio
         let k = games.iter().filter(|g| g.plays_by_card.contains_key(&f.name) || defs.iter().any(|d| d.name == f.name && d.faces.iter().any(|fc| g.plays_by_card.contains_key(&fc.name)))).count();
         f.play_rate = Some(k as f64 / games.len().max(1) as f64);
     }
-    Ok(RunOutput { results, fidelity, games, elapsed_secs: t0.elapsed().as_secs_f64() })
+    let lands: Vec<String> = defs.iter().filter(|d| d.faces.iter().any(|f| f.type_line.has(mtg_cards::CardType::Land))).flat_map(|d| d.faces.iter().map(|f| f.name.clone()).chain(std::iter::once(d.name.clone()))).collect();
+    let idle_ok: Vec<String> = defs
+        .iter()
+        .filter(|d| {
+            use mtg_engine::script::{TargetKind, Who};
+            let opp_only = |t: &mtg_engine::script::TargetSpec| t.kind == TargetKind::Spell || t.kind == TargetKind::Opponent || t.filter.controller == Some(Who::Opponents);
+            let targeted = d.faces.iter().any(|f| f.spell.as_ref().map(|s| !s.targets.is_empty() || s.modes.iter().any(|m| !m.0.is_empty())).unwrap_or(false));
+            let only_opponents = d.faces.iter().any(|f| f.spell.as_ref().map(|s| (!s.targets.is_empty() && s.targets.iter().all(opp_only)) || (!s.modes.is_empty() && s.modes.iter().all(|m| !m.0.is_empty() && m.0.iter().all(opp_only)))).unwrap_or(false));
+            only_opponents || (targeted && d.tags.iter().any(|t| t == "removal" || t == "counterspell"))
+        })
+        .map(|d| d.name.clone())
+        .collect();
+    let mut anomalies = crate::anomaly::detect(&results, &games, &lands, &m.plan.hold_up, &idle_ok, m.scenario.opponents as i32 * m.scenario.opponent_life);
+    if m.games >= 50 {
+        anomalies.extend(crate::anomaly::determinism_check(db, m, &games, 5));
+    }
+    Ok(RunOutput { anomalies, results, fidelity, games, elapsed_secs: t0.elapsed().as_secs_f64() })
 }

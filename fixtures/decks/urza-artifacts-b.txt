@@ -1,0 +1,81 @@
+Commander
+1 Urza, Lord High Artificer (MH1) 75
+
+Deck
+27 Island
+1 Seat of the Synod
+1 Academy Ruins
+1 Buried Ruin
+1 Inventors' Fair
+1 Reliquary Tower
+1 Darksteel Citadel
+1 Sol Ring (C21) 263
+1x Arcane Signet
+1 Mind Stone
+1 Thought Vessel
+1 Fellwar Stone
+1 Worn Powerstone
+1 Thran Dynamo
+1 Gilded Lotus
+1 Grim Monolith
+1 Coalition Relic
+1 Everflowing Chalice
+1 Ornithopter
+1 Memnite
+1 Mishra's Bauble
+1 Urza's Bauble
+1 Chromatic Star
+1 Chromatic Sphere
+1 Ichor Wellspring
+1 Bonesplitter
+1 Skullclamp
+1 Ornithopter of Paradise
+1 Sai, Master Thopterist
+1 Whirler Rogue
+1 Padeem, Consul of Innovation
+1 Emry, Lurker of the Loch
+1 Etherium Sculptor
+1 Foundry Inspector
+1 Master of Etherium
+1 Thopter Spy Network
+1 Efficient Construction
+1 Retrofitter Foundry
+1 Sharding Sphinx
+1 Thopter Assembly
+1 Wurmcoil Engine
+1 Myr Battlesphere
+1 Tribute Mage
+1 Trinket Mage
+1 Phyrexian Metamorph
+1 Cyberdrive Awakener
+1 Steel Overseer
+1 Unwinding Clock
+1 Clock of Omens
+1 Voltaic Key
+1 Shimmer Myr
+1 Portal to Phyrexia
+1 Darksteel Forge
+1 Tezzeret the Seeker
+1 Tezzeret, Artifice Master
+1 Hedron Archive
+1 Fabricate
+1 Reshape
+1 Thoughtcast
+1 Rhystic Study
+1 Mystic Remora
+1 Brainstorm
+1 Ponder
+1 Preordain
+1 Fact or Fiction
+1 Counterspell
+1 Negate
+1 Pongify
+1 Rapid Hybridization
+1 Cyclonic Rift
+1 Swan Song
+1 Whir of Invention
+1 Island
+
+Maybeboard
+1 Thopter Foundry
+1 Tinker

@@ -8,6 +8,69 @@ use mtg_sim::manifest::{Manifest, MANIFEST_SCHEMA};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+#[allow(clippy::too_many_arguments)]
+pub fn build_manifest(db: &mtg_cards::CardDb, input: &str, commanders: &[String], games: usize, seed: u64, opponents: usize, turns: u32, plan: Option<&Path>, policy: &str) -> Result<Manifest> {
+    let (deck, report) = import(db, &ImportArgs { input: input.to_string(), commanders: commanders.to_vec(), out: None, strict: false })?;
+    if deck.commanders.is_empty() {
+        anyhow::bail!("no commander found in {input}. Next step: add a 'Commander' section or pass --commander NAME.\n{}", report.to_text());
+    }
+    let policy = match policy {
+        "strict" => UnsupportedPolicy::Strict,
+        "stub" => UnsupportedPolicy::Stub,
+        other => anyhow::bail!("unknown policy '{other}' (use stub or strict)"),
+    };
+    let forge = mtg_sim::scripts::default_forge();
+    let plan = match plan {
+        Some(p) => serde_json::from_str(&std::fs::read_to_string(p)?).with_context(|| format!("reading plan {}", p.display()))?,
+        None => {
+            let mut t = mtg_sim::decks::DefTable::with_forge(forge.clone());
+            let l = mtg_sim::decks::load_deck(db, &deck, &mut t, UnsupportedPolicy::Stub)?;
+            mtg_sim::plan::generate(&deck.id, &deck.name, &t.defs, &l.commanders, &l.library)
+        }
+    };
+    Ok(Manifest {
+        schema: MANIFEST_SCHEMA,
+        engine_version: mtg_engine::game::ENGINE_VERSION.into(),
+        compiler_version: mtg_engine::behavior::COMPILER_VERSION.into(),
+        script_set: mtg_sim::scripts::script_set_id(forge.as_deref()),
+        tagger_version: mtg_cards::tags::TAGGER_VERSION.into(),
+        pilot_version: mtg_sim::heuristic::PILOT_VERSION.into(),
+        data_snapshot: db.snapshot_id.clone(),
+        scenario_kind: "goldfish".into(),
+        scenario: GoldfishScenario { opponents, opponent_life: 40, turn_limit: turns, free_mulligan: true },
+        games,
+        master_seed: seed,
+        policy,
+        deck,
+        plan,
+        metrics: vec!["speed".into(), "mana".into(), "consistency".into(), "cards".into(), "failures".into()],
+        align_library: None,
+        seed_offset: 0,
+    })
+}
+
+pub fn compare(snapshot: &Option<PathBuf>, a: &crate::commands::CompareArgs, json: bool) -> Result<()> {
+    let db = load_db(snapshot)?;
+    let ma = build_manifest(&db, &a.deck_a, &[], a.games, a.seed, a.opponents, a.turns, None, "stub")?;
+    let mb = build_manifest(&db, &a.deck_b, &[], a.games, a.seed, a.opponents, a.turns, None, "stub")?;
+    let max = a.max_games.unwrap_or(a.games).max(a.games);
+    let (c, _, _) = mtg_sim::compare::compare(&db, &ma, &mb, !a.independent, a.games, max, a.until_half_width)?;
+    let dir = a.out.clone().unwrap_or_else(|| PathBuf::from(format!("runs/compare-s{}", a.seed)));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("comparison.json"), serde_json::to_string_pretty(&c)?)?;
+    std::fs::write(dir.join("manifest_a.json"), serde_json::to_string_pretty(&ma)?)?;
+    std::fs::write(dir.join("manifest_b.json"), serde_json::to_string_pretty(&mb)?)?;
+    let md = c.to_markdown();
+    std::fs::write(dir.join("comparison.md"), &md)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&c)?);
+    } else {
+        print!("{md}");
+        println!("Saved to {}", dir.display());
+    }
+    Ok(())
+}
+
 pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
     let db = load_db(snapshot)?;
     let (manifest, out_dir) = match &a.manifest {
@@ -18,40 +81,7 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
         }
         None => {
             let input = a.input.clone().ok_or_else(|| anyhow::anyhow!("give a deck file or --manifest"))?;
-            let (deck, report) = import(&db, &ImportArgs { input: input.clone(), commanders: a.commanders.clone(), out: None, strict: false })?;
-            if deck.commanders.is_empty() {
-                anyhow::bail!("no commander found in {input}. Next step: add a 'Commander' section or pass --commander NAME.\n{}", report.to_text());
-            }
-            let policy = match a.policy.as_str() {
-                "strict" => UnsupportedPolicy::Strict,
-                "stub" => UnsupportedPolicy::Stub,
-                other => anyhow::bail!("unknown policy '{other}' (use stub or strict)"),
-            };
-            let plan = match &a.plan {
-                Some(p) => serde_json::from_str(&std::fs::read_to_string(p)?).with_context(|| format!("reading plan {}", p.display()))?,
-                None => {
-                    let mut t = mtg_sim::decks::DefTable::with_forge(mtg_sim::scripts::default_forge());
-                    let l = mtg_sim::decks::load_deck(&db, &deck, &mut t, UnsupportedPolicy::Stub)?;
-                    mtg_sim::plan::generate(&deck.id, &deck.name, &t.defs, &l.commanders, &l.library)
-                }
-            };
-            let m = Manifest {
-                schema: MANIFEST_SCHEMA,
-                engine_version: mtg_engine::game::ENGINE_VERSION.into(),
-                compiler_version: mtg_engine::behavior::COMPILER_VERSION.into(),
-                script_set: mtg_sim::scripts::script_set_id(mtg_sim::scripts::default_forge().as_deref()),
-                tagger_version: mtg_cards::tags::TAGGER_VERSION.into(),
-                pilot_version: mtg_sim::heuristic::PILOT_VERSION.into(),
-                data_snapshot: db.snapshot_id.clone(),
-                scenario_kind: "goldfish".into(),
-                scenario: GoldfishScenario { opponents: a.opponents, opponent_life: 40, turn_limit: a.turns, free_mulligan: true },
-                games: a.games,
-                master_seed: a.seed,
-                policy,
-                deck: deck.clone(),
-                plan,
-                metrics: vec!["speed".into(), "mana".into(), "consistency".into(), "cards".into(), "failures".into()],
-            };
+            let m = build_manifest(&db, &input, &a.commanders, a.games, a.seed, a.opponents, a.turns, a.plan.as_deref(), &a.policy)?;
             let stem = Path::new(&input).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "deck".into());
             (m, a.out.clone().unwrap_or_else(|| PathBuf::from(format!("runs/{stem}-s{}", a.seed))))
         }
@@ -77,7 +107,8 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
         }
         w.finish()?;
     }
-    let md = mtg_sim::report::markdown(&manifest, &out.results, &out.fidelity, out.elapsed_secs, &out_dir.display().to_string());
+    std::fs::write(out_dir.join("anomalies.json"), serde_json::to_string_pretty(&out.anomalies)?)?;
+    let md = mtg_sim::report::markdown(&manifest, &out.results, &out.fidelity, &out.anomalies, out.elapsed_secs, &out_dir.display().to_string());
     std::fs::write(out_dir.join("report.md"), &md)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&serde_json::json!({"results": out.results, "fidelity": out.fidelity, "run_dir": out_dir}))?);

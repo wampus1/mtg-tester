@@ -44,6 +44,8 @@ enum Cmd {
     },
     /// Run a goldfish experiment
     Run(RunArgs),
+    /// Paired A/B comparison of two decks (same seeds, aligned libraries)
+    Compare(CompareArgs),
     /// Print the report of a finished run
     Report { run_dir: PathBuf },
     /// Re-simulate one game of a run and print it step by step with pilot reasoning
@@ -102,6 +104,30 @@ pub struct RunArgs {
     #[arg(long, default_value = "stub")]
     pub policy: String,
     /// Output directory (default: runs/<deck>-<seed>)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct CompareArgs {
+    pub deck_a: String,
+    pub deck_b: String,
+    #[arg(long, default_value_t = 1000)]
+    pub games: usize,
+    #[arg(long, default_value_t = 1)]
+    pub seed: u64,
+    #[arg(long, default_value_t = 3)]
+    pub opponents: usize,
+    #[arg(long, default_value_t = 20)]
+    pub turns: u32,
+    /// Use independent seeds for B (control; pairing is the default)
+    #[arg(long)]
+    pub independent: bool,
+    /// Keep adding batches of --games until the kill-turn CI half-width is at most this
+    #[arg(long)]
+    pub until_half_width: Option<f64>,
+    #[arg(long)]
+    pub max_games: Option<usize>,
     #[arg(long, short)]
     pub out: Option<PathBuf>,
 }
@@ -271,6 +297,7 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Cmd::Run(a) => crate::run::run(&cli.snapshot, a, cli.json),
+        Cmd::Compare(a) => crate::run::compare(&cli.snapshot, a, cli.json),
         Cmd::Scripts { cmd: ScriptsCmd::ImportForge { res_dir, commit, out } } => {
             let idx = mtg_sim::scripts::ForgeIndex::from_dir(res_dir, commit)?;
             let path = out.clone().unwrap_or_else(|| mtg_cards::data_dir().join("forge-index.json.gz"));

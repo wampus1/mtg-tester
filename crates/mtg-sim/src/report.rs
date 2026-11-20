@@ -19,7 +19,7 @@ fn bar(p: f64, width: usize) -> String {
     format!("{}{}", "#".repeat(k), ".".repeat(width.saturating_sub(k)))
 }
 
-pub fn markdown(m: &Manifest, r: &GoldfishResults, f: &FidelityReport, elapsed: f64, run_dir: &str) -> String {
+pub fn markdown(m: &Manifest, r: &GoldfishResults, f: &FidelityReport, anomalies: &[crate::anomaly::Anomaly], elapsed: f64, run_dir: &str) -> String {
     let mut s = String::new();
     let sc = &m.scenario;
     let exact_plays = f.play_weighted_by_tier.as_ref().and_then(|w| w.get("A")).copied().unwrap_or(0.0);
@@ -51,6 +51,12 @@ pub fn markdown(m: &Manifest, r: &GoldfishResults, f: &FidelityReport, elapsed: 
     ));
     if let Some(top) = r.failures.first() {
         s.push_str(&format!("- Most common reason for slow games: {} ({:.0}% of the {} slower-than-median games).\n", top.cause, 100.0 * top.share_of_slow, r.failures.iter().map(|x| x.games).sum::<usize>()));
+    }
+    let real: Vec<&crate::anomaly::Anomaly> = anomalies.iter().filter(|a| !a.kind.starts_with("info")).collect();
+    if real.is_empty() {
+        s.push_str("- Anomaly checks: none triggered (crashes, never-cast cards, implausible kills, runaway games, engine warnings, determinism re-check of 5 games).\n");
+    } else {
+        s.push_str(&format!("- Investigate: {} anomaly item(s), listed below under 'Investigate'.\n", real.len()));
     }
     s.push_str("\nThis is a simulation with stated limits: passive opponents (no blockers, removal or interaction), a heuristic pilot, and stubbed cards listed under Fidelity. It does not predict real-table results.\n\n");
     s.push_str(&format!(
@@ -96,6 +102,12 @@ pub fn markdown(m: &Manifest, r: &GoldfishResults, f: &FidelityReport, elapsed: 
                 _ => "-".into(),
             }
         ));
+    }
+    if !anomalies.is_empty() {
+        s.push_str("\n## Investigate\n\nThese patterns usually indicate a simulator problem (engine, card script or pilot), not a property of the deck.\n\n");
+        for a in anomalies {
+            s.push_str(&format!("- [{}] {}{}\n", a.kind, a.message, if a.games.is_empty() { String::new() } else { format!(" (games {})", a.games.iter().map(|g| g.to_string()).collect::<Vec<_>>().join(", ")) }));
+        }
     }
     s.push_str("\n## Fidelity\n\n```\n");
     s.push_str(&f.to_text(60));

@@ -1,4 +1,6 @@
 //! Pilots, scenarios, simulation orchestrator and analytics.
+pub mod anomaly;
+pub mod compare;
 pub mod decks;
 pub mod fidelity;
 pub mod goldfish;

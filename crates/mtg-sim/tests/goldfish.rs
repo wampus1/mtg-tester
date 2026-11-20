@@ -29,6 +29,8 @@ fn manifest(db: &CardDb, games: usize) -> Manifest {
         deck,
         plan,
         metrics: vec![],
+        align_library: None,
+        seed_offset: 0,
     }
 }
 

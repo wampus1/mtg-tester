@@ -147,3 +147,35 @@ pub fn random_deck(db: &CardDb, rng: &mut impl Rng) -> Deck {
     d.id = d.content_id();
     d
 }
+
+/// Reorder a library so cards in `reference` (oracle ids, with repeats) take the same positions;
+/// cards not in the reference fill the remaining positions in a stable order.
+pub fn align_library(lib: &[DefIdx], defs: &[CardDef], reference: &[String]) -> Vec<DefIdx> {
+    let mut pool: Vec<DefIdx> = lib.to_vec();
+    pool.sort_by(|a, b| defs[*a as usize].oracle_id.cmp(&defs[*b as usize].oracle_id));
+    let mut out: Vec<Option<DefIdx>> = vec![None; reference.len().max(lib.len())];
+    for (pos, oid) in reference.iter().enumerate() {
+        if let Some(i) = pool.iter().position(|d| &defs[*d as usize].oracle_id == oid) {
+            out[pos] = Some(pool.remove(i));
+        }
+    }
+    let mut rest = pool.into_iter();
+    for slot in out.iter_mut() {
+        if slot.is_none() {
+            *slot = rest.next();
+        }
+    }
+    out.into_iter().flatten().chain(rest).collect()
+}
+
+/// Canonical library reference order for a deck: oracle ids sorted, with repeats.
+pub fn library_reference(deck: &Deck) -> Vec<String> {
+    let mut v = vec![];
+    for e in &deck.mainboard {
+        for _ in 0..e.qty {
+            v.push(e.oracle_id.clone());
+        }
+    }
+    v.sort();
+    v
+}
