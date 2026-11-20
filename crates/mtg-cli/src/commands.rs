@@ -63,6 +63,28 @@ enum Cmd {
         #[arg(long, short)]
         out: Option<PathBuf>,
     },
+    /// Suggest validated card swaps
+    Optimize {
+        input: String,
+        #[arg(long, default_value_t = 3)]
+        max_swaps: usize,
+        /// Never cut these cards
+        #[arg(long = "keep")]
+        keep: Vec<String>,
+        /// Allow changing lands
+        #[arg(long)]
+        unlock_mana_base: bool,
+        #[arg(long, default_value_t = 3)]
+        bracket: u8,
+        #[arg(long, default_value_t = 200)]
+        screen_games: usize,
+        #[arg(long, default_value_t = 800)]
+        validate_games: usize,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
     /// Resilience: the deck with and without scripted opponent disruption (paired)
     Resilience(ResilienceArgs),
     /// Paired A/B comparison of two decks (same seeds, aligned libraries)
@@ -348,6 +370,24 @@ pub fn run() -> Result<()> {
         }
         Cmd::Compare(a) => crate::run::compare(&cli.snapshot, a, cli.json),
         Cmd::Resilience(a) => crate::run::resilience(&cli.snapshot, a, cli.json),
+        Cmd::Optimize { input, max_swaps, keep, unlock_mana_base, bracket, screen_games, validate_games, seed, out } => {
+            let db = load_db(&cli.snapshot)?;
+            let m = crate::run::build_manifest(&db, input, &[], *screen_games, *seed, 3, 20, None, "stub")?;
+            let c = mtg_sim::optimize::Constraints { max_swaps: *max_swaps, must_keep: keep.clone(), lock_mana_base: !*unlock_mana_base, bracket: *bracket, screen_games: *screen_games, validate_games: *validate_games, ..Default::default() };
+            let r = mtg_sim::optimize::optimize(&db, &m, &c)?;
+            let dir = out.clone().unwrap_or_else(|| PathBuf::from(format!("runs/optimize-s{seed}")));
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join("optimize.json"), serde_json::to_string_pretty(&r)?)?;
+            std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m)?)?;
+            let md = r.to_markdown();
+            std::fs::write(dir.join("optimize.md"), &md)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print!("{md}");
+            }
+            Ok(())
+        }
         Cmd::Pod { decks, games, seed, turns, out } => {
             if decks.len() < 2 || decks.len() > 6 {
                 anyhow::bail!("give 2 to 6 deck files (your deck first)");

@@ -109,3 +109,30 @@ fn anomaly_detector_catches_uncastable_card() {
     let clean = mtg_sim::manifest::run(&db, &m, &[], None).unwrap();
     assert!(!clean.anomalies.iter().any(|x| x.card.as_deref() == Some("Thought Vessel")), "{:?}", clean.anomalies);
 }
+
+/// Optimizer guards: never cuts interaction or stubs, only adds exact cards, keeps singleton.
+#[test]
+fn optimizer_respects_guards() {
+    let db = db();
+    let m = manifest(&db, &deck_text(), 60, 5);
+    let c = mtg_sim::optimize::Constraints { max_swaps: 2, cuts_considered: 3, adds_per_cut: 2, screen_games: 40, validate_games: 60, ..Default::default() };
+    let r = mtg_sim::optimize::optimize(&db, &m, &c).unwrap();
+    let interaction = ["Counterspell", "Negate", "Swan Song", "Pongify", "Rapid Hybridization", "Cyclonic Rift"];
+    for (cut, _) in &r.cuts_considered {
+        assert!(!interaction.contains(&cut.as_str()), "interaction card {cut} must not be cut");
+        let card = db.get(cut).unwrap();
+        assert!(mtg_engine::behavior::compile(&card).tier <= mtg_engine::Tier::B, "{cut} is a stub and must not be judged");
+        assert!(!card.is_land(), "mana base is locked by default");
+    }
+    for s in &r.suggestions {
+        let add = db.get(&s.swap_in[0]).unwrap();
+        assert_eq!(mtg_engine::behavior::compile(&add).tier, mtg_engine::Tier::A, "{} added but not exact", add.name);
+        assert!(add.color_identity.is_subset_of(mtg_cards::Colors::from_letters(&["U"])));
+    }
+    if let Some(cb) = &r.combined {
+        let mut ins = cb.swap_in.clone();
+        ins.sort();
+        ins.dedup();
+        assert_eq!(ins.len(), cb.swap_in.len(), "combined adds must be distinct");
+    }
+}

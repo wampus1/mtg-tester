@@ -4,7 +4,8 @@ A deck-agnostic Commander playtesting simulator: import a decklist, run thousand
 games, and get speed, mana and consistency statistics with confidence intervals, a fidelity
 report of which cards are simulated exactly, and step-by-step replays.
 
-Status: Phases 0-1 complete, Phases 2-3 partly done. See [STATUS.md](STATUS.md).
+Status: Phases 0-1 complete; first versions of Phases 2-5 and 7. See [STATUS.md](STATUS.md).
+License: GPL-3.0 (see LICENSE and NOTICE).
 
 ```bash
 cargo build --release
@@ -14,8 +15,17 @@ cargo build --release
 ./target/release/mtg run fixtures/decks/urza-artifacts.txt --games 1000 --seed 1
 ./target/release/mtg replay runs/urza-artifacts-s1 --game 3
 ./target/release/mtg coverage fixtures/decks/urza-artifacts.txt
+# Optional: use Forge's card scripts (GPL-3.0) for better coverage
+git clone --depth 1 --filter=blob:none --sparse https://github.com/Card-Forge/forge .cache/forge/repo
+git -C .cache/forge/repo sparse-checkout set forge-gui/res/cardsfolder forge-gui/res/tokenscripts
+./target/release/mtg scripts import-forge .cache/forge/repo/forge-gui/res --commit "$(git -C .cache/forge/repo rev-parse HEAD)"
+./target/release/mtg compare fixtures/decks/urza-artifacts.txt fixtures/decks/urza-artifacts-b.txt --games 1000
+./target/release/mtg resilience fixtures/decks/urza-artifacts.txt --preset mid
+./target/release/mtg pod fixtures/decks/urza-artifacts.txt fixtures/decks/reference/*.txt --games 500
+./target/release/mtg optimize fixtures/decks/urza-artifacts.txt --max-swaps 3
 ```
 
+Card behavior partly comes from translated [Forge](https://github.com/Card-Forge/forge) scripts (GPL-3.0).
 Card data is provided by [Scryfall](https://scryfall.com). Card names and text are property of
 Wizards of the Coast; this is unofficial Fan Content. No card images are distributed.
 Results are simulations with stated limitations and do not predict real-table outcomes.

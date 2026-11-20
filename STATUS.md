@@ -1,9 +1,9 @@
-# Status — 2026-11-19
+# Status — 2026-11-20
 
 ## Done
 **Phase 0 (discovery).** ADR-001 (own Rust engine; Forge/XMage kept as differential-test
 references), ADR-002 (Rust), ADR-005 (state/snapshots), ADR-007 (RNG streams), ADR-009
-(fidelity tiers). ADR-012 (licensing) is **open, waiting on the owner**. Risk register in
+(fidelity tiers), ADR-012 (licensing: **GPL-3.0**, decided 2026-11-20). Risk register in
 `docs/risk-register.md`.
 
 **Phase 1 (foundations), exit criteria met.**
@@ -29,29 +29,66 @@ references), ADR-002 (Rust), ADR-005 (state/snapshots), ADR-007 (RNG streams), A
 **Phase 2 (behavior pipeline), in progress.**
 - Card Script DSL v1 (JSON, schema-checked): effects, targets, modes, triggers, activated
   abilities, cost reductions, CDAs, tokens. Rule-based parser v1 for the common templates.
-- Fidelity tiers per card and per line, deck fidelity reports (by count and by plays), and a
-  pool coverage report with the most common inert templates.
-- Coverage of 32,643 commander-legal cards: **tier A 13.0% (17.5% popularity-weighted), B 1.0%,
-  C 85.8%, X 0.1%.** Phase 2's target (top few thousand cards at A/B) is **not met yet**.
+- Forge translator `forge-v1`: Forge's GPL-3.0 card scripts (34,480 cards, commit 9b60544) are
+  translated with a whitelist; anything unknown stays inert. Per card the better of parser and
+  Forge is used. Where both compile exactly (3,725 cards) they are cross-checked: the
+  cross-check found and fixed parser bugs (colors and "commander" read as subtypes, channel
+  abilities placed on the battlefield, land-creature tokens) and a translator bug
+  (`StrictlyOther` read as a subtype), plus an engine bug ("dies" triggers ignoring subtypes).
+  2 cards still disagree and are demoted to tier B.
+- Coverage of 32,643 commander-legal cards: **tier A 17.6% (22.7% popularity-weighted), B 1.3%,
+  C 80.9%, X 0.1%** (was 13.0% / 17.5% with the parser alone). Phase 2's target (top few
+  thousand cards at A/B) is **still not met**. `mtg coverage` and the `forge_gaps` example list
+  the most common inert constructs.
 
-**Phase 3 (pilot and goldfish), first version.**
-- Plan Profile v1 (generated from tags, editable JSON), heuristic pilot `heuristic-1` with
-  reasons, goldfish scenario (N passive opponents), experiment manifests with embedded deck and
-  plan, parallel seeded runs with crash isolation, metrics with CIs, failure taxonomy v1,
-  markdown report, `mtg replay` that verifies the recorded state hash.
-- Measured: 1,000 goldfish games of the fixture Urza deck in 4.2 s (about 14,000 games/min on 4 cores).
-  Rerunning the manifest gives identical results.
+**Phase 3 (pilot and goldfish), first version.** Plan Profile v1, heuristic pilot, goldfish
+scenario, manifests (now recording the script set), metrics with CIs, failure taxonomy,
+reports, verified replays. 1,000 goldfish games of the fixture deck: 6.0 s (about 10,000 games/min).
+
+**Phase 4 (statistics and comparison), core done.** `mtg compare`: paired A/B runs with common
+random numbers (same seeds, aligned libraries; paired kill-turn correlation 0.94 on the fixture
+swap), paired differences with CIs, p-values, labels, sample-size planner, sequential stopping
+(`--until-half-width`). Validated: identical decks give zero paired difference; with independent
+seeds the false-positive rate stays near 5% (at most 5 of 30, tested); a known slowdown (eight
+rocks replaced by Islands) is detected as "strong". Anomaly detector (crashes, never-cast cards,
+implausible kills, runaway games, engine warnings, determinism re-check) is in every report; it
+catches a seeded uncastable card, and on its first real run it found mana-solver budget
+overruns, fixed by symmetry breaking for identical sources. Not done: web UI, graphical replay viewer.
+
+**Phase 5 (interaction and pods), first version.** Scripted archetype opponents (removal with
+commander-first targeting, sweepers, counterspells, life clock) with casual/mid/high/cEDH presets
+in `data/opponent-presets.json` (author estimates, provenance printed in reports);
+`mtg run --preset`, `mtg resilience` (paired goldfish vs disruption: kill-rate change, losses to
+the clock, commander removal rate, recovery time, naive commander dependence, top targets);
+`mtg pod` for 2-6 real decks with randomized seats (500 four-player games in 15.6 s);
+`mtg generate` builds reference decks from popularity and role tags. Not done: opponents acting
+with priority, blockers for scripted opponents, threat assessment/politics, TrueSkill gauntlets.
+
+**Phase 7 (optimizer), first version.** `mtg optimize`: weak-card cuts from a baseline run,
+role-tag candidates in color identity, paired screening, validation on hold-out seeds in
+goldfish and against the mid preset, distinct-card greedy combination re-validated on a second
+hold-out set, confidence labels, mechanisms and risks. Guards: never cuts interaction (no
+scenario can value it yet), never cuts or adds stubbed cards, mana base locked by default,
+Game Changers only at bracket 4+. Not done: budget constraint (no price data), mana base
+optimizer, genetic or beam search.
+
+**Phases 6 and 8 not started** (search-based pilot and combo layer; differential testing against
+Forge, plugin SDK, packaging).
 
 ## Test suite
-`cargo test --release --workspace`: unit tests (mana solver incl. brute force, RNG, parsing,
-stats), 13 rules scenarios, 12 effect scenarios, 26 primitive scenarios, fuzz and determinism
-tests, and a goldfish reproducibility test. CI workflow in `.github/workflows/ci.yml`.
+`cargo test --release --workspace`: unit tests (mana solver incl. brute force with duplicate
+sources, RNG, parsing, stats), 13 rules scenarios, 12 effect scenarios, 26 primitive scenarios,
+fuzz and determinism tests, Forge translation and cross-check tests, goldfish and disruption
+reproducibility, comparison-procedure validation, anomaly and optimizer guard tests. Full-pool
+fuzz with Forge scripts: 1,500 games, 1.56 million actions, 0 invariant violations. CI workflow in `.github/workflows/ci.yml`.
 
 ## Known inaccuracies (read before trusting numbers)
-- 49 of the fixture deck's 100 cards are not exact; about half of its card plays are stubs.
-  Urza's Construct token is created, but Urza decks' artifact payoffs (Sai's thopters work;
-  Retrofitter Foundry, Tezzeret, Wurmcoil's death trigger don't) are partly inert. The reported kill turn
-  (median 13) therefore understates the deck.
+- 43 of the fixture deck's 100 cards are not exact; 45% of its card plays are stubs, so its
+  kill turn (median 12) understates the deck.
+- Opponent presets are estimates. The mid preset's clock (5 damage a turn from turn 5) decides
+  most disrupted games for slow decks; tune the presets before reading resilience numbers.
+- Pods: every seat uses the same heuristic pilot, which does not hold up interaction or play
+  politics. Reference decks are template lists, not tuned decks.
 - Not implemented: replacement-effect framework, layers 1-5, kicker/flashback/other alternative
   costs, planeswalker loyalty abilities, mana abilities with mana costs (filter lands),
   opponent interaction, protection, ward, regeneration, sagas/classes, transform.
@@ -60,13 +97,16 @@ tests, and a goldfish reproducibility test. CI workflow in `.github/workflows/ci
   enters-tapped lands always enter tapped; pain-land damage is modeled as life payment.
 - The pilot is a greedy heuristic (no search). No pilot benchmark suite yet.
 - Moxfield URL import is implemented but untested against the live site.
+- Battlefield safety cap: 1,000 permanents (token explosions end the game as a reported draw).
 
 ## Next
-1. Phase 2: parser templates by the coverage report's priority list (kicker, flashback,
-   loyalty abilities, "when ~ dies, create...", ETB modal, replacement effects), generated
-   scenario tests from rulings, review queue; then Plan Profile edits through `mtg plan`.
-2. Phase 3: pilot benchmark positions; profile hot paths.
-3. Phase 4: paired-seed A/B comparison (`mtg compare`), sample-size planner, anomaly detector.
+1. Coverage: extend the Forge translator for the biggest gaps (conditional statics, counters-based
+   properties, mana abilities with mana costs, modal triggers, planeswalker abilities,
+   kicker/flashback), and add generated scenario tests from rulings.
+2. Opponents that act with priority and block, so interaction cards can be valued (this also
+   lets the optimizer consider cutting them).
+3. Phase 6: search-based pilot with determinization; combo and loop handling.
+4. Web UI and replay viewer; differential testing against Forge.
 
 ## Blocked / needs owner
-- ADR-012 licensing choice (see the question in the session report).
+- Nothing blocked.
