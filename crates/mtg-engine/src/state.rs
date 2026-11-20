@@ -755,6 +755,9 @@ pub struct GameState {
     /// The object causing the triggers currently being scanned (scratch).
     #[serde(skip)]
     pub event_object_ctx: Option<ObjectId>,
+    /// Paying for a convoke spell: untapped creatures are mana sources (scratch).
+    #[serde(skip)]
+    pub convoke_ctx: std::cell::Cell<bool>,
     /// Permanents with combat-restriction statics, per battlefield version.
     #[serde(skip)]
     pub restrict_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,

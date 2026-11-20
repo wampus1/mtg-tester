@@ -2978,6 +2978,7 @@ fn keyword_line(
                 fd.etb_counters.push((kind, n, x));
             }
         }
+        "Convoke" => fd.convoke = true,
         "Enchant" => {
             let mut f = Filter::default();
             // "Enchant:<Valid>:<description>".
@@ -3655,6 +3656,49 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 && p.len() <= 3 =>
         {
             fd.must_attack = true;
+        }
+        "CantBeCast" => {
+            known_or_fail(
+                p,
+                &[
+                    "Mode",
+                    "ValidCard",
+                    "Caster",
+                    "Condition",
+                    "NumLimitEachTurn",
+                ],
+            )?;
+            let (caster, not_own_turn) = match p.get("Caster").map(|s| s.as_str()) {
+                Some("You") => (Who::You, false),
+                Some("Opponent") | Some("Player.Opponent") => (Who::Opponents, false),
+                None | Some("Player") => (Who::Any, false),
+                Some("Player.!Active") => (Who::Any, true),
+                Some("You.!Active") => (Who::You, true),
+                Some(c) => {
+                    fail(format!("static CantBeCast caster {c}"));
+                    return None;
+                }
+            };
+            let your_turn = match p.get("Condition").map(|s| s.as_str()) {
+                None => false,
+                Some("PlayerTurn") => true,
+                Some(c) => {
+                    fail(format!("static CantBeCast condition {c}"));
+                    return None;
+                }
+            };
+            let limit = match p.get("NumLimitEachTurn") {
+                None => None,
+                Some(n) => Some(n.parse().ok()?),
+            };
+            let filter = valid(p.get("ValidCard").map(|s| s.as_str()).unwrap_or("Card"))?;
+            fd.statics.push(StaticDef::CantCast {
+                filter,
+                caster,
+                your_turn,
+                not_own_turn,
+                limit,
+            });
         }
         "Panharmonicon" => {
             known_or_fail(

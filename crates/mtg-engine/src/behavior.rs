@@ -285,6 +285,21 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// Matching players can't cast matching spells (Grand Abolisher, Rule of Law).
+    CantCast {
+        filter: crate::script::Selector,
+        /// Who is restricted, relative to the source's controller.
+        caster: crate::script::Who,
+        /// Only during the source controller's turn.
+        #[serde(default)]
+        your_turn: bool,
+        /// Only while it is not the caster's turn.
+        #[serde(default)]
+        not_own_turn: bool,
+        /// "Can't cast more than N spells each turn."
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
     /// "If a permanent entering causes a triggered ability of a permanent you control to
     /// trigger, that ability triggers an additional time" (Panharmonicon).
     ExtraTrigger {
@@ -451,6 +466,9 @@ pub struct FaceDef {
     /// "This spell can't be countered."
     #[serde(default)]
     pub cant_be_countered: bool,
+    /// Convoke: creatures you tap help pay (each pays {1} or one mana of its color).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub convoke: bool,
     /// Saga: number of chapters (0 = not a saga).
     #[serde(default)]
     pub saga_chapters: u8,
@@ -833,6 +851,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         saga_chapters: 0,
         etb_choose: None,
         cant_be_countered: false,
+        convoke: false,
         etb_clone: None,
         must_attack: false,
         flashback: None,

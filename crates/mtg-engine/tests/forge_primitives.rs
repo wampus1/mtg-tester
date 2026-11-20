@@ -1027,3 +1027,58 @@ fn extra_land_flash_and_extra_etb_trigger() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn convoke_taps_creatures_to_pay() {
+    let swarm = fdef(
+        "Swarm Call",
+        "{3}{G}",
+        "Sorcery",
+        None,
+        None,
+        "K:Convoke\nA:SP$ Draw | NumCards$ 2 | SpellDescription$ Draw two cards.",
+    );
+    assert_eq!(swarm.tier, Tier::A, "{:?}", swarm.faces[0].lines);
+    let mut w = world(
+        vec![swarm],
+        &["Island", "Bear", "Bear", "Bear"],
+        &[],
+        &["Swarm Call"],
+    );
+    let st = &mut w.st;
+    let h = st.hand(0).len();
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Swarm Call"))
+        .expect("three green creatures and an Island pay {3}{G}");
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(st.hand(0).len(), h + 1);
+    assert!(on_battlefield(st, "Bear").iter().all(|&b| st.obj(b).tapped));
+    assert!(st.check_invariants().is_empty());
+}
+
+#[test]
+fn cast_limits_each_turn() {
+    let law = fdef("Law of One", "{2}{W}", "Enchantment", None, None, "S:Mode$ CantBeCast | ValidCard$ Card | Caster$ Player | NumLimitEachTurn$ 1 | Description$ Each player can't cast more than one spell each turn.");
+    let zap = fdef("Zap", "{1}", "Instant", None, None, "A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ Zap deals 3 damage to any target.");
+    assert_eq!(law.tier, Tier::A, "{:?}", law.faces[0].lines);
+    let mut w = world(
+        vec![law, zap],
+        &["Island", "Island", "Island", "Law of One"],
+        &[],
+        &["Zap", "Zap"],
+    );
+    let st = &mut w.st;
+    let zaps = |st: &GameState| {
+        st.legal_actions()
+            .into_iter()
+            .filter(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Zap" && targets == &[Target::Player(1)]))
+            .collect::<Vec<_>>()
+    };
+    st.apply(zaps(st)[0].clone()).unwrap();
+    resolve(st);
+    assert!(zaps(st).is_empty(), "second spell this turn is not allowed");
+    assert_eq!(st.player(1).life, 37);
+}

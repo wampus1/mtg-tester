@@ -385,6 +385,22 @@ impl GameState {
                     }
                 }
             }
+            // Convoke: tap an untapped creature for {1} or one mana of its color.
+            if self.convoke_ctx.get() && creature && !o.tapped && o.controller == p {
+                let c = self.chars(id);
+                let mut set = ManaTypeSet::of(&[ManaType::C]);
+                for col in c.colors.iter() {
+                    set = set.union(ManaTypeSet::of(&[ManaType::from_color(col)]));
+                }
+                options.push(SourceOption {
+                    slots: vec![OutputSlot { choices: set }],
+                    same_type: false,
+                    life_cost: 0,
+                    extra_harm: 2.0,
+                    input_generic: 0,
+                });
+                om.push((false, true));
+            }
             if options.is_empty() {
                 continue;
             }
@@ -404,6 +420,52 @@ impl GameState {
             meta.push(om);
         }
         (out, meta)
+    }
+
+    /// "Can't cast" restrictions that apply to `p` right now: (source, spell filter).
+    pub(crate) fn cast_bans(&self, p: PlayerId) -> Vec<(ObjectId, crate::script::Selector)> {
+        let mut out = vec![];
+        for s in self.static_sources() {
+            let ctrl = self.obj(s).controller;
+            for st in &self.face_of(s).statics {
+                let crate::behavior::StaticDef::CantCast {
+                    filter,
+                    caster,
+                    your_turn,
+                    not_own_turn,
+                    limit,
+                } = st
+                else {
+                    continue;
+                };
+                let who_ok = match caster {
+                    crate::script::Who::You => p == ctrl,
+                    crate::script::Who::Opponents => p != ctrl,
+                    crate::script::Who::Any => true,
+                };
+                if !who_ok
+                    || (*your_turn && self.turn.active != ctrl)
+                    || (*not_own_turn && self.turn.active == p)
+                {
+                    continue;
+                }
+                if let Some(n) = limit {
+                    if self.player(p).spells_cast_this_turn < *n {
+                        continue;
+                    }
+                }
+                out.push((s, filter.clone()));
+            }
+        }
+        out
+    }
+
+    /// Run `f` with convoke payment (untapped creatures as mana sources) on or off.
+    pub(crate) fn with_convoke<T>(&self, on: bool, f: impl FnOnce() -> T) -> T {
+        let prev = self.convoke_ctx.replace(on);
+        let r = f();
+        self.convoke_ctx.set(prev);
+        r
     }
 
     pub fn find_payment(&self, p: PlayerId, cost: &ManaCost) -> Option<mana::Payment> {
@@ -644,7 +706,14 @@ impl GameState {
                 })
                 .collect()
         };
+        let bans = self.cast_bans(p);
         for card in candidates {
+            if bans
+                .iter()
+                .any(|(s, sel)| self.matches(sel, self.obj(*s).controller, Some(*s), card))
+            {
+                continue;
+            }
             let d = self.def_of(card);
             for face in d.playable_faces() {
                 let f = &d.faces[face as usize];
@@ -663,6 +732,11 @@ impl GameState {
                     continue;
                 }
                 let base_mv = self.spell_cost(p, card, face, 0).mana_value();
+                let avail = if f.convoke {
+                    self.with_convoke(true, || self.mana_available(p))
+                } else {
+                    avail
+                };
                 if base_mv > avail {
                     continue;
                 }
@@ -737,7 +811,10 @@ impl GameState {
                     let xs_here: Vec<u32> = if alt > 0 { vec![0] } else { xs.clone() };
                     for x in xs_here {
                         let cost = self.spell_cost_alt(p, card, face, x, alt);
-                        if self.find_payment(p, &cost).is_none() {
+                        if self
+                            .with_convoke(f.convoke, || self.find_payment(p, &cost))
+                            .is_none()
+                        {
                             // Larger X will not be payable either.
                             break;
                         }
@@ -1648,8 +1725,9 @@ impl GameState {
     ) {
         let from = self.obj(card).zone;
         let cost = self.spell_cost_alt(p, card, face, x, alt);
+        let convoke = self.def_of(card).faces[face as usize].convoke;
         let pay = self
-            .find_payment(p, &cost)
+            .with_convoke(convoke, || self.find_payment(p, &cost))
             .expect("legal cast must be payable");
         let name = self.def_of(card).faces[face as usize].name.clone();
         let mv = self.def_of(card).faces[face as usize]
@@ -1679,7 +1757,9 @@ impl GameState {
                 .map(|a| a.label == "kicker")
                 .unwrap_or(false);
         self.obj_mut(new).kicked = kicked;
+        self.convoke_ctx.set(convoke);
         self.pay(p, &pay);
+        self.convoke_ctx.set(false);
         self.player_mut(p).spells_cast_this_turn += 1;
         self.emit(EventKind::SpellCast {
             player: p,
