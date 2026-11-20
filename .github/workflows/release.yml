@@ -1,6 +1,7 @@
 name: release
 # Builds ready-to-run downloads (Windows, Mac, Linux) and publishes them as the "latest-build"
-# pre-release on the repository's Releases page.
+# pre-release on the repository's Releases page. Uses no workflow artifacts: each build uploads
+# its zip directly to the release.
 on:
   push:
     branches: [main, "claude/**"]
@@ -15,27 +16,22 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  forge-index:
+  prepare:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Fetch Forge card scripts (pinned commit, card and token scripts only)
+      - name: Recreate the latest-build pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          git init forge && cd forge
-          git remote add origin https://github.com/Card-Forge/forge
-          git sparse-checkout set forge-gui/res/cardsfolder forge-gui/res/tokenscripts
-          git fetch --depth 1 --filter=blob:none origin "$FORGE_COMMIT"
-          git checkout FETCH_HEAD
-      - name: Index Forge scripts
-        run: cargo run --release -p mtg-cli -- scripts import-forge forge/forge-gui/res --commit "$FORGE_COMMIT" --out forge-index.json.gz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: forge-index
-          path: forge-index.json.gz
+          gh release delete latest-build --yes --cleanup-tag || true
+          gh release create latest-build \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Latest build" \
+            --notes "Ready-to-run build of ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Download the zip for your system, unzip it, and double-click mtg.exe (Windows) or run ./mtg in a terminal (Mac, Linux). See START-HERE.txt inside the zip. (Files appear here as each system's build finishes, about 10-15 minutes after a change.)"
   build:
-    needs: forge-index
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +41,9 @@ jobs:
           - { os: macos-latest, target: x86_64-apple-darwin, name: mac-intel, exe: mtg }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, name: linux, exe: mtg }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -55,16 +54,24 @@ jobs:
           key: ${{ matrix.target }}
       - name: Build
         run: cargo build --release -p mtg-cli --target ${{ matrix.target }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: forge-index
+      - name: Fetch Forge card scripts (pinned commit, card and token scripts only)
+        run: |
+          git init forge && cd forge
+          git remote add origin https://github.com/Card-Forge/forge
+          git sparse-checkout set forge-gui/res/cardsfolder forge-gui/res/tokenscripts
+          git fetch --depth 1 --filter=blob:none origin "$FORGE_COMMIT"
+          git checkout FETCH_HEAD
       - name: Package
-        shell: bash
         run: |
           D=mtg-tester
           mkdir -p $D/data
           cp target/${{ matrix.target }}/release/${{ matrix.exe }} $D/
-          cp forge-index.json.gz $D/data/
+          if [ "${{ matrix.name }}" != "mac-intel" ]; then
+            ./$D/${{ matrix.exe }} scripts import-forge forge/forge-gui/res --commit "$FORGE_COMMIT" --out $D/data/forge-index.json.gz
+          else
+            # Intel binary cannot run on the Apple-silicon runner: index with a native build.
+            cargo run --release -p mtg-cli -- scripts import-forge forge/forge-gui/res --commit "$FORGE_COMMIT" --out $D/data/forge-index.json.gz
+          fi
           cp data/learned/*.json $D/data/
           cp packaging/START-HERE.txt LICENSE NOTICE $D/
       - name: Zip (Windows)
@@ -74,26 +81,8 @@ jobs:
       - name: Zip (Mac, Linux)
         if: runner.os != 'Windows'
         run: zip -r mtg-tester-${{ matrix.name }}.zip mtg-tester
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mtg-tester-${{ matrix.name }}
-          path: mtg-tester-${{ matrix.name }}.zip
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: mtg-tester-*
-          merge-multiple: true
-      - name: Publish the latest-build pre-release
+      - name: Upload to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          gh release delete latest-build --yes --cleanup-tag || true
-          gh release create latest-build mtg-tester-*.zip \
-            --prerelease \
-            --target "$GITHUB_SHA" \
-            --title "Latest build" \
-            --notes "Ready-to-run build of ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Download the zip for your system, unzip it, and double-click mtg.exe (Windows) or run ./mtg in a terminal (Mac, Linux). See START-HERE.txt inside the zip."
+        run: gh release upload latest-build mtg-tester-${{ matrix.name }}.zip --clobber
