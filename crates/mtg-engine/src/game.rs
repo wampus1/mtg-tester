@@ -191,6 +191,17 @@ impl GameState {
         true
     }
 
+    /// A scripted opponent chump-blocks an attacker: it deals no combat damage this combat
+    /// (modeled by removing it from combat; the blocker itself is abstract).
+    pub fn external_chump(&mut self, actor: PlayerId, attacker: ObjectId) -> bool {
+        let Some(c) = self.combat.as_mut() else { return false };
+        let Some(pos) = c.attackers.iter().position(|a| a.id == attacker && !a.blocked) else { return false };
+        c.attackers.remove(pos);
+        let name = self.name(attacker);
+        self.emit(EventKind::External { actor, action: "chump block".into(), target: name });
+        true
+    }
+
     /// Life loss caused by a scripted opponent model (its creatures' attacks, drain, etc.).
     pub fn external_life_loss(&mut self, actor: PlayerId, player: PlayerId, n: i32) {
         let name = self.player(player).name.clone();

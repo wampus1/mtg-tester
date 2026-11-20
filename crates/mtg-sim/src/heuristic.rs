@@ -228,7 +228,20 @@ impl HeuristicPilot {
         // ---- priority ----
         let pass = find(&|a| *a == Action::PassPriority).unwrap_or(0);
         let my_turn = view.active == view.me;
-        if !my_turn || !view.step.is_main() || !view.stack.is_empty() {
+        if !view.stack.is_empty() {
+            return self.respond(view, defs, acts).unwrap_or(Choice { index: pass, reason: None });
+        }
+        if !my_turn {
+            // Instant-speed plays at the end of the turn before ours... approximated as any
+            // opponent's end step: removal on the biggest threat, draw spells, flash creatures.
+            if view.step == Step::End {
+                if let Some(c) = self.end_step_play(view, defs, acts) {
+                    return c;
+                }
+            }
+            return Choice { index: pass, reason: None };
+        }
+        if !view.step.is_main() {
             return Choice { index: pass, reason: None };
         }
         // 1. Land drop.
@@ -266,16 +279,30 @@ impl HeuristicPilot {
         }
         // 2. Spells.
         let turn = view.players[view.me as usize].turns_taken;
+        // Keep mana open for the cheapest counterspell in hand (from turn 3, if opponents can act).
+        let opponents_act = view.players.iter().any(|p| p.id != view.me && !p.lost && p.kind == mtg_engine::PlayerKind::Active);
+        let reserve: u32 = if turn >= 3 && opponents_act {
+            view.my_hand.iter().filter(|o| tag(&defs[o.def as usize], "counterspell")).map(|o| defs[o.def as usize].front().mana_cost.mana_value()).min().unwrap_or(0)
+        } else {
+            0
+        };
         let mut best: Option<(i32, usize, String)> = None;
         for (i, a) in acts.iter().enumerate() {
             let (score, why) = match a {
                 Action::Cast { card, face, x, targets, mode, .. } => {
                     let Some(o) = self.obj(view, *card) else { continue };
                     let d = &defs[o.def as usize];
-                    if self.plan.hold_up.contains(&d.name) {
+                    if self.plan.hold_up.contains(&d.name) && !opponents_act {
                         continue;
                     }
+                    if tag(d, "counterspell") {
+                        continue; // counterspells are cast only in response
+                    }
                     let f = &d.faces[*face as usize];
+                    let cost_mv = f.mana_cost.mana_value() + *x;
+                    if reserve > 0 && view.mana_available < cost_mv + reserve && o.zone != Zone::Command && !(tag(d, "ramp") && turn <= 4) {
+                        continue;
+                    }
                     let effects: Vec<Effect> = match &f.spell {
                         Some(sp) if !sp.modes.is_empty() => sp.modes[(*mode as usize).min(sp.modes.len() - 1)].1.clone(),
                         Some(sp) => sp.effects.clone(),
@@ -374,6 +401,94 @@ impl HeuristicPilot {
         Choice { index: pass, reason: None }
     }
 
+    /// Effects of the cast spell (mode-aware).
+    fn cast_effects(defs: &[CardDef], o: &ObjectView, face: u8, mode: u8) -> Vec<Effect> {
+        let f = &defs[o.def as usize].faces[face as usize];
+        match &f.spell {
+            Some(sp) if !sp.modes.is_empty() => sp.modes[(mode as usize).min(sp.modes.len() - 1)].1.clone(),
+            Some(sp) => sp.effects.clone(),
+            None => vec![],
+        }
+    }
+
+    /// Respond to the top of the stack: counter an opponent's threatening spell.
+    fn respond(&self, view: &InfoSetView, defs: &[CardDef], acts: &[Action]) -> Option<Choice> {
+        let top = view.stack.last()?;
+        if top.controller == view.me {
+            return None;
+        }
+        let td = &defs[top.def as usize];
+        let tf = td.front();
+        // Threat: mana value, commanders, and spells that would hit our permanents or us.
+        let mut threat = tf.mana_cost.mana_value() as i32;
+        if top.is_commander {
+            threat += 5;
+        }
+        if tag(td, "sweeper") || tag(td, "win_con_candidate") || tag(td, "extra_turn") {
+            threat += 4;
+        }
+        if tag(td, "removal") {
+            threat += 2;
+        }
+        if threat < 4 {
+            return None;
+        }
+        let mut best: Option<(i32, usize, String)> = None;
+        for (i, a) in acts.iter().enumerate() {
+            if let Action::Cast { card, face, targets, mode, .. } = a {
+                let Some(o) = self.obj(view, *card) else { continue };
+                let effs = Self::cast_effects(defs, o, *face, *mode);
+                let counters_top = effs.iter().enumerate().any(|(_, e)| matches!(e, Effect::CounterSpell { target, .. } if targets.get(*target as usize) == Some(&Target::Object(top.id))));
+                if !counters_top {
+                    continue;
+                }
+                let cost = defs[o.def as usize].faces[*face as usize].mana_cost.mana_value() as i32;
+                let score = threat * 2 - cost;
+                if best.as_ref().map(|b| score > b.0).unwrap_or(true) {
+                    best = Some((score, i, o.name.clone()));
+                }
+            }
+        }
+        best.map(|(_, i, name)| Choice { index: i, reason: Some(format!("counter {} (threat {threat}) with {name}", top.name)) })
+    }
+
+    /// Instant-speed plays on an opponent's end step.
+    fn end_step_play(&self, view: &InfoSetView, defs: &[CardDef], acts: &[Action]) -> Option<Choice> {
+        let mut best: Option<(i32, usize, String)> = None;
+        for (i, a) in acts.iter().enumerate() {
+            let Action::Cast { card, face, targets, mode, .. } = a else { continue };
+            let Some(o) = self.obj(view, *card) else { continue };
+            let d = &defs[o.def as usize];
+            if tag(d, "counterspell") {
+                continue;
+            }
+            let effs = Self::cast_effects(defs, o, *face, *mode);
+            if !self.targets_ok(view, &effs, targets) || self_harm(&effs, view, defs) {
+                continue;
+            }
+            let f = &d.faces[*face as usize];
+            let mut score = 0;
+            for e in &effs {
+                score += match e {
+                    Effect::Draw { who: PlayerRef::You, .. } => 6,
+                    Effect::Destroy { .. } | Effect::Exile { .. } | Effect::Bounce { .. } | Effect::DamageTarget { .. } => 2 + self.target_value(view, defs, targets),
+                    Effect::CreateToken { .. } => 3,
+                    _ => 0,
+                };
+            }
+            if f.spell.is_none() && f.type_line.has(CardType::Creature) {
+                score += 4 + f.mana_cost.mana_value() as i32; // flash creature
+            }
+            if score <= 2 {
+                continue;
+            }
+            if best.as_ref().map(|b| score > b.0).unwrap_or(true) {
+                best = Some((score, i, o.name.clone()));
+            }
+        }
+        best.map(|(s, i, n)| Choice { index: i, reason: Some(format!("end-step play {n} (score {s})")) })
+    }
+
     fn hand_color_needs(&self, view: &InfoSetView, defs: &[CardDef]) -> mtg_cards::Colors {
         let mut c = mtg_cards::Colors::NONE;
         for o in view.my_hand.iter().chain(view.command.iter().filter(|o| o.owner == view.me)) {
@@ -383,9 +498,20 @@ impl HeuristicPilot {
     }
 
     fn attack(&self, view: &InfoSetView, defs: &[CardDef], acts: &[Action], me: PlayerId) -> Choice {
-        // Attack the living opponent with the lowest life with every creature with power > 0,
-        // unless the defender has an untapped creature that would block and kill it for free.
-        let opp = view.players.iter().filter(|p| p.id != me && !p.lost).min_by_key(|p| (p.life, p.id)).map(|p| p.id);
+        // Target choice (transparent politics v1): an opponent we can kill this turn, otherwise the
+        // biggest threat (board power, commander out), ties to the lowest life.
+        let my_power: i32 = view.battlefield.iter().filter(|o| o.controller == me && !o.tapped && !o.summoning_sick && defs[o.def as usize].front().type_line.has(CardType::Creature)).map(|o| o.power.max(0)).sum();
+        let threat = |pid: PlayerId| -> i32 {
+            let board: i32 = view.battlefield.iter().filter(|o| o.controller == pid && defs[o.def as usize].front().type_line.has(CardType::Creature)).map(|o| o.power.max(0)).sum();
+            let cmd = view.battlefield.iter().any(|o| o.controller == pid && o.is_commander) as i32 * 5;
+            board + cmd
+        };
+        let alive: Vec<&mtg_engine::view::PlayerView> = view.players.iter().filter(|p| p.id != me && !p.lost).collect();
+        let opp = alive
+            .iter()
+            .find(|p| p.life <= my_power)
+            .or_else(|| alive.iter().max_by_key(|p| (threat(p.id), -p.life, std::cmp::Reverse(p.id))))
+            .map(|p| p.id);
         let blockers: Vec<&ObjectView> = view.battlefield.iter().filter(|o| Some(o.controller) == opp && !o.tapped && defs[o.def as usize].front().type_line.has(CardType::Creature)).collect();
         for (i, a) in acts.iter().enumerate() {
             if let Action::Attack { attacker, target: AttackTarget::Player(p) } = a {

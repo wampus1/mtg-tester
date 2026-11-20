@@ -30,6 +30,9 @@ pub struct DisruptionModel {
     /// From this turn, the table deals `clock_per_turn` damage to the deck at its upkeep.
     pub clock_from_turn: u32,
     pub clock_per_turn: i32,
+    /// Chump blocks per combat against the biggest non-trampling attacker.
+    #[serde(default)]
+    pub chump_blocks: u32,
 }
 
 #[derive(Deserialize)]
@@ -54,13 +57,14 @@ pub struct Disruptor {
     counters_left: u32,
     acted_turn: u32,
     clocked_turn: u32,
+    chumped_turn: u32,
     seen_stack: Vec<mtg_engine::ObjectId>,
     pub log: Vec<(u32, String)>,
 }
 
 impl Disruptor {
     pub fn new(m: DisruptionModel, game_seed: u64) -> Self {
-        Disruptor { rng: mtg_engine::rng::stream_rng(game_seed, "opponent-model"), removal_left: m.removal, sweepers_left: m.sweepers, counters_left: m.counters, acted_turn: 0, clocked_turn: 0, seen_stack: vec![], log: vec![], m }
+        Disruptor { rng: mtg_engine::rng::stream_rng(game_seed, "opponent-model"), removal_left: m.removal, sweepers_left: m.sweepers, counters_left: m.counters, acted_turn: 0, clocked_turn: 0, chumped_turn: 0, seen_stack: vec![], log: vec![], m }
     }
 
     fn actor(st: &GameState) -> u8 {
@@ -106,6 +110,22 @@ impl Disruptor {
                     if st.external_counter(actor, top) {
                         self.counters_left -= 1;
                         self.log.push((turn, format!("countered {name}")));
+                        changed = true;
+                    }
+                }
+            }
+        }
+        // Chump blocks: once per combat, after attackers are declared.
+        if st.turn.step == Step::DeclareBlockers && self.chumped_turn != turn && self.m.chump_blocks > 0 {
+            self.chumped_turn = turn;
+            for _ in 0..self.m.chump_blocks {
+                let target = st.combat.as_ref().and_then(|c| {
+                    c.attackers.iter().filter(|a| !a.blocked && !st.has_kw(a.id, mtg_engine::behavior::Keyword::Trample)).max_by_key(|a| (st.chars(a.id).power, a.id)).map(|a| a.id)
+                });
+                if let Some(t) = target {
+                    let name = st.name(t);
+                    if st.external_chump(actor, t) {
+                        self.log.push((turn, format!("chump-blocked {name}")));
                         changed = true;
                     }
                 }
