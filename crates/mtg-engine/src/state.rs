@@ -296,6 +296,10 @@ pub struct Combat {
     #[serde(with = "vecmap")]
     pub assignments: BTreeMap<ObjectId, Vec<(DamageTarget, i32)>>,
     pub damage_step_resolved: bool,
+    /// "One or more creatures deal combat damage" triggers already fired: (trigger source,
+    /// damaged player, damage step).
+    #[serde(default)]
+    pub once_fired: Vec<(ObjectId, PlayerId, u8)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

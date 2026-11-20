@@ -481,6 +481,11 @@ pub enum TriggerEvent {
     BlockedSelf,
     /// Whenever a creature matching the selector attacks (controller-relative).
     Attacks(Selector),
+    /// Whenever this deals damage (combat or not) to a player.
+    DamageToPlayerSelfAny,
+    /// Whenever one or more creatures you control matching the selector deal combat damage to
+    /// a player (once per player per damage step).
+    CombatDamageOnce(Selector),
 }
 
 /// A condition checked on the battlefield from the controller's point of view.

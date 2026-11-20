@@ -381,8 +381,9 @@ impl GameState {
                 } else {
                     self.change_life(p, -n, if combat { "combat damage" } else { "damage" });
                 }
+                self.on_damage_to_player(src);
                 if combat {
-                    self.on_combat_damage_to_player(src);
+                    self.on_combat_damage_to_player(src, p);
                     if let Some(key) = self.try_obj(src).and_then(|o| o.commander) {
                         let e = self.player_mut(p).commander_damage.entry(key).or_insert(0);
                         *e += n;

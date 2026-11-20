@@ -760,12 +760,45 @@ impl GameState {
         });
     }
 
-    pub(crate) fn on_combat_damage_to_player(&mut self, source: ObjectId) {
+    pub(crate) fn on_damage_to_player(&mut self, source: ObjectId) {
+        if self.try_obj(source).is_none() {
+            return;
+        }
+        self.scan_triggers(|_, src, ev| {
+            matches!(ev, TriggerEvent::DamageToPlayerSelfAny) && src == source
+        });
+    }
+
+    pub(crate) fn on_combat_damage_to_player(&mut self, source: ObjectId, player: PlayerId) {
         if self.try_obj(source).is_none() {
             return;
         }
         let sc = self.obj(source).controller;
+        // "One or more creatures": fire once per trigger source, damaged player and damage step.
+        let step = self.turn.step as u8;
+        let mut once: Vec<ObjectId> = vec![];
+        for s in self.zones.battlefield.clone() {
+            for tr in &self.face_of(s).triggers {
+                if let TriggerEvent::CombatDamageOnce(sel) = &tr.event {
+                    if self.obj(s).controller == sc && self.matches(sel, sc, Some(s), source) {
+                        once.push(s);
+                    }
+                }
+            }
+        }
+        once.retain(|s| {
+            self.combat
+                .as_ref()
+                .map(|c| !c.once_fired.contains(&(*s, player, step)))
+                .unwrap_or(false)
+        });
+        if let Some(c) = self.combat.as_mut() {
+            for s in &once {
+                c.once_fired.push((*s, player, step));
+            }
+        }
         self.scan_triggers(|st, src, ev| match ev {
+            TriggerEvent::CombatDamageOnce(_) => once.contains(&src),
             TriggerEvent::CombatDamageToPlayerSelf => src == source,
             TriggerEvent::CombatDamageToPlayer(sel) => {
                 st.obj(src).controller == sc && st.matches(sel, sc, Some(src), source)

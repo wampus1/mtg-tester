@@ -2240,8 +2240,11 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                     | Some("Card.EquippedBy")
                     | Some("Creature.EnchantedBy")
                     | Some("Card.AttachedBy")
-            ) && p.get("ValidTarget").map(|s| s.as_str()) == Some("Player")
-                && p.get("CombatDamage").map(|s| s.as_str()) == Some("True") =>
+                    | Some("Creature.AttachedBy")
+            ) && matches!(
+                p.get("ValidTarget").map(|s| s.as_str()),
+                Some("Player") | Some("Opponent")
+            ) && p.get("CombatDamage").map(|s| s.as_str()) == Some("True") =>
         {
             TriggerEvent::AttachedCombatDamageToPlayer
         }
@@ -2273,14 +2276,41 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
         }
         "DamageDone"
             if p.get("ValidSource").map(|s| s.as_str()) == Some("Card.Self")
-                && p.get("ValidTarget").map(|s| s.as_str()) == Some("Player")
+                && matches!(
+                    p.get("ValidTarget").map(|s| s.as_str()),
+                    Some("Player") | Some("Opponent")
+                )
                 && p.get("CombatDamage").map(|s| s.as_str()) == Some("True") =>
         {
             TriggerEvent::CombatDamageToPlayerSelf
         }
         "DamageDone"
-            if p.get("ValidTarget").map(|s| s.as_str()) == Some("Player")
-                && p.get("CombatDamage").map(|s| s.as_str()) == Some("True")
+            if p.get("ValidSource").map(|s| s.as_str()) == Some("Card.Self")
+                && matches!(
+                    p.get("ValidTarget").map(|s| s.as_str()),
+                    Some("Player") | Some("Opponent")
+                )
+                && !p.contains_key("CombatDamage") =>
+        {
+            TriggerEvent::DamageToPlayerSelfAny
+        }
+        "DamageDoneOnce"
+            if p.get("CombatDamage").map(|s| s.as_str()) == Some("True")
+                && matches!(
+                    p.get("ValidTarget").map(|s| s.as_str()),
+                    Some("Player") | Some("Opponent")
+                )
+                && p.get("ValidSource")
+                    .map(|v| v.ends_with("YouCtrl"))
+                    .unwrap_or(false) =>
+        {
+            TriggerEvent::CombatDamageOnce(valid(p.get("ValidSource")?)?)
+        }
+        "DamageDone"
+            if matches!(
+                p.get("ValidTarget").map(|s| s.as_str()),
+                Some("Player") | Some("Opponent")
+            ) && p.get("CombatDamage").map(|s| s.as_str()) == Some("True")
                 && p.get("ValidSource")
                     .map(|v| v.ends_with("YouCtrl"))
                     .unwrap_or(false) =>
