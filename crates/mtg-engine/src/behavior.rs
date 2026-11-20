@@ -138,6 +138,12 @@ pub struct ManaAbilityDef {
     /// "Tap an untapped artifact you control: Add {U}": the cost taps other permanents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tap_others: Option<(u32, crate::script::Selector)>,
+    /// Generic mana the ability costs ("{1}, {T}: Add {U}{B}").
+    #[serde(default)]
+    pub input_generic: u32,
+    /// The ability can be activated only while this holds (metalcraft, "if you control 5+ lands").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<crate::script::Condition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -210,6 +216,9 @@ pub struct FaceDef {
     /// Characteristic-defining P/T: each equal to the number of matching permanents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cda_count: Option<crate::script::Selector>,
+    /// The CDA sets power only (toughness is printed).
+    #[serde(default)]
+    pub cda_power_only: bool,
     /// "+1/+1 for each matching permanent".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pump_per: Option<crate::script::Selector>,
@@ -220,6 +229,9 @@ pub struct FaceDef {
     /// Flashback cost: may be cast from the graveyard for this cost, then exiled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flashback: Option<ManaCost>,
+    /// Alternative costs (overload, free-if-commander spells).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alt_costs: Vec<crate::script::AltCost>,
     pub lines: Vec<LineReport>,
 }
 
@@ -370,7 +382,7 @@ pub(crate) fn parse_line_v0(line: &str) -> Option<Vec<Parsed>> {
         if pain && note.is_none() {
             note = Some("1 damage to you modeled as paying 1 life".into());
         }
-        return Some(vec![Parsed::Mana(ManaAbilityDef { tap: true, life: life + pain as u32, prod, sacrifice: false, tap_others: None }, note)]);
+        return Some(vec![Parsed::Mana(ManaAbilityDef { tap: true, life: life + pain as u32, prod, sacrifice: false, tap_others: None, input_generic: 0, condition: None }, note)]);
     }
     if ETB_TAPPED.is_match(l) {
         return Some(vec![Parsed::EntersTapped(None)]);
@@ -493,10 +505,12 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         triggers: vec![],
         cost_reductions: vec![],
         cda_count: None,
+        cda_power_only: false,
         pump_per: None,
         etb_plus_counters: 0,
         must_attack: false,
         flashback: None,
+        alt_costs: vec![],
         lines: vec![],
     };
     let (p, pok) = parse_pt(&f.power);
@@ -517,7 +531,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         }
         if !types.is_empty() {
             let prod = if types.len() == 1 { ManaProd::Fixed(types) } else { ManaProd::OneOf(ManaTypeSet::of(&types)) };
-            fd.mana_abilities.push(ManaAbilityDef { tap: true, life: 0, prod, sacrifice: false, tap_others: None });
+            fd.mana_abilities.push(ManaAbilityDef { tap: true, life: 0, prod, sacrifice: false, tap_others: None, input_generic: 0, condition: None });
         }
     }
     let is_spell_face = fd.type_line.has(CardType::Instant) || fd.type_line.has(CardType::Sorcery);

@@ -38,7 +38,7 @@ fn target_harmful(effects: &[Effect], i: u8) -> Option<bool> {
     for e in effects {
         let r = match e {
             Effect::Destroy { what: ObjRef::Target(t) } | Effect::Exile { what: ObjRef::Target(t) } | Effect::Bounce { what: ObjRef::Target(t) } | Effect::Tap { what: ObjRef::Target(t) } if *t == i => Some(true),
-            Effect::DamageTarget { target, .. } | Effect::CounterSpell { target } if *target == i => Some(true),
+            Effect::DamageTarget { target, .. } | Effect::CounterSpell { target, .. } if *target == i => Some(true),
             Effect::Discard { who: PlayerRef::Target(t), .. } | Effect::LoseLife { who: PlayerRef::Target(t), .. } | Effect::Sacrifice { who: PlayerRef::Target(t), .. } | Effect::Mill { who: PlayerRef::Target(t), .. } if *t == i => Some(true),
             Effect::AddCounters { what: ObjRef::Target(t), .. } | Effect::Pump { what: ObjRef::Target(t), .. } | Effect::Untap { what: ObjRef::Target(t) } if *t == i => Some(false),
             Effect::Draw { who: PlayerRef::Target(t), .. } | Effect::GainLife { who: PlayerRef::Target(t), .. } if *t == i => Some(false),
@@ -197,6 +197,14 @@ impl HeuristicPilot {
             }
             Pending::DeclareAttackers { player } => return self.attack(view, defs, acts, *player),
             Pending::DeclareBlockers { .. } => return self.block(view, acts),
+            Pending::YesNo { prompt, .. } if prompt.starts_with("pay ") => {
+                // "Unless you pay": pay when affordable, keeping mana for our own turn.
+                let cost = prompt[4..].split(' ').next().and_then(|c| mtg_cards::ManaCost::parse(c).ok()).map(|c| c.mana_value()).unwrap_or(99);
+                let my_turn = view.active == view.me;
+                let pay = view.mana_available >= cost && (!my_turn || view.mana_available >= cost + 2);
+                let want = Action::ChooseOption(if pay { 1 } else { 0 });
+                return Choice { index: find(&|a| *a == want).unwrap_or(0), reason: Some(format!("{} {cost} (mana available {})", if pay { "pay" } else { "decline to pay" }, view.mana_available)) };
+            }
             Pending::CommanderToCommandZone { .. } | Pending::YesNo { .. } => {
                 return Choice { index: find(&|a| *a == Action::ChooseOption(1)).unwrap_or(0), reason: Some("yes".into()) };
             }
@@ -261,7 +269,7 @@ impl HeuristicPilot {
         let mut best: Option<(i32, usize, String)> = None;
         for (i, a) in acts.iter().enumerate() {
             let (score, why) = match a {
-                Action::Cast { card, face, x, targets, mode } => {
+                Action::Cast { card, face, x, targets, mode, .. } => {
                     let Some(o) = self.obj(view, *card) else { continue };
                     let d = &defs[o.def as usize];
                     if self.plan.hold_up.contains(&d.name) {

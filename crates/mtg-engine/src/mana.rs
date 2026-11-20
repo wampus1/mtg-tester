@@ -122,6 +122,11 @@ pub struct SourceOption {
     pub same_type: bool,
     pub life_cost: u32,
     pub extra_harm: f64,
+    /// Generic mana this activation itself costs (filter sources such as "{1}, {T}: Add {U}{B}").
+    /// It must be paid from other mana: at least this much must come from the pool or from
+    /// sources without an input cost.
+    #[serde(default)]
+    pub input_generic: u32,
 }
 
 /// A mana source the solver may use (each at most once, e.g. one tap).
@@ -461,6 +466,7 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
         let mut chosen: Vec<(usize, usize)> = Vec::new();
         let mut units = pool_units.clone();
         let need = slots.reqs.len() + slots.generic as usize;
+        let base0 = pool_units.len();
         #[allow(clippy::too_many_arguments)]
         fn dfs(
             k: usize,
@@ -477,6 +483,9 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
             budget_hit: &mut bool,
             remaining_units: &[usize],
             next_group: &[usize],
+            extra: u32,
+            base: usize,
+            max_input: u32,
         ) {
             *nodes += 1;
             if *nodes > req.node_budget {
@@ -488,8 +497,9 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
                     return;
                 }
             }
-            if units.len() >= need && feasible(units, slots) {
-                let waste = (units.len() - need) as f64 * WASTE_HARM;
+            let total_need = need + extra as usize;
+            if units.len() >= total_need && base >= max_input as usize && feasible(units, &with_extra(slots, extra)) {
+                let waste = (units.len() - total_need) as f64 * WASTE_HARM;
                 let total = harm + waste;
                 if best.as_ref().map(|b| total < b.0 - 1e-9).unwrap_or(true) {
                     *best = Some((total, chosen.clone(), vi));
@@ -509,12 +519,13 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
                 }
                 chosen.push((si, oi));
                 let h = harm + s.base_harm + o.life_cost as f64 * LIFE_HARM + o.extra_harm;
-                dfs(k + 1, order, req, slots, units, chosen, h, need, best, vi, nodes, budget_hit, remaining_units, next_group);
+                let nb = if o.input_generic == 0 { base + o.slots.len() } else { base };
+                dfs(k + 1, order, req, slots, units, chosen, h, need, best, vi, nodes, budget_hit, remaining_units, next_group, extra + o.input_generic, nb, max_input.max(o.input_generic));
                 chosen.pop();
                 units.truncate(before);
             }
             // Skipping this source skips the rest of its identical group too.
-            dfs(next_group[k], order, req, slots, units, chosen, harm, need, best, vi, nodes, budget_hit, remaining_units, next_group);
+            dfs(next_group[k], order, req, slots, units, chosen, harm, need, best, vi, nodes, budget_hit, remaining_units, next_group, extra, base, max_input);
         }
         // remaining_units[k] = max units obtainable from order[k..]
         let mut remaining = vec![0usize; order.len() + 1];
@@ -522,7 +533,7 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
             let s = &req.sources[order[k]];
             remaining[k] = remaining[k + 1] + s.options.iter().map(|o| o.slots.len()).max().unwrap_or(0);
         }
-        dfs(0, &order, req, slots, &mut units, &mut chosen, life_harm, need, &mut best, vi, &mut nodes, &mut budget_hit, &remaining, &next_group);
+        dfs(0, &order, req, slots, &mut units, &mut chosen, life_harm, need, &mut best, vi, &mut nodes, &mut budget_hit, &remaining, &next_group, 0, base0, 0);
     }
     let (harm, chosen, vi) = best?;
     let slots = &variants[vi];
@@ -539,7 +550,8 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
         }
         spans.push((si, oi, start, units.len()));
     }
-    let (types, used) = assign(&units, slots)?;
+    let extra: u32 = chosen.iter().map(|&(si, oi)| req.sources[si].options[oi].input_generic).sum();
+    let (types, used) = assign(&units, &with_extra(slots, extra))?;
     let activations = spans
         .iter()
         .map(|&(si, oi, a, b)| Activation { source: req.sources[si].id, option: oi, produced: types[a..b].to_vec() })
@@ -547,6 +559,20 @@ pub fn solve(req: &SolveRequest) -> Option<Payment> {
     let spent = (0..units.len()).filter(|&i| used[i]).map(|i| ManaUnit { ty: types[i], snow: units[i].snow }).collect();
     let ability_life = chosen.iter().map(|&(si, oi)| req.sources[si].options[oi].life_cost).sum();
     Some(Payment { activations, phyrexian_life: slots.life, ability_life, harm, spent, budget_hit })
+}
+
+fn with_extra(slots: &Slots, extra: u32) -> Slots {
+    if extra == 0 {
+        return slots.clone();
+    }
+    let mut s = slots.clone();
+    s.generic += extra;
+    s
+}
+
+/// Generic mana consumed by the inputs of the chosen activations (part of `Payment::spent`).
+pub fn input_generic_of(req: &SolveRequest, p: &Payment) -> u32 {
+    p.activations.iter().map(|a| req.sources.iter().find(|s| s.id == a.source).map(|s| s.options[a.option].input_generic).unwrap_or(0)).sum()
 }
 
 /// Brute-force reference: enumerate every subset/option/color assignment. Exponential; tests only.
@@ -560,12 +586,20 @@ pub fn brute_force_min_harm(req: &SolveRequest) -> Option<f64> {
         let mut harm = 0.0;
         let mut units: Vec<Vec<ManaTypeSet>> = Vec::new(); // per unit list of fixed alternatives (same_type expanded later)
         let mut groups: Vec<(Vec<OutputSlot>, bool)> = Vec::new();
+        let mut inputs = 0u32;
+        let mut base = req.pool.units.len();
+        let mut max_input = 0u32;
         for (i, &c) in choice.iter().enumerate() {
             if c > 0 {
                 let s = &req.sources[i];
                 let o = &s.options[c - 1];
                 harm += s.base_harm + o.life_cost as f64 * LIFE_HARM + o.extra_harm;
                 groups.push((o.slots.clone(), o.same_type));
+                inputs += o.input_generic;
+                max_input = max_input.max(o.input_generic);
+                if o.input_generic == 0 {
+                    base += o.slots.len();
+                }
             }
         }
         let _ = &mut units;
@@ -606,7 +640,11 @@ pub fn brute_force_min_harm(req: &SolveRequest) -> Option<f64> {
             concrete = next;
             snows.extend(std::iter::repeat(snow).take(slots.len()));
         }
-        for v in &variants {
+        for v0 in &variants {
+            if base < max_input as usize {
+                break;
+            }
+            let v = &with_extra(v0, inputs);
             let need = v.reqs.len() + v.generic as usize;
             for types in &concrete {
                 // exact check by trying all assignments of requirements to units (permutations via matching on fixed types is exact)
@@ -644,7 +682,7 @@ mod tests {
     fn src(id: u32, opts: Vec<(Vec<&[ManaType]>, bool, u32)>, base: f64) -> ManaSource {
         ManaSource {
             id,
-            options: opts.into_iter().map(|(sl, same, life)| SourceOption { slots: sl.into_iter().map(|c| OutputSlot { choices: ManaTypeSet::of(c) }).collect(), same_type: same, life_cost: life, extra_harm: 0.0 }).collect(),
+            options: opts.into_iter().map(|(sl, same, life)| SourceOption { slots: sl.into_iter().map(|c| OutputSlot { choices: ManaTypeSet::of(c) }).collect(), same_type: same, life_cost: life, extra_harm: 0.0, input_generic: 0 }).collect(),
             base_harm: base,
             snow: false,
         }
@@ -757,7 +795,8 @@ mod tests {
                 for _ in 0..nslots {
                     slots.push(OutputSlot { choices: ManaTypeSet(mask) });
                 }
-                opts.push(SourceOption { slots, same_type: same, life_cost: if rng.gen_bool(0.2) { 1 } else { 0 }, extra_harm: 0.0 });
+                let input = if nslots == 2 && rng.gen_bool(0.3) { 1 } else { 0 };
+                opts.push(SourceOption { slots, same_type: same, life_cost: if rng.gen_bool(0.2) { 1 } else { 0 }, extra_harm: 0.0, input_generic: input });
             }
             sources.push(ManaSource { id, options: opts, base_harm: [1.0, 1.0, 3.0][rng.gen_range(0..3)], snow: false });
         }
@@ -786,6 +825,21 @@ mod tests {
         assert!(feasible_count > 500, "test instances should often be feasible ({feasible_count})");
     }
 
+    /// A filter source ({1}, {T}: Add {U}{B}) needs other mana to activate.
+    #[test]
+    fn filter_source_needs_base_mana() {
+        let pool = ManaPool::default();
+        let signet = ManaSource { id: 1, options: vec![SourceOption { slots: vec![OutputSlot { choices: ManaTypeSet::of(&[U]) }, OutputSlot { choices: ManaTypeSet::of(&[B]) }], same_type: false, life_cost: 0, extra_harm: 0.0, input_generic: 1 }], base_harm: 1.2, snow: false };
+        let cost = ManaCost::parse("{U}").unwrap();
+        assert!(solve(&req(&cost, &pool, std::slice::from_ref(&signet))).is_none(), "a signet alone cannot pay");
+        let island = src(2, vec![(vec![&[U]], false, 0)], 1.0);
+        let cost2 = ManaCost::parse("{U}{B}").unwrap();
+        let s = vec![signet.clone(), island];
+        let p = solve(&req(&cost2, &pool, &s)).unwrap();
+        assert_eq!(p.activations.len(), 2, "island pays the signet, signet pays U and B");
+        assert_eq!(p.spent.len(), 3);
+    }
+
     /// Many identical sources (an Urza board): solved exactly within budget.
     #[test]
     fn many_identical_sources() {
@@ -810,7 +864,11 @@ mod tests {
             if let Some(p) = solve(&r) {
                 // spent units must satisfy at least one variant exactly
                 let us: Vec<Unit> = p.spent.iter().map(|u| Unit { choices: ManaTypeSet::of(&[u.ty]), snow: u.snow, group: u32::MAX }).collect();
-                let ok = expand(&cost, 40, true).iter().any(|v| v.life == p.phyrexian_life && v.reqs.len() + v.generic as usize == us.len() && matching(&us, v));
+                let extra = input_generic_of(&r, &p);
+                let ok = expand(&cost, 40, true).iter().any(|v| {
+                    let v = with_extra(v, extra);
+                    v.life == p.phyrexian_life && v.reqs.len() + v.generic as usize == us.len() && matching(&us, &v)
+                });
                 assert!(ok, "invalid payment {p:?} for {cost}");
                 for a in &p.activations {
                     let s = sources.iter().find(|s| s.id == a.source).unwrap();

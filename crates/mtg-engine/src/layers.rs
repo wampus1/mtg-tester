@@ -94,7 +94,9 @@ impl GameState {
         if let Some(sel) = &f.cda_count {
             let n = self.count_matching(sel, o.controller, Some(id));
             c.power = n;
-            c.toughness = n;
+            if !f.cda_power_only {
+                c.toughness = n;
+            }
         }
         if let Some(sel) = &f.pump_per {
             let n = self.count_matching(sel, o.controller, Some(id));

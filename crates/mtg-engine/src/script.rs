@@ -37,6 +37,9 @@ pub struct Selector {
     pub max_mv: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tapped: Option<bool>,
+    /// Must (or must not) be a commander.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commander: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +73,10 @@ pub enum Amount {
     X,
     /// Number of objects matching the selector (on the battlefield).
     Count(Selector),
+    /// Power of target i as it last existed (last known information).
+    TargetPower(u8),
+    /// Mana value of target i (last known information).
+    TargetManaValue(u8),
 }
 
 impl Amount {
@@ -86,6 +93,8 @@ pub enum PlayerRef {
     EachPlayer,
     /// The player chosen as target number i (or the controller of target object i).
     Target(u8),
+    /// The player who caused the trigger ("that player").
+    EventPlayer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,9 +159,21 @@ pub enum Effect {
     Tap { what: ObjRef },
     Untap { what: ObjRef },
     Sacrifice { who: PlayerRef, filter: Selector, n: Amount },
-    CounterSpell { target: u8 },
+    CounterSpell {
+        target: u8,
+        /// "Counter target spell unless its controller pays {N}": the controller pays whenever able.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unless: Option<ManaCost>,
+    },
     CreateToken { token: TokenSpec, n: Amount, #[serde(default)] tapped: bool },
-    Search { filter: Selector, n: u32, to: SearchDest },
+    Search {
+        filter: Selector,
+        n: u32,
+        to: SearchDest,
+        /// Who searches their library (default: you). "Its controller may search ..." uses a target's controller.
+        #[serde(default = "you", skip_serializing_if = "is_you")]
+        who: PlayerRef,
+    },
     PutLandFromHand { tapped: bool },
     Scry { n: u32 },
     Surveil { n: u32 },
@@ -171,6 +192,10 @@ pub enum Effect {
     Dig { n: u32, take: u32, filter: Selector, rest_to_graveyard: bool },
     /// Return N permanents you control matching the selector to their owner's hand (you choose).
     ReturnChosen { filter: Selector, n: u32 },
+    /// Do `effects` unless `payer` pays `cost` (the payer decides).
+    Unless { payer: PlayerRef, cost: ManaCost, effects: Vec<Effect> },
+    /// Exile all cards from the graveyards of these players.
+    ExileGraveyard { who: PlayerRef },
     /// Put N counters of a named kind on objects (charge, quest, ...).
     AddNamedCounters { what: ObjRef, counter: String, n: Amount },
 }
@@ -199,6 +224,14 @@ pub enum TriggerEvent {
     BeginCombatYours,
     /// A creature you control matching the selector deals combat damage to a player.
     CombatDamageToPlayer(Selector),
+    /// An opponent casts a spell matching the selector ("that player" = the caster).
+    OpponentCasts(Selector),
+    /// An opponent draws a card ("that player" = the drawer).
+    OpponentDraws,
+    /// The creature this Equipment/Aura is attached to dies / attacks / deals combat damage to a player.
+    AttachedDies,
+    AttachedAttacks,
+    AttachedCombatDamageToPlayer,
 }
 
 /// A condition checked on the battlefield from the controller's point of view.
@@ -240,6 +273,8 @@ pub struct CostDef {
     pub loyalty: Option<i32>,
     /// Discard N cards (any) as a cost.
     pub discard_cards: u32,
+    /// Remove N +1/+1 counters from this permanent as a cost.
+    pub remove_plus_counters: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,6 +310,62 @@ pub struct SpellDef {
     pub choose: u32,
 }
 
+/// An alternative way to cast a spell (overload, "you may pay {0} rather than ... if you control a commander").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AltCost {
+    pub cost: ManaCost,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<Condition>,
+    /// Replacement spell text (overload: "target" becomes "each").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spell: Option<SpellDef>,
+    pub label: String,
+}
+
+/// Turn a targeted spell into its overloaded version: each target spec becomes "each" matching.
+pub fn overload(sp: &SpellDef) -> Option<SpellDef> {
+    fn conv(e: &Effect, specs: &[TargetSpec]) -> Option<Effect> {
+        let each = |i: &u8| -> Option<ObjRef> {
+            let t = specs.get(*i as usize)?;
+            if t.kind != TargetKind::Permanent {
+                return None;
+            }
+            Some(ObjRef::Each(t.filter.clone()))
+        };
+        Some(match e {
+            Effect::Destroy { what: ObjRef::Target(i) } => Effect::Destroy { what: each(i)? },
+            Effect::Exile { what: ObjRef::Target(i) } => Effect::Exile { what: each(i)? },
+            Effect::Bounce { what: ObjRef::Target(i) } => Effect::Bounce { what: each(i)? },
+            Effect::Tap { what: ObjRef::Target(i) } => Effect::Tap { what: each(i)? },
+            Effect::Untap { what: ObjRef::Target(i) } => Effect::Untap { what: each(i)? },
+            Effect::Pump { what: ObjRef::Target(i), power, toughness, keywords } => Effect::Pump { what: each(i)?, power: *power, toughness: *toughness, keywords: keywords.clone() },
+            Effect::AddCounters { what: ObjRef::Target(i), kind, n } => Effect::AddCounters { what: each(i)?, kind: *kind, n: n.clone() },
+            Effect::DamageTarget { target, n } => {
+                let t = specs.get(*target as usize)?;
+                if t.kind != TargetKind::Permanent {
+                    return None;
+                }
+                Effect::DamageEach { filter: t.filter.clone(), n: n.clone() }
+            }
+            other => {
+                // Effects that do not reference targets are kept.
+                let mut probe = vec![other.clone()];
+                offset_targets(&mut probe, 100);
+                if probe[0] != *other {
+                    return None;
+                }
+                other.clone()
+            }
+        })
+    }
+    if sp.targets.is_empty() || !sp.modes.is_empty() {
+        return None;
+    }
+    let effects: Option<Vec<Effect>> = sp.effects.iter().map(|e| conv(e, &sp.targets)).collect();
+    Some(SpellDef { targets: vec![], effects: effects?, modes: vec![], choose: 0 })
+}
+
 /// Static cost reduction: spells you cast matching `filter` cost `generic` less.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -289,12 +380,21 @@ pub struct CostReduction {
 }
 
 /// Human-readable text for an effect (used for explanations and round-trip checks).
+fn you() -> PlayerRef {
+    PlayerRef::You
+}
+fn is_you(p: &PlayerRef) -> bool {
+    *p == PlayerRef::You
+}
+
 pub fn describe(e: &Effect) -> String {
     use Effect::*;
     let amt = |a: &Amount| match a {
         Amount::N(n) => n.to_string(),
         Amount::X => "X".into(),
         Amount::Count(_) => "a count".into(),
+        Amount::TargetPower(i) => format!("target {i}'s power"),
+        Amount::TargetManaValue(i) => format!("target {i}'s mana value"),
     };
     match e {
         Draw { who, n } => format!("{who:?} draws {}", amt(n)),
@@ -310,7 +410,7 @@ pub fn describe(e: &Effect) -> String {
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
         Sacrifice { who, n, .. } => format!("{who:?} sacrifices {}", amt(n)),
-        CounterSpell { target } => format!("counter target spell {target}"),
+        CounterSpell { target, .. } => format!("counter target spell {target}"),
         CreateToken { token, n, .. } => format!("create {} {} token(s)", amt(n), token.name),
         Search { n, to, .. } => format!("search for {n} card(s) to {to:?}"),
         PutLandFromHand { .. } => "put a land from hand onto the battlefield".into(),
@@ -327,6 +427,8 @@ pub fn describe(e: &Effect) -> String {
         Dig { n, take, .. } => format!("look at the top {n}, take up to {take}"),
         ReturnChosen { n, .. } => format!("return {n} permanent(s) you control to hand"),
         AddNamedCounters { what, counter, n } => format!("put {} {counter} counter(s) on {what:?}", amt(n)),
+        ExileGraveyard { who } => format!("exile the graveyard of {who:?}"),
+        Unless { payer, cost, effects } => format!("unless {payer:?} pays {cost}: {}", effects.iter().map(describe).collect::<Vec<_>>().join(", ")),
     }
 }
 
@@ -348,10 +450,15 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
     for e in effs.iter_mut() {
         use Effect::*;
         match e {
-            Draw { who, .. } | Discard { who, .. } | GainLife { who, .. } | LoseLife { who, .. } | DamagePlayers { who, .. } | Sacrifice { who, .. } | Mill { who, .. } => pl(who, k),
-            DamageTarget { target, .. } | CounterSpell { target } | ReturnFromGraveyard { target, .. } => *target += k,
+            Draw { who, .. } | Discard { who, .. } | GainLife { who, .. } | LoseLife { who, .. } | DamagePlayers { who, .. } | Sacrifice { who, .. } | Mill { who, .. } | Search { who, .. } => pl(who, k),
+            DamageTarget { target, .. } | CounterSpell { target, .. } | ReturnFromGraveyard { target, .. } => *target += k,
+            ExileGraveyard { who } => pl(who, k),
             Destroy { what } | Exile { what } | Bounce { what } | Tap { what } | Untap { what } | AddCounters { what, .. } | Pump { what, .. } | AddNamedCounters { what, .. } => obj(what, k),
             May { effects } => offset_targets(effects, k),
+            Unless { payer, effects, .. } => {
+                pl(payer, k);
+                offset_targets(effects, k)
+            }
             _ => {}
         }
     }

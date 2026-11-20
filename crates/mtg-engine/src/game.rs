@@ -135,6 +135,7 @@ impl GameState {
                 cast_from: None,
                 mode: 0,
                 loyalty_turn: 0,
+                alt: 0,
             },
         );
         id
@@ -239,6 +240,7 @@ impl GameState {
             let top = self.zones.library[p as usize][0];
             let new = self.move_to(top, Zone::Hand(p), false);
             self.player_mut(p).cards_drawn_this_turn += 1;
+            self.on_draw(p);
             if self.config.record_events {
                 let name = self.name(new);
                 self.emit(EventKind::Draw { player: p, card: new, name });
@@ -273,9 +275,11 @@ impl GameState {
         } else if let Some(list) = self.zone_list(from) {
             list.retain(|&x| x != id);
         }
+        let mut attached_lki: Vec<ObjectId> = vec![];
         if from == Zone::Battlefield {
             // Things attached to it become unattached; it stops being attached.
             let attached: Vec<ObjectId> = self.zones.battlefield.iter().copied().filter(|&x| self.obj(x).attached_to == Some(id)).collect();
+            attached_lki = attached.clone();
             for a in attached {
                 self.obj_mut(a).attached_to = None;
                 self.emit(EventKind::Unattach { attachment: a });
@@ -314,7 +318,7 @@ impl GameState {
             self.emit(EventKind::ZoneChange { old: id, new, name, from, to });
         }
         if from == Zone::Battlefield && matches!(to, Zone::Graveyard(_)) {
-            self.on_dies(&old, new);
+            self.on_dies(&old, new, &attached_lki);
         }
         new
     }

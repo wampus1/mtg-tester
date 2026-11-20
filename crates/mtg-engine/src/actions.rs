@@ -13,7 +13,7 @@ pub enum Action {
     Bottom(ObjectId),
     PassPriority,
     PlayLand { card: ObjectId, face: u8 },
-    Cast { card: ObjectId, face: u8, x: u32, targets: Vec<Target>, mode: u8 },
+    Cast { card: ObjectId, face: u8, x: u32, targets: Vec<Target>, mode: u8, /** 0 = normal cost, k = alternative cost k-1 */ alt: u8 },
     Activate { source: ObjectId, ability: u8, targets: Vec<Target> },
     Attack { attacker: ObjectId, target: AttackTarget },
     Block { blocker: ObjectId, attacker: ObjectId },
@@ -129,6 +129,11 @@ impl GameState {
                 if m.tap_others.is_some() {
                     continue;
                 }
+                if let Some(c) = &m.condition {
+                    if !self.condition_holds(c, p, Some(id)) {
+                        continue;
+                    }
+                }
                 if m.tap && (o.tapped || (creature && self.summoning_sick(id))) {
                     continue;
                 }
@@ -139,14 +144,14 @@ impl GameState {
                 let flex: u32 = slots.iter().map(|s: &OutputSlot| s.choices.count()).max().unwrap_or(1);
                 let sac_harm = if m.sacrifice { 2.0 } else { 0.0 };
                 let sc = scarcity(&slots);
-                options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 + sac_harm + sc });
+                options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 + sac_harm + sc, input_generic: m.input_generic });
                 om.push((m.sacrifice, m.tap));
             }
             for (gsrc, sel, m) in &static_grants {
                 if self.matches(sel, p, Some(*gsrc), id) && !(m.tap && (o.tapped || (creature && self.summoning_sick(id)))) {
                     if let Some((slots, same)) = prod_slots(&m.prod) {
                         let flex: u32 = slots.iter().map(|s: &OutputSlot| s.choices.count()).max().unwrap_or(1);
-                        options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 });
+                        options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.01 * (flex.saturating_sub(1)) as f64, input_generic: m.input_generic });
                         om.push((m.sacrifice, m.tap));
                     }
                 }
@@ -156,7 +161,7 @@ impl GameState {
                     let (_, sel) = m.tap_others.as_ref().unwrap();
                     if self.matches(sel, p, Some(*gsrc), id) {
                         if let Some((slots, same)) = prod_slots(&m.prod) {
-                            options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.05 });
+                            options.push(SourceOption { slots, same_type: same, life_cost: m.life, extra_harm: 0.05, input_generic: m.input_generic });
                             om.push((false, true));
                         }
                     }
@@ -254,11 +259,16 @@ impl GameState {
     }
 
     /// Total cost of casting `card` with `face` and X.
-    pub fn spell_cost(&self, _p: PlayerId, card: ObjectId, face: u8, x: u32) -> ManaCost {
+    pub fn spell_cost(&self, p: PlayerId, card: ObjectId, face: u8, x: u32) -> ManaCost {
+        self.spell_cost_alt(p, card, face, x, 0)
+    }
+
+    pub fn spell_cost_alt(&self, _p: PlayerId, card: ObjectId, face: u8, x: u32, alt: u8) -> ManaCost {
         let o = self.obj(card);
         let d = &self.defs[o.def as usize];
-        let base = match (o.zone, &d.faces[face as usize].flashback) {
-            (Zone::Graveyard(_), Some(fb)) => fb.with_x(x),
+        let base = match (o.zone, &d.faces[face as usize].flashback, alt) {
+            (_, _, k) if k > 0 => d.faces[face as usize].alt_costs[(k - 1) as usize].cost.with_x(x),
+            (Zone::Graveyard(_), Some(fb), _) => fb.with_x(x),
             _ => d.faces[face as usize].mana_cost.with_x(x),
         };
         let mut cost = self.apply_cost_reductions(o.controller, card, face, base);
@@ -329,34 +339,47 @@ impl GameState {
                 } else {
                     vec![0]
                 };
-                // (mode, target sets) pairs
-                let mut mode_targets: Vec<(u8, Vec<Vec<Target>>)> = vec![];
-                if f.type_line.has_sub("Aura") {
-                    mode_targets.push((0, self.aura_targets(p, card, face).into_iter().map(|t| vec![t]).collect()));
-                } else if let Some(sp) = &f.spell {
-                    if sp.modes.is_empty() {
-                        mode_targets.push((0, if sp.targets.is_empty() { vec![vec![]] } else { self.target_combos(p, &sp.targets, Some(card)) }));
-                    } else {
-                        for (mi, (specs, _)) in sp.modes.iter().enumerate() {
-                            mode_targets.push((mi as u8, if specs.is_empty() { vec![vec![]] } else { self.target_combos(p, specs, Some(card)) }));
+                // Normal cost plus alternative costs whose conditions hold (not from the graveyard).
+                let mut alts: Vec<u8> = vec![0];
+                if self.obj(card).zone != Zone::Graveyard(p) {
+                    for (k, ac) in f.alt_costs.iter().enumerate() {
+                        if ac.condition.as_ref().map(|c| self.condition_holds(c, p, None)).unwrap_or(true) {
+                            alts.push(k as u8 + 1);
                         }
                     }
-                } else {
-                    mode_targets.push((0, vec![vec![]]));
                 }
-                mode_targets.retain(|(_, t)| !t.is_empty());
-                if mode_targets.is_empty() {
-                    continue;
-                }
-                for x in xs {
-                    let cost = self.spell_cost(p, card, face, x);
-                    if self.find_payment(p, &cost).is_none() {
-                        // Larger X will not be payable either.
-                        break;
+                for alt in alts {
+                    let spell = if alt > 0 { f.alt_costs[(alt - 1) as usize].spell.as_ref().or(f.spell.as_ref()) } else { f.spell.as_ref() };
+                    // (mode, target sets) pairs
+                    let mut mode_targets: Vec<(u8, Vec<Vec<Target>>)> = vec![];
+                    if f.type_line.has_sub("Aura") {
+                        mode_targets.push((0, self.aura_targets(p, card, face).into_iter().map(|t| vec![t]).collect()));
+                    } else if let Some(sp) = spell {
+                        if sp.modes.is_empty() {
+                            mode_targets.push((0, if sp.targets.is_empty() { vec![vec![]] } else { self.target_combos(p, &sp.targets, Some(card)) }));
+                        } else {
+                            for (mi, (specs, _)) in sp.modes.iter().enumerate() {
+                                mode_targets.push((mi as u8, if specs.is_empty() { vec![vec![]] } else { self.target_combos(p, specs, Some(card)) }));
+                            }
+                        }
+                    } else {
+                        mode_targets.push((0, vec![vec![]]));
                     }
-                    for (mode, sets) in &mode_targets {
-                        for t in sets {
-                            out.push(Action::Cast { card, face, x, targets: t.clone(), mode: *mode });
+                    mode_targets.retain(|(_, t)| !t.is_empty());
+                    if mode_targets.is_empty() {
+                        continue;
+                    }
+                    let xs_here: Vec<u32> = if alt > 0 { vec![0] } else { xs.clone() };
+                    for x in xs_here {
+                        let cost = self.spell_cost_alt(p, card, face, x, alt);
+                        if self.find_payment(p, &cost).is_none() {
+                            // Larger X will not be payable either.
+                            break;
+                        }
+                        for (mode, sets) in &mode_targets {
+                            for t in sets {
+                                out.push(Action::Cast { card, face, x, targets: t.clone(), mode: *mode, alt });
+                            }
                         }
                     }
                 }
@@ -401,6 +424,9 @@ impl GameState {
             if cur + l < 0 {
                 return None;
             }
+        }
+        if a.cost.remove_plus_counters > 0 && (*o.counters.get(&CounterKind::PlusOne).unwrap_or(&0) as u32) < a.cost.remove_plus_counters {
+            return None;
         }
         let value = |id: ObjectId| -> (bool, u32, i32, ObjectId) {
             let f = self.face_of(id);
@@ -640,7 +666,7 @@ impl GameState {
                 self.on_enter(new);
                 self.turn.passes = 0;
             }
-            (Pending::Priority { .. }, Action::Cast { card, face, x, targets, mode }) => self.cast(p, card, face, x, targets, mode),
+            (Pending::Priority { .. }, Action::Cast { card, face, x, targets, mode, alt }) => self.cast(p, card, face, x, targets, mode, alt),
             (Pending::Priority { .. }, Action::Activate { source, ability, targets }) => {
                 let a = self.face_of(source).activated[ability as usize].clone();
                 match a {
@@ -649,7 +675,7 @@ impl GameState {
                         self.pay(p, &pay);
                         let name = self.name(source);
                         self.emit(EventKind::AbilityActivated { player: p, source, name, ability: format!("Equip {cost}") });
-                        self.zones.stack.push(StackItem::Ability(AbilityOnStack { source, controller: p, kind: AbilityKind::Equip, targets }));
+                        self.zones.stack.push(StackItem::Ability(AbilityOnStack { source, controller: p, kind: AbilityKind::Equip, targets, event_player: None }));
                     }
                     ActivatedDef::Ability(ab) => {
                         let plan = self.ability_costs_ok(p, source, &ab).expect("legal ability must be payable");
@@ -672,6 +698,9 @@ impl GameState {
                         }
                         if ab.cost.pay_life > 0 {
                             self.change_life(p, -(ab.cost.pay_life as i32), "paid life");
+                        }
+                        if ab.cost.remove_plus_counters > 0 {
+                            *self.obj_mut(source).counters.entry(CounterKind::PlusOne).or_insert(0) -= ab.cost.remove_plus_counters as i32;
                         }
                         if let Some(l) = ab.cost.loyalty {
                             let turn = self.turn.number;
@@ -699,7 +728,7 @@ impl GameState {
                             self.move_to(source, Zone::Graveyard(p), false);
                             self.emit(EventKind::Discard { player: p, card: source, name });
                         }
-                        self.zones.stack.push(StackItem::Ability(AbilityOnStack { source, controller: p, kind: AbilityKind::Activated { def, face, index: ability as u16 }, targets }));
+                        self.zones.stack.push(StackItem::Ability(AbilityOnStack { source, controller: p, kind: AbilityKind::Activated { def, face, index: ability as u16 }, targets, event_player: None }));
                     }
                 }
                 self.turn.passes = 0;
@@ -782,9 +811,10 @@ impl GameState {
         self.advance();
     }
 
-    fn cast(&mut self, p: PlayerId, card: ObjectId, face: u8, x: u32, targets: Vec<Target>, mode: u8) {
+    #[allow(clippy::too_many_arguments)]
+    fn cast(&mut self, p: PlayerId, card: ObjectId, face: u8, x: u32, targets: Vec<Target>, mode: u8, alt: u8) {
         let from = self.obj(card).zone;
-        let cost = self.spell_cost(p, card, face, x);
+        let cost = self.spell_cost_alt(p, card, face, x, alt);
         let pay = self.find_payment(p, &cost).expect("legal cast must be payable");
         let name = self.def_of(card).faces[face as usize].name.clone();
         let mv = self.def_of(card).faces[face as usize].mana_cost.mana_value() + x * self.def_of(card).faces[face as usize].mana_cost.x_count();
@@ -802,6 +832,7 @@ impl GameState {
             o.controller = p;
             o.cast_from = Some(from);
             o.mode = mode;
+            o.alt = alt;
         }
         self.pay(p, &pay);
         self.player_mut(p).spells_cast_this_turn += 1;
@@ -865,7 +896,8 @@ impl GameState {
                     self.on_enter(new);
                 } else {
                     self.emit(EventKind::Resolve { card: id, name });
-                    match &f.spell {
+                    let spell = if o.alt > 0 { f.alt_costs.get((o.alt - 1) as usize).and_then(|a| a.spell.as_ref()).or(f.spell.as_ref()) } else { f.spell.as_ref() };
+                    match spell {
                         Some(sp) => {
                             let (specs, effects) = if sp.modes.is_empty() { (sp.targets.clone(), sp.effects.clone()) } else { sp.modes[(o.mode as usize).min(sp.modes.len() - 1)].clone() };
                             self.begin_resolution(id, o.def, o.controller, &specs, o.targets.clone(), o.x, effects, Some(id));
@@ -891,6 +923,9 @@ impl GameState {
                             }
                         }
                         self.begin_resolution(ab.source, def, ab.controller, &t.targets, ab.targets.clone(), 0, t.effects, None);
+                        if let Some(r) = self.resolving.as_mut() {
+                            r.event_player = ab.event_player;
+                        }
                         self.continue_resolution();
                     }
                     AbilityKind::Activated { def, face, index } => {

@@ -357,7 +357,7 @@ fn effect(s: &str, cx: &mut Ctx) -> Option<Vec<Effect>> {
     if let Some(c) = COUNTER.captures(s) {
         let f = if c[1].trim().is_empty() { Selector::default() } else { selector(c[1].trim())? };
         let t = cx.add_target(TargetSpec { kind: TargetKind::Spell, filter: f, optional: false });
-        return Some(vec![Effect::CounterSpell { target: t }]);
+        return Some(vec![Effect::CounterSpell { target: t, unless: None }]);
     }
     if let Some(c) = RETURN_GY.captures(s) {
         let f = selector(&c[2])?;
@@ -396,7 +396,7 @@ fn effect(s: &str, cx: &mut Ctx) -> Option<Vec<Effect>> {
     }
     if SEARCH2.is_match(s) {
         let basic = Selector { any_type: vec![CardType::Land], basic: true, ..Default::default() };
-        return Some(vec![Effect::Search { filter: basic.clone(), n: 1, to: SearchDest::Battlefield { tapped: true } }, Effect::Search { filter: basic, n: 1, to: SearchDest::Hand }]);
+        return Some(vec![Effect::Search { filter: basic.clone(), n: 1, to: SearchDest::Battlefield { tapped: true }, who: PlayerRef::You }, Effect::Search { filter: basic, n: 1, to: SearchDest::Hand, who: PlayerRef::You }]);
     }
     if let Some(c) = SEARCH.captures(s) {
         let n = match &c[1] {
@@ -411,7 +411,7 @@ fn effect(s: &str, cx: &mut Ctx) -> Option<Vec<Effect>> {
             "onto the battlefield" => SearchDest::Battlefield { tapped: false },
             _ => SearchDest::LibraryTop,
         };
-        return Some(vec![Effect::Search { filter: f, n, to }]);
+        return Some(vec![Effect::Search { filter: f, n, to, who: PlayerRef::You }]);
     }
     if let Some(c) = SCRY.captures(s) {
         return Some(vec![Effect::Scry { n: c[1].parse().ok()? }]);
@@ -755,10 +755,16 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
             if let Some(body) = eff.strip_prefix("add ") {
                 let body = body.trim_end_matches('.');
                 let prod = mana_prod(body)?;
-                if cost.mana.is_some() || cost.pay_life > 0 && !cost.tap || cost.discard_self {
+                // Only generic mana input costs ("{1}, {T}: Add ...") are supported.
+                let input = match &cost.mana {
+                    None => 0,
+                    Some(m) if m.symbols.iter().all(|s| matches!(s, mtg_cards::ManaSymbol::Generic(_))) && cost.tap => m.mana_value(),
+                    Some(_) => return None,
+                };
+                if cost.pay_life > 0 && !cost.tap || cost.discard_self || cost.sacrifice_other.is_some() || cost.discard_cards > 0 {
                     return None;
                 }
-                return Some(vec![Parsed::Mana(ManaAbilityDef { tap: cost.tap, life: cost.pay_life, prod, sacrifice: cost.sacrifice_self, tap_others: cost.tap_others.clone() }, None)]);
+                return Some(vec![Parsed::Mana(ManaAbilityDef { tap: cost.tap, life: cost.pay_life, prod, sacrifice: cost.sacrifice_self, tap_others: cost.tap_others.clone(), input_generic: input, condition: None }, None)]);
             }
             let mut targets = vec![];
             let effs = effects(&eff, &mut targets)?;

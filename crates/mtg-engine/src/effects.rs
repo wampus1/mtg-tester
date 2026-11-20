@@ -64,6 +64,11 @@ impl GameState {
                 return false;
             }
         }
+        if let Some(c) = s.commander {
+            if o.commander.is_some() != c {
+                return false;
+            }
+        }
         true
     }
 
@@ -88,6 +93,11 @@ impl GameState {
             Some(Who::You) if o.controller != me => return false,
             Some(Who::Opponents) if o.controller == me => return false,
             _ => {}
+        }
+        if let Some(c) = s.commander {
+            if o.commander.is_some() != c {
+                return false;
+            }
         }
         !(s.other && Some(id) == src)
     }
@@ -256,6 +266,10 @@ impl GameState {
     // ---------- triggers ----------
 
     fn queue_trigger(&mut self, source: ObjectId, def: DefIdx, face: u8, controller: PlayerId, index: usize) {
+        self.queue_trigger_ctx(source, def, face, controller, index, None);
+    }
+
+    fn queue_trigger_ctx(&mut self, source: ObjectId, def: DefIdx, face: u8, controller: PlayerId, index: usize, event_player: Option<PlayerId>) {
         if let Some(c) = &self.defs[def as usize].faces[face as usize].triggers[index].condition {
             if !self.condition_holds(c, controller, self.try_obj(source).map(|_| source)) {
                 return;
@@ -264,10 +278,14 @@ impl GameState {
         let text = self.defs[def as usize].faces[face as usize].triggers[index].text.clone();
         let name = self.defs[def as usize].name.clone();
         self.emit(EventKind::TriggerQueued { source, name, text });
-        self.pending_triggers.push(PendingTrigger { source, def, face, controller, index: index as u16 });
+        self.pending_triggers.push(PendingTrigger { source, def, face, controller, index: index as u16, event_player });
     }
 
     fn scan_triggers(&mut self, pred: impl Fn(&GameState, ObjectId, &TriggerEvent) -> bool) {
+        self.scan_triggers_ctx(pred, None)
+    }
+
+    fn scan_triggers_ctx(&mut self, pred: impl Fn(&GameState, ObjectId, &TriggerEvent) -> bool, event_player: Option<PlayerId>) {
         let mut hits = vec![];
         for &id in &self.zones.battlefield {
             let o = self.obj(id);
@@ -279,7 +297,7 @@ impl GameState {
             }
         }
         for (id, d, f, c, i) in hits {
-            self.queue_trigger(id, d, f, c, i);
+            self.queue_trigger_ctx(id, d, f, c, i, event_player);
         }
     }
 
@@ -287,16 +305,30 @@ impl GameState {
     pub(crate) fn on_enter(&mut self, entered: ObjectId) {
         let ctrl = self.obj(entered).controller;
         let is_land = self.face_of(entered).type_line.has(CardType::Land);
-        self.scan_triggers(|st, src, ev| match ev {
+        self.scan_triggers_ctx(|st, src, ev| match ev {
             TriggerEvent::EntersSelf => src == entered,
             TriggerEvent::Enters(sel) => st.obj(src).controller == ctrl && st.matches(sel, st.obj(src).controller, Some(src), entered) && !(sel.other && src == entered),
             TriggerEvent::LandfallYours => is_land && st.obj(src).controller == ctrl,
             _ => false,
-        });
+        }, Some(ctrl));
     }
 
     /// A permanent left the battlefield to its owner's graveyard ("dies" if it was a creature).
-    pub(crate) fn on_dies(&mut self, old: &GameObject, new_id: ObjectId) {
+    pub(crate) fn on_dies(&mut self, old: &GameObject, new_id: ObjectId, attachments: &[ObjectId]) {
+        // "Whenever equipped/enchanted creature dies" on the attachments (still on the battlefield).
+        let defs0 = self.defs.clone();
+        let was_creature = defs0[old.def as usize].faces[(old.face as usize).min(defs0[old.def as usize].faces.len() - 1)].type_line.has(CardType::Creature);
+        if was_creature {
+            for &a in attachments {
+                if let Some(ao) = self.try_obj(a) {
+                    let (d, f, c) = (ao.def, ao.face, ao.controller);
+                    let trig: Vec<usize> = defs0[d as usize].faces[f as usize].triggers.iter().enumerate().filter(|(_, t)| t.event == TriggerEvent::AttachedDies).map(|(i, _)| i).collect();
+                    for i in trig {
+                        self.queue_trigger(a, d, f, c, i);
+                    }
+                }
+            }
+        }
         let defs = self.defs.clone();
         let def = &defs[old.def as usize];
         let face = &def.faces[(old.face as usize).min(def.faces.len() - 1)];
@@ -306,12 +338,12 @@ impl GameState {
         // Leaves-the-battlefield abilities of the object itself look back in time.
         let own: Vec<usize> = face.triggers.iter().enumerate().filter(|(_, t)| t.event == TriggerEvent::DiesSelf).map(|(i, _)| i).collect();
         for i in own {
-            self.queue_trigger(new_id, old.def, old.face, old.controller, i);
+            self.queue_trigger_ctx(new_id, old.def, old.face, old.controller, i, Some(old.controller));
         }
         let tl = face.type_line.clone();
         let ctrl = old.controller;
         let is_token = old.is_token;
-        self.scan_triggers(|st, src, ev| match ev {
+        self.scan_triggers_ctx(|st, src, ev| match ev {
             TriggerEvent::Dies(sel) => {
                 let me = st.obj(src).controller;
                 (sel.any_type.is_empty() || sel.any_type.iter().any(|t| tl.has(*t)))
@@ -326,7 +358,7 @@ impl GameState {
                     && sel.all_types.iter().all(|t| tl.has(*t))
             }
             _ => false,
-        });
+        }, Some(ctrl));
     }
 
     pub(crate) fn on_cast(&mut self, caster: PlayerId, spell: ObjectId) {
@@ -334,10 +366,28 @@ impl GameState {
             TriggerEvent::YouCast(sel) => st.obj(src).controller == caster && st.matches(sel, caster, Some(src), spell),
             _ => false,
         });
+        self.scan_triggers_ctx(
+            |st, src, ev| match ev {
+                TriggerEvent::OpponentCasts(sel) => st.obj(src).controller != caster && st.matches(sel, st.obj(src).controller, Some(src), spell),
+                _ => false,
+            },
+            Some(caster),
+        );
+    }
+
+    pub(crate) fn on_draw(&mut self, drawer: PlayerId) {
+        if self.turn.number == 0 {
+            return; // opening hands and mulligans
+        }
+        self.scan_triggers_ctx(|st, src, ev| matches!(ev, TriggerEvent::OpponentDraws) && st.obj(src).controller != drawer, Some(drawer));
     }
 
     pub(crate) fn on_attack(&mut self, attacker: ObjectId) {
-        self.scan_triggers(|_, src, ev| matches!(ev, TriggerEvent::AttacksSelf) && src == attacker);
+        self.scan_triggers(|st, src, ev| match ev {
+            TriggerEvent::AttacksSelf => src == attacker,
+            TriggerEvent::AttachedAttacks => st.obj(src).attached_to == Some(attacker),
+            _ => false,
+        });
     }
 
     pub(crate) fn on_combat_damage_to_player(&mut self, source: ObjectId) {
@@ -348,6 +398,7 @@ impl GameState {
         self.scan_triggers(|st, src, ev| match ev {
             TriggerEvent::CombatDamageToPlayerSelf => src == source,
             TriggerEvent::CombatDamageToPlayer(sel) => st.obj(src).controller == sc && st.matches(sel, sc, Some(src), source),
+            TriggerEvent::AttachedCombatDamageToPlayer => st.obj(src).attached_to == Some(source),
             _ => false,
         });
     }
@@ -400,7 +451,7 @@ impl GameState {
     }
 
     pub(crate) fn push_trigger(&mut self, t: PendingTrigger, targets: Vec<Target>) {
-        self.zones.stack.push(StackItem::Ability(AbilityOnStack { source: t.source, controller: t.controller, kind: AbilityKind::Triggered { def: t.def, face: t.face, index: t.index }, targets }));
+        self.zones.stack.push(StackItem::Ability(AbilityOnStack { source: t.source, controller: t.controller, kind: AbilityKind::Triggered { def: t.def, face: t.face, index: t.index }, targets, event_player: t.event_player }));
     }
 
     // ---------- resolution ----------
@@ -440,7 +491,19 @@ impl GameState {
         }
         let mut queue: Vec<(Effect, Option<PlayerId>)> = effects.into_iter().map(|e| (e, None)).collect();
         queue.reverse();
-        self.resolving = Some(Resolution { source, def, controller, targets: checked, x, queue, previous: vec![], spell, awaiting: None });
+        let target_lki = checked
+            .iter()
+            .map(|t| match t {
+                Target::Object(o) if self.try_obj(*o).is_some() => {
+                    let ob = self.obj(*o);
+                    let pw = if ob.zone == Zone::Battlefield { self.chars(*o).power } else { self.face_of(*o).power.unwrap_or(0) };
+                    (Some(ob.controller), pw, self.face_of(*o).mana_cost.mana_value())
+                }
+                Target::Player(p) => (Some(*p), 0, 0),
+                _ => (None, 0, 0),
+            })
+            .collect();
+        self.resolving = Some(Resolution { source, def, controller, targets: checked, x, queue, previous: vec![], spell, awaiting: None, target_lki, event_player: None });
     }
 
     fn amount(&self, a: &Amount, r: &Resolution) -> i32 {
@@ -448,6 +511,8 @@ impl GameState {
             Amount::N(n) => *n,
             Amount::X => r.x as i32,
             Amount::Count(s) => self.count_matching(s, r.controller, Some(r.source)),
+            Amount::TargetPower(i) => r.target_lki.get(*i as usize).map(|x| x.1).unwrap_or(0).max(0),
+            Amount::TargetManaValue(i) => r.target_lki.get(*i as usize).map(|x| x.2 as i32).unwrap_or(0),
         }
     }
 
@@ -459,9 +524,11 @@ impl GameState {
             PlayerRef::You => vec![r.controller],
             PlayerRef::EachOpponent => self.opponents(r.controller),
             PlayerRef::EachPlayer => self.apnap_from(self.turn.active).into_iter().chain(self.seats.iter().copied().filter(|&p| self.alive(p) && self.player(p).kind == PlayerKind::Dummy)).collect(),
+            PlayerRef::EventPlayer => r.event_player.into_iter().filter(|&p| self.alive(p)).collect(),
             PlayerRef::Target(i) => match r.targets.get(*i as usize) {
                 Some(Target::Player(p)) => vec![*p],
-                Some(Target::Object(o)) => self.try_obj(*o).map(|x| vec![x.controller]).unwrap_or_default(),
+                // The object may have left (e.g. exiled first): use its last known controller.
+                Some(Target::Object(o)) => self.try_obj(*o).map(|x| x.controller).or_else(|| r.target_lki.get(*i as usize).and_then(|x| x.0)).into_iter().filter(|&p| self.alive(p)).collect(),
                 _ => vec![],
             },
         }
@@ -624,8 +691,15 @@ impl GameState {
                     self.choose(r, p, "sacrifice", opts, n, n, Awaiting::Sacrifice { player: p });
                 }
             }
-            Effect::CounterSpell { target } => {
+            Effect::CounterSpell { target, unless } => {
                 if let Some(Target::Object(o)) = r.targets.get(target as usize).copied() {
+                    if let (Some(cost), Some(spell)) = (&unless, self.try_obj(o)) {
+                        let ctrl = spell.controller;
+                        if let Some(pay) = self.find_payment(ctrl, cost) {
+                            self.pay(ctrl, &pay);
+                            return; // paid: not countered
+                        }
+                    }
                     if self.try_obj(o).map(|x| x.zone == Zone::Stack).unwrap_or(false) {
                         let z = self.spell_exit_zone(o);
                         self.move_to(o, z, false);
@@ -641,8 +715,11 @@ impl GameState {
                     }
                 }
             }
-            Effect::Search { filter, n, to } => {
-                let p = r.controller;
+            Effect::Search { filter, n, to, who } => {
+                let Some(&p) = self.players_of(&who, r, bound).first() else { return };
+                if self.player(p).kind != PlayerKind::Active {
+                    return;
+                }
                 let opts: Vec<ObjectId> = self.library(p).iter().copied().filter(|&id| self.matches(&filter, p, None, id)).collect();
                 self.choose(r, p, "search", opts, 0, n, Awaiting::Search { to, player: p });
             }
@@ -705,6 +782,9 @@ impl GameState {
                             SearchDest::Hand => {
                                 self.move_to(o, Zone::Hand(owner), false);
                             }
+                            SearchDest::LibraryTop => {
+                                self.move_to(o, Zone::Library(owner), true);
+                            }
                             _ => {
                                 let new = self.move_to(o, Zone::Battlefield, false);
                                 self.enter_battlefield(new, r.controller);
@@ -730,11 +810,33 @@ impl GameState {
                 let opts: Vec<ObjectId> = self.battlefield_of(p).filter(|&id| self.matches(&filter, p, Some(r.source), id)).collect();
                 self.choose(r, p, "return to hand", opts, n, n, Awaiting::ReturnToHand { player: p });
             }
+            Effect::ExileGraveyard { who } => {
+                for p in self.players_of(&who, r, bound) {
+                    for c in self.zones.graveyard[p as usize].clone() {
+                        self.move_to(c, Zone::Exile, false);
+                    }
+                }
+            }
             Effect::AddNamedCounters { what, counter, n } => {
                 let n = self.amount(&n, r);
                 let kind = CounterKind::Other((crate::rng::fnv1a64(&counter) & 0xffff) as u16);
                 for o in self.objects_of(&what, r) {
                     *self.obj_mut(o).counters.entry(kind).or_insert(0) += n;
+                }
+            }
+            Effect::Unless { payer, cost, effects } => {
+                let payer = self.players_of(&payer, r, bound).first().copied();
+                match payer {
+                    Some(p) if self.player(p).kind == PlayerKind::Active && self.find_payment(p, &cost).is_some() => {
+                        let prompt = format!("pay {cost} to prevent: {}", effects.iter().map(describe).collect::<Vec<_>>().join(", "));
+                        r.awaiting = Some(Awaiting::Unless { payer: p, cost, effects });
+                        self.pending = Pending::YesNo { player: p, prompt };
+                    }
+                    _ => {
+                        for e in effects.into_iter().rev() {
+                            r.queue.push((e, None));
+                        }
+                    }
                 }
             }
             Effect::May { effects } => {
@@ -845,21 +947,38 @@ impl GameState {
                     self.move_to(c, Zone::Hand(owner), false);
                 }
             }
-            Some(Awaiting::May { .. }) | None => {}
+            Some(Awaiting::May { .. }) | Some(Awaiting::Unless { .. }) | None => {}
         }
         self.resolving = Some(r);
     }
 
     pub(crate) fn answer_may(&mut self, yes: bool) {
-        if let Some(r) = self.resolving.as_mut() {
-            if let Some(Awaiting::May { effects }) = r.awaiting.take() {
+        let Some(mut r) = self.resolving.take() else { return };
+        match r.awaiting.take() {
+            Some(Awaiting::May { effects }) => {
                 if yes {
                     for e in effects.into_iter().rev() {
                         r.queue.push((e, None));
                     }
                 }
             }
+            Some(Awaiting::Unless { payer, cost, effects }) => {
+                let paid = yes && match self.find_payment(payer, &cost) {
+                    Some(pay) => {
+                        self.pay(payer, &pay);
+                        true
+                    }
+                    None => false,
+                };
+                if !paid {
+                    for e in effects.into_iter().rev() {
+                        r.queue.push((e, None));
+                    }
+                }
+            }
+            other => r.awaiting = other,
         }
+        self.resolving = Some(r);
     }
 }
 
@@ -867,7 +986,7 @@ fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
     for e in effs {
         match e {
             Effect::CreateToken { token, .. } => out.push(token.clone()),
-            Effect::May { effects } => collect_tokens(&effects.iter().collect::<Vec<_>>(), out),
+            Effect::May { effects } | Effect::Unless { effects, .. } => collect_tokens(&effects.iter().collect::<Vec<_>>(), out),
             _ => {}
         }
     }

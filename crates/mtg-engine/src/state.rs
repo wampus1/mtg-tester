@@ -137,6 +137,9 @@ pub struct GameObject {
     /// Turn number in which a loyalty ability of this permanent was last activated.
     #[serde(default)]
     pub loyalty_turn: u32,
+    /// Alternative cost used to cast this spell (0 = normal cost, k = alt_costs[k-1]).
+    #[serde(default)]
+    pub alt: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -165,6 +168,8 @@ pub struct AbilityOnStack {
     pub controller: PlayerId,
     pub kind: AbilityKind,
     pub targets: Vec<Target>,
+    #[serde(default)]
+    pub event_player: Option<PlayerId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -295,6 +300,9 @@ pub struct PendingTrigger {
     pub face: u8,
     pub controller: PlayerId,
     pub index: u16,
+    /// The player who caused the event ("that player").
+    #[serde(default)]
+    pub event_player: Option<PlayerId>,
 }
 
 /// What to do with the objects picked in a `Pending::Choose`.
@@ -310,6 +318,7 @@ pub enum Awaiting {
     Dig { player: PlayerId, cards: Vec<ObjectId>, rest_to_graveyard: bool },
     ReturnToHand { player: PlayerId },
     May { effects: Vec<crate::script::Effect> },
+    Unless { payer: PlayerId, cost: mtg_cards::ManaCost, effects: Vec<crate::script::Effect> },
 }
 
 /// An ability or spell in the middle of resolving (resumable across decisions).
@@ -325,6 +334,11 @@ pub struct Resolution {
     pub previous: Vec<ObjectId>,
     /// The spell object to move to the graveyard when done.
     pub spell: Option<ObjectId>,
+    #[serde(default)]
+    pub event_player: Option<PlayerId>,
+    /// Last known (controller, power, mana value) of each object target at resolution start.
+    #[serde(default)]
+    pub target_lki: Vec<(Option<PlayerId>, i32, u32)>,
     pub awaiting: Option<Awaiting>,
 }
 
