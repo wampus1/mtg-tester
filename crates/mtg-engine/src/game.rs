@@ -98,6 +98,7 @@ impl GameState {
                 max_hand_size: 7,
                 turns_taken: 0,
                 cards_drawn_this_turn: 0,
+                life_gained_this_turn: 0,
                 spells_cast_this_turn: 0,
                 starting_cards: (s.commanders.len() + s.library.len()) as u32,
                 life_ledger: 0,
@@ -484,6 +485,7 @@ impl GameState {
         pl.life_ledger += delta;
         let life = pl.life;
         if delta > 0 && self.turn.number > 0 {
+            self.player_mut(p).life_gained_this_turn += delta as u32;
             self.on_life_gained(p);
         }
         self.emit(EventKind::LifeChange {
@@ -695,6 +697,7 @@ impl GameState {
             pl.lands_played = 0;
             pl.land_plays_allowed = 1;
             pl.cards_drawn_this_turn = 0;
+            pl.life_gained_this_turn = 0;
             pl.spells_cast_this_turn = 0;
         }
         self.player_mut(p).turns_taken += 1;

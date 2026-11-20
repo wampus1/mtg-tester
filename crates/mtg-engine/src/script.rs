@@ -190,6 +190,16 @@ pub enum Amount {
     Devotion(u8),
     /// One amount if the source was kicked, another if not.
     IfKicked(i32, i32),
+    /// Life the controller gained this turn.
+    LifeGainedThisTurn,
+    /// `yes` if `amount` compares true against `n`, else `no`.
+    Compare {
+        amount: Box<Amount>,
+        cmp: Cmp,
+        n: i32,
+        yes: i32,
+        no: i32,
+    },
 }
 
 impl Amount {
@@ -277,6 +287,11 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// At the beginning of the next end step, exile (or sacrifice) these objects.
+    AtEndStep {
+        what: ObjRef,
+        exile: bool,
+    },
     /// Damage dealt by other objects (the first of `from`): "it deals damage equal to its power".
     DamageFrom {
         from: ObjRef,
@@ -624,6 +639,8 @@ pub enum TriggerEvent {
     YouDraw(Option<u32>),
     /// Whenever this creature becomes blocked.
     BlockedSelf,
+    /// Whenever this creature blocks.
+    BlocksSelf,
     /// At the beginning of `step` of any player's turn (who None), yours or each opponent's.
     StepOf {
         step: crate::state::Step,
@@ -911,6 +928,8 @@ pub fn describe(e: &Effect) -> String {
         Amount::YourLife => "your life total".into(),
         Amount::Devotion(_) => "your devotion".into(),
         Amount::IfKicked(a, b) => format!("{a} if kicked, else {b}"),
+        Amount::LifeGainedThisTurn => "the life you gained this turn".into(),
+        Amount::Compare { yes, no, .. } => format!("{yes} or {no}"),
     };
     match e {
         Draw { who, n } => format!("{who:?} draws {}", amt(n)),
@@ -957,6 +976,10 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        AtEndStep { what, exile } => format!(
+            "{} {what:?} at the beginning of the next end step",
+            if *exile { "exile" } else { "sacrifice" }
+        ),
         DamageFrom { from, n, .. } => format!("{from:?} deals {} damage", amt(n)),
         PreventNext { target, n } => format!("prevent the next {n} damage to target {target}"),
         ForEachPlayer { who, effects } => format!(
@@ -1093,6 +1116,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | GainControl { what, .. }
             | PutOnLibrary { what, .. }
             | SacrificeObj { what }
+            | AtEndStep { what, .. }
             | AddNamedCounters { what, .. } => obj(what, k),
             PumpBy {
                 what,

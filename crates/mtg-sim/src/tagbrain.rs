@@ -111,7 +111,7 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             | TriggerEvent::PrecombatMainYours
             | TriggerEvent::EndStepEach
             | TriggerEvent::StepOf { .. } => "recurring_value",
-            TriggerEvent::YouAttack => "attack_trigger",
+            TriggerEvent::YouAttack | TriggerEvent::BlocksSelf => "attack_trigger",
             TriggerEvent::YouGainLife => "lifegain_payoff",
             TriggerEvent::YouDraw(_) => "draw_payoff",
             TriggerEvent::BlockedSelf | TriggerEvent::Attacks(_) => "attack_trigger",

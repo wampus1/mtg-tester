@@ -285,6 +285,8 @@ pub struct Player {
     pub max_hand_size: u32,
     pub turns_taken: u32,
     pub cards_drawn_this_turn: u32,
+    #[serde(default)]
+    pub life_gained_this_turn: u32,
     pub spells_cast_this_turn: u32,
     /// Starting card count (for conservation checks).
     pub starting_cards: u32,

@@ -784,6 +784,10 @@ impl GameState {
         });
     }
 
+    pub(crate) fn on_blocks(&mut self, blocker: ObjectId) {
+        self.scan_triggers(|_, src, ev| matches!(ev, TriggerEvent::BlocksSelf) && src == blocker);
+    }
+
     pub(crate) fn on_blocked(&mut self, attacker: ObjectId) {
         self.scan_triggers(|_, src, ev| matches!(ev, TriggerEvent::BlockedSelf) && src == attacker);
     }
@@ -1166,6 +1170,20 @@ impl GameState {
                 .map(|s| self.chars(s).power)
                 .unwrap_or(0),
             Amount::YourLife => self.player(me).life,
+            Amount::LifeGainedThisTurn => self.player(me).life_gained_this_turn as i32,
+            Amount::Compare {
+                amount,
+                cmp,
+                n,
+                yes,
+                no,
+            } => {
+                if cmp.test(self.eval_amount(amount, me, src), *n) {
+                    *yes
+                } else {
+                    *no
+                }
+            }
             Amount::IfKicked(a, b) => {
                 if src_obj.map(|o| o.kicked).unwrap_or(false) {
                     *a
@@ -1837,6 +1855,11 @@ impl GameState {
                             self.deal_damage(src, DamageTarget::Player(p), n, false);
                         }
                     }
+                }
+            }
+            Effect::AtEndStep { what, exile } => {
+                for o in self.objects_of(&what, r) {
+                    self.at_end_step.push((o, exile));
                 }
             }
             Effect::Proliferate => {

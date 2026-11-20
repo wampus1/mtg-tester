@@ -1424,6 +1424,7 @@ impl GameState {
                 if first_block {
                     self.on_blocked(attacker);
                 }
+                self.on_blocks(blocker);
                 let name = self.name(blocker);
                 self.emit(EventKind::Block {
                     blocker,

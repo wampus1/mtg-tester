@@ -394,6 +394,11 @@ fn stat_prop(p: &str) -> Option<(crate::script::StatKind, crate::script::Cmp, i3
     Some((stat, cmp, n))
 }
 
+thread_local! {
+    /// SVars of the face being translated (for amounts that refer to other SVars).
+    static SVAR_CTX: std::cell::RefCell<BTreeMap<String, String>> = std::cell::RefCell::new(BTreeMap::new());
+}
+
 /// A Forge SVar count expression as an amount (no resolution context needed except X).
 fn svar_amount(sv: &str) -> Option<Amount> {
     if sv == "Count$xPaid" {
@@ -432,7 +437,28 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         let b: i32 = it.next()?.parse().ok()?;
         return Some(Amount::IfKicked(a, b));
     }
+    if let Some(r) = sv.strip_prefix("Count$Compare ") {
+        // "Count$Compare Y GE1.A.B": A if the SVar Y compares true, else B.
+        let mut it = r.split_whitespace();
+        let var = it.next()?;
+        let rest = it.next()?;
+        let mut parts = rest.split('.');
+        let cmpn = parts.next()?;
+        let (yes, no): (i32, i32) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+        let cmp = crate::script::Cmp::parse(cmpn.get(..2)?)?;
+        let n: i32 = cmpn.get(2..)?.parse().ok()?;
+        let inner = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
+        let a = svar_amount(&inner)?;
+        return Some(Amount::Compare {
+            amount: Box::new(a),
+            cmp,
+            n,
+            yes,
+            no,
+        });
+    }
     match sv {
+        "Count$LifeYouGainedThisTurn" => return Some(Amount::LifeGainedThisTurn),
         "Count$CardPower" => return Some(Amount::SourcePower),
         "Count$YourLifeTotal" => return Some(Amount::YourLife),
         _ => {}
@@ -496,7 +522,7 @@ impl<'a> Tx<'a> {
         };
         let max: usize = match p.get("TargetMax").map(|s| s.parse::<usize>()) {
             None => 1,
-            Some(Ok(n)) if n <= 3 => n,
+            Some(Ok(n)) if n <= 5 => n,
             _ => {
                 fail("variable or large number of targets");
                 return None;
@@ -1603,7 +1629,14 @@ impl<'a> Tx<'a> {
                 }
             }
             "Token" => {
-                allow!("TokenScript", "TokenAmount", "TokenTapped");
+                allow!(
+                    "TokenScript",
+                    "TokenAmount",
+                    "TokenTapped",
+                    "AtEOT",
+                    "PumpKeywords",
+                    "PumpDuration"
+                );
                 let n = self.amount(p.get("TokenAmount"), 1)?;
                 for script in p.get("TokenScript")?.split(',') {
                     let spec = token_spec(script)?;
@@ -1612,6 +1645,35 @@ impl<'a> Tx<'a> {
                         n: n.clone(),
                         tapped: p.get("TokenTapped").map(|s| s == "True").unwrap_or(false),
                     });
+                    // "It gains haste. Exile/sacrifice it at the beginning of the next end step."
+                    match p.get("PumpKeywords").map(|s| s.as_str()) {
+                        None => {}
+                        Some("Haste") => out.push(Effect::Pump {
+                            what: ObjRef::Previous,
+                            power: 0,
+                            toughness: 0,
+                            keywords: vec![Keyword::Haste],
+                        }),
+                        Some(k) => {
+                            fail(format!("token pump keywords {k}"));
+                            return None;
+                        }
+                    }
+                    match p.get("AtEOT").map(|s| s.as_str()) {
+                        None => {}
+                        Some("Exile") => out.push(Effect::AtEndStep {
+                            what: ObjRef::Previous,
+                            exile: true,
+                        }),
+                        Some("Sacrifice") => out.push(Effect::AtEndStep {
+                            what: ObjRef::Previous,
+                            exile: false,
+                        }),
+                        Some(o) => {
+                            fail(format!("token AtEOT {o}"));
+                            return None;
+                        }
+                    }
                 }
             }
             "ChangeZone" => {
@@ -3210,6 +3272,9 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             TriggerEvent::AttacksSelf
         }
         "AttackerBlocked" if vc == Some("Card.Self") => TriggerEvent::BlockedSelf,
+        "Blocks" if vc == Some("Card.Self") || vc == Some("Creature.Self") => {
+            TriggerEvent::BlocksSelf
+        }
         "Attacks" if vc.map(|v| v.ends_with("YouCtrl")).unwrap_or(false) => {
             TriggerEvent::Attacks(valid(vc?)?)
         }
@@ -4022,6 +4087,7 @@ thread_local! {
 
 /// Translate one face. `base` comes from the Scryfall card (names, costs, types, P/T).
 fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> FaceDef {
+    SVAR_CTX.with(|c| *c.borrow_mut() = ff.svars.clone());
     let keep_intrinsic: Vec<ManaAbilityDef> = fd.mana_abilities.clone();
     // Start from characteristics only; behavior comes from Forge.
     fd.keywords = KeywordSet::default();
