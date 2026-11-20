@@ -33,7 +33,10 @@ pub fn normalize_name(s: &str) -> String {
 pub enum MatchKind {
     Exact,
     FaceName,
-    Fuzzy { score: f64, alternatives: Vec<String> },
+    Fuzzy {
+        score: f64,
+        alternatives: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -73,7 +76,10 @@ impl CardDb {
             // Prefer the commander-legal printing when names collide (e.g. playtest variants).
             let replace = match db.by_name.get(&full) {
                 None => true,
-                Some(&j) => db.cards[j].commander_legality != crate::model::Legality::Legal && c.commander_legality == crate::model::Legality::Legal,
+                Some(&j) => {
+                    db.cards[j].commander_legality != crate::model::Legality::Legal
+                        && c.commander_legality == crate::model::Legality::Legal
+                }
             };
             if replace {
                 db.by_name.insert(full, i);
@@ -86,7 +92,10 @@ impl CardDb {
         }
         for t in snap.tokens {
             let i = db.tokens.len();
-            db.token_by_name.entry(normalize_name(&t.name)).or_default().push(i);
+            db.token_by_name
+                .entry(normalize_name(&t.name))
+                .or_default()
+                .push(i);
             db.tokens.push(Arc::new(t));
         }
         for r in snap.rulings {
@@ -108,16 +117,25 @@ impl CardDb {
         self.by_oracle.get(id).map(|&i| self.cards[i].clone())
     }
     pub fn rulings(&self, oracle_id: &str) -> &[crate::model::Ruling] {
-        self.rulings.get(oracle_id).map(|v| v.as_slice()).unwrap_or(&[])
+        self.rulings
+            .get(oracle_id)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
     }
     pub fn tokens_named(&self, name: &str) -> Vec<Arc<Card>> {
-        self.token_by_name.get(&normalize_name(name)).map(|v| v.iter().map(|&i| self.tokens[i].clone()).collect()).unwrap_or_default()
+        self.token_by_name
+            .get(&normalize_name(name))
+            .map(|v| v.iter().map(|&i| self.tokens[i].clone()).collect())
+            .unwrap_or_default()
     }
 
     /// Exact lookup by full name or face name (no fuzzy).
     pub fn get(&self, name: &str) -> Option<Arc<Card>> {
         let n = normalize_name(name);
-        self.by_name.get(&n).or_else(|| self.by_face.get(&n)).map(|&i| self.cards[i].clone())
+        self.by_name
+            .get(&n)
+            .or_else(|| self.by_face.get(&n))
+            .map(|&i| self.cards[i].clone())
     }
 
     /// Resolve a user-entered name: exact, then face name, then front-half of "A / B", then fuzzy.
@@ -127,25 +145,56 @@ impl CardDb {
             return None;
         }
         if let Some(&i) = self.by_name.get(&n) {
-            return Some(Resolved { card: self.cards[i].clone(), kind: MatchKind::Exact });
+            return Some(Resolved {
+                card: self.cards[i].clone(),
+                kind: MatchKind::Exact,
+            });
         }
         if let Some(&i) = self.by_face.get(&n) {
-            return Some(Resolved { card: self.cards[i].clone(), kind: MatchKind::FaceName });
+            return Some(Resolved {
+                card: self.cards[i].clone(),
+                kind: MatchKind::FaceName,
+            });
         }
         if let Some((front, _)) = n.split_once(" / ") {
             if let Some(&i) = self.by_face.get(front.trim()) {
-                return Some(Resolved { card: self.cards[i].clone(), kind: MatchKind::FaceName });
+                return Some(Resolved {
+                    card: self.cards[i].clone(),
+                    kind: MatchKind::FaceName,
+                });
             }
         }
         // Prefix: "Thrasios" -> "Thrasios, Triton Hero". Shortest match wins.
         if n.len() >= 4 {
             let pre = format!("{n} ");
-            let mut hits: Vec<usize> = self.by_name.iter().filter(|(k, _)| k.starts_with(&pre)).map(|(_, &i)| i).collect();
-            hits.sort_by(|&a, &b| self.cards[a].name.len().cmp(&self.cards[b].name.len()).then(self.cards[a].name.cmp(&self.cards[b].name)));
+            let mut hits: Vec<usize> = self
+                .by_name
+                .iter()
+                .filter(|(k, _)| k.starts_with(&pre))
+                .map(|(_, &i)| i)
+                .collect();
+            hits.sort_by(|&a, &b| {
+                self.cards[a]
+                    .name
+                    .len()
+                    .cmp(&self.cards[b].name.len())
+                    .then(self.cards[a].name.cmp(&self.cards[b].name))
+            });
             hits.dedup();
             if let Some(&i) = hits.first() {
-                let alternatives = hits.iter().skip(1).take(3).map(|&j| self.cards[j].name.clone()).collect();
-                return Some(Resolved { card: self.cards[i].clone(), kind: MatchKind::Fuzzy { score: 1.0, alternatives } });
+                let alternatives = hits
+                    .iter()
+                    .skip(1)
+                    .take(3)
+                    .map(|&j| self.cards[j].name.clone())
+                    .collect();
+                return Some(Resolved {
+                    card: self.cards[i].clone(),
+                    kind: MatchKind::Fuzzy {
+                        score: 1.0,
+                        alternatives,
+                    },
+                });
             }
         }
         // Fuzzy: Jaro-Winkler over full names and face names. Linear scan (~35k names) is
@@ -157,11 +206,26 @@ impl CardDb {
                 scored.push((sc, i));
             }
         }
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(self.cards[a.1].name.cmp(&self.cards[b.1].name)));
+        scored.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap()
+                .then(self.cards[a.1].name.cmp(&self.cards[b.1].name))
+        });
         scored.dedup_by_key(|x| x.1);
         let (best, i) = *scored.first()?;
-        let alternatives = scored.iter().skip(1).take(3).map(|(_, j)| self.cards[*j].name.clone()).collect();
-        Some(Resolved { card: self.cards[i].clone(), kind: MatchKind::Fuzzy { score: best, alternatives } })
+        let alternatives = scored
+            .iter()
+            .skip(1)
+            .take(3)
+            .map(|(_, j)| self.cards[*j].name.clone())
+            .collect();
+        Some(Resolved {
+            card: self.cards[i].clone(),
+            kind: MatchKind::Fuzzy {
+                score: best,
+                alternatives,
+            },
+        })
     }
 }
 

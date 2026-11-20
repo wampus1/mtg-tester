@@ -43,8 +43,14 @@ impl GameState {
         }
         for (id, o) in &self.objects {
             match seen.get(id) {
-                None => v.push(format!("{id} ({}) has zone {:?} but is in no zone list", self.name(*id), o.zone)),
-                Some(z) if *z != o.zone => v.push(format!("{id} zone field {:?} but listed in {z:?}", o.zone)),
+                None => v.push(format!(
+                    "{id} ({}) has zone {:?} but is in no zone list",
+                    self.name(*id),
+                    o.zone
+                )),
+                Some(z) if *z != o.zone => {
+                    v.push(format!("{id} zone field {:?} but listed in {z:?}", o.zone))
+                }
                 _ => {}
             }
             if o.zone.is_hidden() || matches!(o.zone, Zone::Graveyard(_)) {
@@ -53,11 +59,17 @@ impl GameState {
                     _ => unreachable!(),
                 };
                 if zp != o.owner {
-                    v.push(format!("{id} is in player {zp}'s {:?} but owned by {}", o.zone, o.owner));
+                    v.push(format!(
+                        "{id} is in player {zp}'s {:?} but owned by {}",
+                        o.zone, o.owner
+                    ));
                 }
             }
-            if o.zone != Zone::Battlefield && (o.tapped || o.damage != 0 || o.attached_to.is_some()) {
-                v.push(format!("{id} off the battlefield has battlefield status (tapped/damage/attached)"));
+            if o.zone != Zone::Battlefield && (o.tapped || o.damage != 0 || o.attached_to.is_some())
+            {
+                v.push(format!(
+                    "{id} off the battlefield has battlefield status (tapped/damage/attached)"
+                ));
             }
         }
         for id in seen.keys() {
@@ -67,12 +79,22 @@ impl GameState {
         }
         // Card conservation: non-token objects owned by each player equal starting cards.
         for p in &self.players {
-            let n = self.objects.values().filter(|o| o.owner == p.id && !o.is_token).count() as u32;
+            let n = self
+                .objects
+                .values()
+                .filter(|o| o.owner == p.id && !o.is_token)
+                .count() as u32;
             if n != p.starting_cards {
-                v.push(format!("player {} owns {} cards, started with {}", p.id, n, p.starting_cards));
+                v.push(format!(
+                    "player {} owns {} cards, started with {}",
+                    p.id, n, p.starting_cards
+                ));
             }
             if p.life != self.config.starting_life + p.life_ledger {
-                v.push(format!("player {} life {} inconsistent with ledger {}", p.id, p.life, p.life_ledger));
+                v.push(format!(
+                    "player {} life {} inconsistent with ledger {}",
+                    p.id, p.life, p.life_ledger
+                ));
             }
             let cd: i32 = p.commander_damage.values().sum();
             if cd < 0 {
@@ -85,8 +107,16 @@ impl GameState {
                 v.push(format!("player {player} has priority but has lost"));
             }
             for p in &self.players {
-                if !p.lost && (p.life <= 0 || p.poison >= 10 || p.drew_from_empty || p.commander_damage.values().any(|&d| d >= 21)) {
-                    v.push(format!("player {} should have lost (SBA not applied)", p.id));
+                if !p.lost
+                    && (p.life <= 0
+                        || p.poison >= 10
+                        || p.drew_from_empty
+                        || p.commander_damage.values().any(|&d| d >= 21))
+                {
+                    v.push(format!(
+                        "player {} should have lost (SBA not applied)",
+                        p.id
+                    ));
                 }
             }
             let mut legends: BTreeSet<(PlayerId, String)> = BTreeSet::new();
@@ -96,14 +126,27 @@ impl GameState {
                 if f.type_line.has(CardType::Creature) {
                     let c = self.chars(id);
                     if c.toughness <= 0 {
-                        v.push(format!("{id} creature with toughness {} on battlefield at priority", c.toughness));
+                        v.push(format!(
+                            "{id} creature with toughness {} on battlefield at priority",
+                            c.toughness
+                        ));
                     }
-                    if o.damage >= c.toughness && c.toughness > 0 && !c.keywords.has(Keyword::Indestructible) {
-                        v.push(format!("{id} creature with lethal damage on battlefield at priority"));
+                    if o.damage >= c.toughness
+                        && c.toughness > 0
+                        && !c.keywords.has(Keyword::Indestructible)
+                    {
+                        v.push(format!(
+                            "{id} creature with lethal damage on battlefield at priority"
+                        ));
                     }
                 }
-                if f.type_line.has_super(Supertype::Legendary) && !legends.insert((o.controller, f.name.clone())) {
-                    v.push(format!("two legendary permanents named {} under player {}", f.name, o.controller));
+                if f.type_line.has_super(Supertype::Legendary)
+                    && !legends.insert((o.controller, f.name.clone()))
+                {
+                    v.push(format!(
+                        "two legendary permanents named {} under player {}",
+                        f.name, o.controller
+                    ));
                 }
             }
             // After the untap step, the active player's permanents untapped unless they don't untap

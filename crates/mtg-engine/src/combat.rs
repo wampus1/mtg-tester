@@ -9,7 +9,12 @@ use mtg_cards::CardType;
 impl GameState {
     pub fn potential_attackers(&self, p: PlayerId) -> Vec<ObjectId> {
         self.battlefield_of(p)
-            .filter(|&id| self.is_creature(id) && !self.obj(id).tapped && !self.summoning_sick(id) && !self.has_kw(id, Keyword::Defender))
+            .filter(|&id| {
+                self.is_creature(id)
+                    && !self.obj(id).tapped
+                    && !self.summoning_sick(id)
+                    && !self.has_kw(id, Keyword::Defender)
+            })
             .collect()
     }
 
@@ -39,20 +44,30 @@ impl GameState {
         if a.keywords.has(Keyword::CantBeBlocked) {
             return false;
         }
-        if a.keywords.has(Keyword::Flying) && !(b.keywords.has(Keyword::Flying) || b.keywords.has(Keyword::Reach)) {
+        if a.keywords.has(Keyword::Flying)
+            && !(b.keywords.has(Keyword::Flying) || b.keywords.has(Keyword::Reach))
+        {
             return false;
         }
         true
     }
 
     pub(crate) fn next_blocker_decision(&mut self) {
-        let Some(c) = self.combat.as_ref() else { return };
-        let mut defenders: Vec<PlayerId> = c.attackers.iter().filter_map(|a| self.attack_defender(a.target)).collect();
+        let Some(c) = self.combat.as_ref() else {
+            return;
+        };
+        let mut defenders: Vec<PlayerId> = c
+            .attackers
+            .iter()
+            .filter_map(|a| self.attack_defender(a.target))
+            .collect();
         defenders.sort();
         defenders.dedup();
         for q in self.apnap_from(self.turn.active) {
             if defenders.contains(&q) && !c.defenders_done.contains(&q) {
-                let can = self.battlefield_of(q).any(|b| self.is_creature(b) && !self.obj(b).tapped);
+                let can = self
+                    .battlefield_of(q)
+                    .any(|b| self.is_creature(b) && !self.obj(b).tapped);
                 if can {
                     self.pending = Pending::DeclareBlockers { player: q };
                     return;
@@ -73,7 +88,10 @@ impl GameState {
                     x.blockers.clear();
                     x.blocked = false;
                 }
-                self.emit(EventKind::BlockRemoved { blocker: b, reason: "menace requires two or more blockers".into() });
+                self.emit(EventKind::BlockRemoved {
+                    blocker: b,
+                    reason: "menace requires two or more blockers".into(),
+                });
             }
         }
         self.combat.as_mut().unwrap().defenders_done.push(p);
@@ -83,10 +101,14 @@ impl GameState {
 
     pub(crate) fn any_first_strike(&self) -> bool {
         let Some(c) = &self.combat else { return false };
-        c.attackers.iter().map(|a| a.id).chain(c.blocks.keys().copied()).any(|id| {
-            let k = self.chars(id).keywords;
-            k.has(Keyword::FirstStrike) || k.has(Keyword::DoubleStrike)
-        })
+        c.attackers
+            .iter()
+            .map(|a| a.id)
+            .chain(c.blocks.keys().copied())
+            .any(|id| {
+                let k = self.chars(id).keywords;
+                k.has(Keyword::FirstStrike) || k.has(Keyword::DoubleStrike)
+            })
     }
 
     fn deals_damage_now(&self, id: ObjectId) -> bool {
@@ -104,7 +126,11 @@ impl GameState {
         let ch = self.chars(blocker);
         let o = self.obj(blocker);
         if self.has_kw(attacker, Keyword::Deathtouch) {
-            return if o.deathtouch_damaged || o.damage >= ch.toughness { 0 } else { 1 };
+            return if o.deathtouch_damaged || o.damage >= ch.toughness {
+                0
+            } else {
+                1
+            };
         }
         (ch.toughness - o.damage).max(0)
     }
@@ -164,14 +190,28 @@ impl GameState {
     pub(crate) fn continue_damage(&mut self) {
         let attackers = self.combat.as_ref().unwrap().attackers.clone();
         for a in &attackers {
-            if self.combat.as_ref().unwrap().assignments.contains_key(&a.id) || !self.deals_damage_now(a.id) {
+            if self
+                .combat
+                .as_ref()
+                .unwrap()
+                .assignments
+                .contains_key(&a.id)
+                || !self.deals_damage_now(a.id)
+            {
                 continue;
             }
-            if a.blocked && (a.blockers.len() > 1 || (self.has_kw(a.id, Keyword::Trample) && !a.blockers.is_empty())) {
+            if a.blocked
+                && (a.blockers.len() > 1
+                    || (self.has_kw(a.id, Keyword::Trample) && !a.blockers.is_empty()))
+            {
                 let opts = self.assignment_options(a);
                 if opts.len() > 1 {
                     let ctrl = self.obj(a.id).controller;
-                    self.pending = Pending::AssignDamage { player: ctrl, attacker: a.id, options: opts };
+                    self.pending = Pending::AssignDamage {
+                        player: ctrl,
+                        attacker: a.id,
+                        options: opts,
+                    };
                     return;
                 }
                 let o = opts.into_iter().next().unwrap_or_default();
@@ -212,7 +252,12 @@ impl GameState {
             }
         }
         for (&b, &att) in &c.blocks {
-            if self.try_obj(b).map(|o| o.zone != Zone::Battlefield).unwrap_or(true) || !self.deals_damage_now(b) {
+            if self
+                .try_obj(b)
+                .map(|o| o.zone != Zone::Battlefield)
+                .unwrap_or(true)
+                || !self.deals_damage_now(b)
+            {
                 continue;
             }
             if !c.attackers.iter().any(|a| a.id == att) {
@@ -249,7 +294,11 @@ impl GameState {
             match t {
                 DamageTarget::Player(p) => self.change_life(p, -n, "damage"),
                 DamageTarget::Object(o) => {
-                    if self.try_obj(o).map(|x| x.zone == Zone::Battlefield).unwrap_or(false) {
+                    if self
+                        .try_obj(o)
+                        .map(|x| x.zone == Zone::Battlefield)
+                        .unwrap_or(false)
+                    {
                         self.obj_mut(o).damage += n;
                     }
                 }
@@ -265,7 +314,13 @@ impl GameState {
             DamageTarget::Player(p) => self.player(p).name.clone(),
             DamageTarget::Object(o) => self.name(o),
         };
-        self.emit(EventKind::Damage { source: src, source_name: src_name.clone(), target: tname, amount: n, combat });
+        self.emit(EventKind::Damage {
+            source: src,
+            source_name: src_name.clone(),
+            target: tname,
+            amount: n,
+            combat,
+        });
         match t {
             DamageTarget::Player(p) => {
                 if infect {
@@ -281,21 +336,42 @@ impl GameState {
                         let e = self.player_mut(p).commander_damage.entry(key).or_insert(0);
                         *e += n;
                         let total = *e;
-                        self.emit(EventKind::CommanderDamage { player: p, commander: src_name, total });
+                        self.emit(EventKind::CommanderDamage {
+                            player: p,
+                            commander: src_name,
+                            total,
+                        });
                     }
                 }
             }
             DamageTarget::Object(o) => {
-                if self.try_obj(o).map(|x| x.zone != Zone::Battlefield).unwrap_or(true) {
+                if self
+                    .try_obj(o)
+                    .map(|x| x.zone != Zone::Battlefield)
+                    .unwrap_or(true)
+                {
                     return;
                 }
                 let f = self.face_of(o);
                 if f.type_line.has(CardType::Planeswalker) && !f.type_line.has(CardType::Creature) {
-                    *self.obj_mut(o).counters.entry(CounterKind::Loyalty).or_insert(0) -= n;
-                } else if f.type_line.has(CardType::Battle) && !f.type_line.has(CardType::Creature) {
-                    *self.obj_mut(o).counters.entry(CounterKind::Defense).or_insert(0) -= n;
+                    *self
+                        .obj_mut(o)
+                        .counters
+                        .entry(CounterKind::Loyalty)
+                        .or_insert(0) -= n;
+                } else if f.type_line.has(CardType::Battle) && !f.type_line.has(CardType::Creature)
+                {
+                    *self
+                        .obj_mut(o)
+                        .counters
+                        .entry(CounterKind::Defense)
+                        .or_insert(0) -= n;
                 } else if infect || wither {
-                    *self.obj_mut(o).counters.entry(CounterKind::MinusOne).or_insert(0) += n;
+                    *self
+                        .obj_mut(o)
+                        .counters
+                        .entry(CounterKind::MinusOne)
+                        .or_insert(0) += n;
                 } else {
                     let ob = self.obj_mut(o);
                     ob.damage += n;

@@ -43,15 +43,25 @@ fn goldfish_is_reproducible_and_sane() {
     let b = run(&db, &m, &[], None).unwrap();
     let ha: Vec<&String> = a.games.iter().map(|g| &g.final_hash).collect();
     let hb: Vec<&String> = b.games.iter().map(|g| &g.final_hash).collect();
-    assert_eq!(ha, hb, "same manifest must give identical games regardless of thread scheduling");
+    assert_eq!(
+        ha, hb,
+        "same manifest must give identical games regardless of thread scheduling"
+    );
     assert!(a.results.crashed.is_empty());
     let r = &a.results;
     // Commander (4 mana) cast by turn 8 in most games; land drop on turn 1 nearly always.
-    assert!(r.commander_cast_by_turn[7].value > 0.8, "{:?}", r.commander_cast_by_turn[7]);
+    assert!(
+        r.commander_cast_by_turn[7].value > 0.8,
+        "{:?}",
+        r.commander_cast_by_turn[7]
+    );
     assert!(r.land_drop_by_turn[0].value > 0.9);
     // Mono-colored deck: color screw should be rare.
     assert!(r.color_screw.value < 0.1, "{:?}", r.color_screw);
-    assert!(r.kill_by_turn[19].value > 0.5, "most games should kill passive opponents within 20 turns");
+    assert!(
+        r.kill_by_turn[19].value > 0.5,
+        "most games should kill passive opponents within 20 turns"
+    );
 }
 
 #[test]
@@ -63,11 +73,26 @@ fn scripted_disruption_is_deterministic_and_consistent() {
     m.scenario.disruption = Some(mtg_sim::opponents::preset("high").unwrap().0);
     let a = run(&db, &m, &[], None).unwrap();
     let b = run(&db, &m, &[], None).unwrap();
-    assert!(a.results.crashed.is_empty(), "crashes (invariant violations panic): {:?}", a.results.crashed);
+    assert!(
+        a.results.crashed.is_empty(),
+        "crashes (invariant violations panic): {:?}",
+        a.results.crashed
+    );
     let ha: Vec<&String> = a.games.iter().map(|g| &g.final_hash).collect();
     let hb: Vec<&String> = b.games.iter().map(|g| &g.final_hash).collect();
     assert_eq!(ha, hb);
-    assert!(a.games.iter().any(|g| g.commander_removed > 0), "commander should be removed in some games");
-    assert!(a.games.iter().any(|g| g.disruption.iter().any(|(_, d)| d.starts_with("countered"))), "some spells should be countered");
-    assert!(a.games.iter().any(|g| g.outcome == "loss"), "the clock should win some games");
+    assert!(
+        a.games.iter().any(|g| g.commander_removed > 0),
+        "commander should be removed in some games"
+    );
+    assert!(
+        a.games
+            .iter()
+            .any(|g| g.disruption.iter().any(|(_, d)| d.starts_with("countered"))),
+        "some spells should be countered"
+    );
+    assert!(
+        a.games.iter().any(|g| g.outcome == "loss"),
+        "the clock should win some games"
+    );
 }

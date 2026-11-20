@@ -18,7 +18,9 @@ pub use typeline::{CardType, Supertype, TypeLine};
 
 /// Default data directory: `$MTG_TESTER_DATA` or `./.cache`.
 pub fn data_dir() -> std::path::PathBuf {
-    std::env::var_os("MTG_TESTER_DATA").map(Into::into).unwrap_or_else(|| std::path::PathBuf::from(".cache"))
+    std::env::var_os("MTG_TESTER_DATA")
+        .map(Into::into)
+        .unwrap_or_else(|| std::path::PathBuf::from(".cache"))
 }
 
 pub fn default_snapshot_path() -> std::path::PathBuf {

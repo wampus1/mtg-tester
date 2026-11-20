@@ -1,0 +1,2010 @@
+{
+ "version": "play-knowledge-1",
+ "rules": [
+  {
+   "id": "ramp-turns-1-3",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "ramp",
+    "mana_rock",
+    "mana_dork",
+    "land_ramp"
+   ],
+   "none": [],
+   "when": {
+    "turn": [
+     null,
+     3
+    ]
+   },
+   "board": {},
+   "score": 6,
+   "why": "Mana development is worth most in the first turns."
+  },
+  {
+   "id": "ramp-turns-4-5",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "ramp",
+    "mana_rock",
+    "mana_dork",
+    "land_ramp"
+   ],
+   "none": [],
+   "when": {
+    "turn": [
+     4,
+     5
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Ramp still accelerates the mid game."
+  },
+  {
+   "id": "ramp-late",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "ramp",
+    "mana_rock",
+    "mana_dork",
+    "land_ramp"
+   ],
+   "none": [],
+   "when": {
+    "turn": [
+     8,
+     null
+    ]
+   },
+   "board": {
+    "mana_sink": [
+     null,
+     0
+    ]
+   },
+   "score": -3,
+   "why": "Late ramp is weak unless there is a mana sink."
+  },
+  {
+   "id": "ramp-with-sink",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "ramp",
+    "mana_rock"
+   ],
+   "none": [],
+   "when": {},
+   "board": {
+    "mana_sink": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Extra mana has a use: a mana sink is on the battlefield."
+  },
+  {
+   "id": "fast-mana-now",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "fast_mana"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 4,
+   "why": "Fast mana is best played immediately."
+  },
+  {
+   "id": "fixing-when-colors-needed",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "mana_fixing"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "lands": [
+     null,
+     4
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Fixing helps while the mana base is thin."
+  },
+  {
+   "id": "dork-needs-early",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "mana_dork"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     null,
+     2
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Mana creatures are best before turn 3 (they are fragile later)."
+  },
+  {
+   "id": "ritual-only-for-payoff",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "ritual"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "hand": [
+     null,
+     2
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "Rituals without a follow-up waste the card."
+  },
+  {
+   "id": "cost-reducer-early",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "cost_reducer"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     null,
+     5
+    ]
+   },
+   "board": {},
+   "score": 4,
+   "why": "Cost reducers pay off over many later spells."
+  },
+  {
+   "id": "cost-reducer-hand-synergy",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "cost_reducer"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.8,
+   "why": "More matching spells in hand make the reducer better.",
+   "per": "hand",
+   "per_cap": 6
+  },
+  {
+   "id": "draw-when-hand-low",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "hand": [
+     null,
+     2
+    ]
+   },
+   "board": {},
+   "score": 4,
+   "why": "Refill when the hand is nearly empty."
+  },
+  {
+   "id": "draw-when-hand-full",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "hand": [
+     7,
+     null
+    ]
+   },
+   "board": {},
+   "score": -2,
+   "why": "Drawing into a full hand risks discarding."
+  },
+  {
+   "id": "draw-engine-early",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw",
+    "engine"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     null,
+     6
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Repeatable card advantage is worth more the earlier it lands."
+  },
+  {
+   "id": "instant-draw-end-step",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw",
+    "instant_speed"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_turn": [
+     0,
+     0
+    ],
+    "end_step": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Instant-speed draw is best at the end of an opponent's turn."
+  },
+  {
+   "id": "instant-draw-hold",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw",
+    "instant_speed"
+   ],
+   "any": [],
+   "none": [
+    "ramp"
+   ],
+   "when": {
+    "my_turn": [
+     1,
+     1
+    ],
+    "turn": [
+     3,
+     null
+    ],
+    "opponents_active": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": -3,
+   "why": "Hold instant draw until the opponent's end step when nothing else is pressing (only when opponents take turns)."
+  },
+  {
+   "id": "tutor-when-plan-missing",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "tutor"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "lands": [
+     3,
+     null
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Tutors find the missing piece; better once the mana can cast it."
+  },
+  {
+   "id": "tax-engine-multiplayer",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "tax_engine"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 2,
+   "why": "Taxing engines gain value with more opponents.",
+   "per": "opponents",
+   "per_cap": 3
+  },
+  {
+   "id": "library-low-no-draw",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "draw"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "library": [
+     null,
+     5
+    ]
+   },
+   "board": {},
+   "score": -6,
+   "why": "Do not draw yourself out of cards."
+  },
+  {
+   "id": "mill-self-graveyard-deck",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "graveyard_theme"
+   ],
+   "none": [],
+   "when": {},
+   "board": {
+    "recursion": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Self-mill feeds graveyard payoffs."
+  },
+  {
+   "id": "creature-on-curve",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     2,
+     6
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Deploying threats on curve wins races."
+  },
+  {
+   "id": "haste-precombat",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "haste"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "main1": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Haste creatures can attack immediately: cast before combat."
+  },
+  {
+   "id": "play-main1-hint",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "forge:ai:play_main1"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "main1": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Forge marks this card to be played before combat."
+  },
+  {
+   "id": "attack-trigger-precombat",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "attack_trigger"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "main1": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Attack-trigger creatures want to be out before combat on later turns."
+  },
+  {
+   "id": "evasion-bonus",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "evasion",
+    "type:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1.5,
+   "why": "Evasive bodies convert into damage reliably."
+  },
+  {
+   "id": "big-body-late",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "big_body"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     5,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Large bodies close games once the board is set."
+  },
+  {
+   "id": "vanilla-small-late",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:creature",
+    "cheap"
+   ],
+   "any": [],
+   "none": [
+    "engine",
+    "etb",
+    "evasion",
+    "ramp",
+    "token_maker"
+   ],
+   "when": {
+    "turn": [
+     8,
+     null
+    ]
+   },
+   "board": {},
+   "score": -2,
+   "why": "Small creatures without abilities are weak late."
+  },
+  {
+   "id": "defender-no-blocks-needed",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "defender"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opp_power_max": [
+     null,
+     0
+    ]
+   },
+   "board": {},
+   "score": -2,
+   "why": "Defenders matter only when opponents attack."
+  },
+  {
+   "id": "etb-value",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "etb"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 2,
+   "why": "Enters-the-battlefield value is guaranteed even if the creature dies."
+  },
+  {
+   "id": "dies-value",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "dies_value"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1,
+   "why": "Death value makes the card resilient to removal."
+  },
+  {
+   "id": "legendary-duplicate",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:legendary"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "dup_legend": [
+     1,
+     1
+    ]
+   },
+   "board": {
+    "type:legendary": [
+     1,
+     null
+    ]
+   },
+   "score": -15,
+   "why": "A second copy of a legendary permanent dies to the legend rule."
+  },
+  {
+   "id": "engine-before-payoff",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "engine"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     null,
+     7
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Engines first: they make every later card better."
+  },
+  {
+   "id": "cast-payoff-before-spells",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "cast_payoff"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "hand:type:instant_or_sorcery": [
+     2,
+     null
+    ]
+   },
+   "score": 4,
+   "why": "Cast payoffs before the spells they reward."
+  },
+  {
+   "id": "spells-with-cast-payoff",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "cast_payoff": [
+     1,
+     null
+    ]
+   },
+   "score": 3,
+   "why": "A cast payoff on the battlefield rewards each spell.",
+   "per": "cast_payoff",
+   "per_cap": 3
+  },
+  {
+   "id": "artifacts-with-artifact-payoff",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:artifact"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "artifact_synergy": [
+     1,
+     null
+    ]
+   },
+   "score": 1.5,
+   "why": "Artifact payoffs on the battlefield reward artifacts.",
+   "per": "artifact_synergy",
+   "per_cap": 3
+  },
+  {
+   "id": "artifact-payoff-scales",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "artifact_synergy",
+    "forge:hints:type:artifact"
+   ],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.6,
+   "why": "Artifact payoffs scale with artifacts already out.",
+   "per": "my_artifacts",
+   "per_cap": 8
+  },
+  {
+   "id": "buffed-by-artifact",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "forge:ai:buffed_by:artifact"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1,
+   "why": "Forge: this card is buffed by artifacts.",
+   "per": "my_artifacts",
+   "per_cap": 6
+  },
+  {
+   "id": "buffed-by-creature",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "forge:ai:buffed_by:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.5,
+   "why": "Forge: buffed by creatures.",
+   "per": "my_creatures",
+   "per_cap": 8
+  },
+  {
+   "id": "token-payoff-with-tokens",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "forge:hints:token",
+    "anthem"
+   ],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.8,
+   "why": "Token payoffs scale with tokens.",
+   "per": "my_tokens",
+   "per_cap": 8
+  },
+  {
+   "id": "token-maker-with-anthem",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "token_maker"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "anthem": [
+     1,
+     null
+    ]
+   },
+   "score": 3,
+   "why": "Anthems on the battlefield make each token better."
+  },
+  {
+   "id": "anthem-needs-board",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "anthem"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     null,
+     1
+    ]
+   },
+   "board": {},
+   "score": -5,
+   "why": "Anthems do little with an empty board."
+  },
+  {
+   "id": "anthem-wide-board",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "anthem"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.9,
+   "why": "Anthems scale with the number of creatures.",
+   "per": "my_creatures",
+   "per_cap": 10
+  },
+  {
+   "id": "death-payoff-with-fodder",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "death_payoff"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "sac_outlet": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Death payoffs want sacrifice outlets or tokens around."
+  },
+  {
+   "id": "sac-outlet-with-payoff",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "sac_outlet"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "death_payoff": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Sacrifice outlets enable death payoffs."
+  },
+  {
+   "id": "sac-fodder",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "forge:ai:sac_me:1",
+    "forge:ai:sac_me:2",
+    "forge:ai:sac_me:3",
+    "forge:ai:sac_me:4",
+    "forge:ai:sac_me:5"
+   ],
+   "none": [],
+   "when": {},
+   "board": {
+    "sac_outlet": [
+     1,
+     null
+    ]
+   },
+   "score": 1,
+   "why": "Forge: this card wants to be sacrificed."
+  },
+  {
+   "id": "landfall-before-land",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "landfall_payoff"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "land_drop_left": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Play landfall payoffs before the land drop when possible."
+  },
+  {
+   "id": "enters-payoff-before-creatures",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "enters_payoff"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "hand:type:creature": [
+     2,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Enter payoffs first, then the creatures."
+  },
+  {
+   "id": "graveyard-payoff-with-yard",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "graveyard_theme",
+    "recursion",
+    "reanimation"
+   ],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.4,
+   "why": "Graveyard payoffs scale with graveyard size.",
+   "per": "my_graveyard",
+   "per_cap": 10
+  },
+  {
+   "id": "reanimation-needs-target",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "reanimation"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_graveyard": [
+     null,
+     0
+    ]
+   },
+   "board": {},
+   "score": -6,
+   "why": "Reanimation with an empty graveyard does nothing."
+  },
+  {
+   "id": "recursion-needs-yard",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "recursion"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_graveyard": [
+     null,
+     1
+    ]
+   },
+   "board": {},
+   "score": -3,
+   "why": "Recursion needs cards in the graveyard."
+  },
+  {
+   "id": "counters-theme",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "counters"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "counters": [
+     1,
+     null
+    ]
+   },
+   "score": 1,
+   "why": "Counter payoffs on the battlefield reward counters."
+  },
+  {
+   "id": "untapper-with-rocks",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "untapper"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "mana_rock": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Untappers combine with strong mana rocks or tap abilities."
+  },
+  {
+   "id": "copy-with-targets",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "copy"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     1,
+     null
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Copy effects need good permanents to copy."
+  },
+  {
+   "id": "extra-combat-with-board",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "extra_combat"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_power": [
+     6,
+     null
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Extra combats are strong with attackers out."
+  },
+  {
+   "id": "extra-combat-empty",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "extra_combat"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_power": [
+     null,
+     2
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "Extra combats without attackers do nothing."
+  },
+  {
+   "id": "mana-sink-late",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "mana_sink"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     5,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Mana sinks use otherwise wasted mana late."
+  },
+  {
+   "id": "combo-piece-assemble",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "combo_piece_candidate"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "combo_piece_candidate": [
+     1,
+     null
+    ]
+   },
+   "score": 2,
+   "why": "Combo pieces: deploy when the partner is on the battlefield or in hand."
+  },
+  {
+   "id": "combo-piece-hand",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "combo_piece_candidate"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {
+    "hand:combo_piece_candidate": [
+     2,
+     null
+    ]
+   },
+   "score": 1,
+   "why": "Combo pieces: one partner in hand."
+  },
+  {
+   "id": "removal-on-threat",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "removal"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opp_power_max": [
+     4,
+     null
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Removal is best spent on a real threat."
+  },
+  {
+   "id": "removal-no-threat",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "removal"
+   ],
+   "any": [],
+   "none": [
+    "sweeper"
+   ],
+   "when": {
+    "opp_power_max": [
+     null,
+     2
+    ],
+    "opponents_active": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": -3,
+   "why": "Hold removal when opponents have no significant threat."
+  },
+  {
+   "id": "instant-removal-end-step",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "removal",
+    "instant_speed"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_turn": [
+     0,
+     0
+    ],
+    "end_step": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Instant removal at end of turn keeps options open."
+  },
+  {
+   "id": "sweeper-when-behind",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "sweeper"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "board_diff": [
+     null,
+     -4
+    ]
+   },
+   "board": {},
+   "score": 8,
+   "why": "Sweep when the opponents' boards are clearly ahead."
+  },
+  {
+   "id": "sweeper-when-ahead",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "sweeper"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "board_diff": [
+     0,
+     null
+    ]
+   },
+   "board": {},
+   "score": -20,
+   "why": "Never sweep a board you are winning."
+  },
+  {
+   "id": "sweeper-many-opp-creatures",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "sweeper"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.8,
+   "why": "Sweepers scale with opposing creatures.",
+   "per": "opp_creatures_total",
+   "per_cap": 12
+  },
+  {
+   "id": "sweeper-own-board",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "sweeper"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -1.2,
+   "why": "Sweepers cost our own creatures.",
+   "per": "my_creatures",
+   "per_cap": 10
+  },
+  {
+   "id": "counter-proactive",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "counterspell"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opp_spell_on_stack": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -10,
+   "why": "Counterspells are cast in response, never proactively."
+  },
+  {
+   "id": "counter-response",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "counterspell"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opp_spell_on_stack": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 6,
+   "why": "An opponent's spell is on the stack: counter it if it matters."
+  },
+  {
+   "id": "protection-hold",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "protection",
+    "instant_speed"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "stack": [
+     0,
+     0
+    ],
+    "opponents_active": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "Protection is best held for when it is needed (only when opponents can act)."
+  },
+  {
+   "id": "graveyard-hate-needs-yards",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "graveyard_hate"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opponents_active": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -3,
+   "why": "Graveyard hate needs opposing graveyards to matter."
+  },
+  {
+   "id": "stax-symmetric-careful",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "stax"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "board_diff": [
+     null,
+     0
+    ]
+   },
+   "board": {},
+   "score": -2,
+   "why": "Symmetric restrictions also hurt us; play when ahead on board."
+  },
+  {
+   "id": "discard-opp-hand",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "forge:has:discard"
+   ],
+   "none": [],
+   "when": {
+    "opp_hand_max": [
+     3,
+     null
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Discard is best while opponents still hold cards."
+  },
+  {
+   "id": "interaction-goldfish",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "removal",
+    "counterspell",
+    "graveyard_hate"
+   ],
+   "none": [],
+   "when": {
+    "opponents_active": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -2,
+   "why": "No opponents act: interaction has no targets worth the mana."
+  },
+  {
+   "id": "finisher-when-close",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [
+    "win_con_candidate",
+    "drain",
+    "double_strike"
+   ],
+   "none": [],
+   "when": {
+    "min_opp_life": [
+     null,
+     15
+    ]
+   },
+   "board": {},
+   "score": 5,
+   "why": "A finisher when an opponent is low ends the game."
+  },
+  {
+   "id": "drain-multiplayer",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "drain"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1,
+   "why": "Drain effects scale with the number of opponents.",
+   "per": "opponents",
+   "per_cap": 3
+  },
+  {
+   "id": "lifelink-when-low",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "lifelink"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "life": [
+     null,
+     15
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Lifelink matters when our life is low."
+  },
+  {
+   "id": "deathtouch-vs-big",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "deathtouch"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "opp_power_max": [
+     5,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Deathtouch trades up against big creatures."
+  },
+  {
+   "id": "must-be-blocked",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "forge:ai:must_be_blocked"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 1,
+   "why": "Forge: this creature demands a block."
+  },
+  {
+   "id": "attack-effect",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "forge:ai:has_attack_effect"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "main1": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Forge: this creature has an attack effect."
+  },
+  {
+   "id": "equipment-with-creatures",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "equipment"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     1,
+     null
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Equipment needs creatures to carry it."
+  },
+  {
+   "id": "equipment-no-creatures",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "equipment"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "Equipment without creatures does nothing yet."
+  },
+  {
+   "id": "aura-no-creatures",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "aura"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_creatures": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": -6,
+   "why": "Auras on creatures need a creature first."
+  },
+  {
+   "id": "use-all-mana",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [],
+   "none": [],
+   "when": {
+    "mana_left_after": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 1.5,
+   "why": "Spending mana efficiently: prefer plays that use the remaining mana."
+  },
+  {
+   "id": "float-waste",
+   "applies": [
+    "cast"
+   ],
+   "all": [],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -0.3,
+   "why": "Each unused mana after this play is wasted this turn.",
+   "per": "mana_left_after",
+   "per_cap": 6
+  },
+  {
+   "id": "x-spell-scale",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "x_spell"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.7,
+   "why": "X spells scale with the mana put in.",
+   "per": "x",
+   "per_cap": 10
+  },
+  {
+   "id": "x-spell-small",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "x_spell"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "x": [
+     null,
+     1
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "X spells for tiny X are poor value."
+  },
+  {
+   "id": "expensive-early-cant",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "expensive"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     null,
+     4
+    ]
+   },
+   "board": {},
+   "score": -1,
+   "why": "Very expensive spells early usually mean a weak turn."
+  },
+  {
+   "id": "cheap-late-filler",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "cheap"
+   ],
+   "any": [],
+   "none": [
+    "draw",
+    "removal",
+    "ramp",
+    "engine",
+    "protection"
+   ],
+   "when": {
+    "turn": [
+     9,
+     null
+    ]
+   },
+   "board": {},
+   "score": -0.5,
+   "why": "Cheap spells late: fine but low impact."
+  },
+  {
+   "id": "main2-for-sorcery-value",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "type:sorcery"
+   ],
+   "any": [],
+   "none": [
+    "haste",
+    "removal",
+    "anthem"
+   ],
+   "when": {
+    "main2": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 1,
+   "why": "Non-creature value spells after combat keep information."
+  },
+  {
+   "id": "commander-recast-tax",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "commander_cast"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": -0.8,
+   "why": "Commander tax: each recast costs 2 more (penalty grows).",
+   "per": "commander_tax",
+   "per_cap": 8
+  },
+  {
+   "id": "commander-first-cast",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "commander_cast"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "commander_tax": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 4,
+   "why": "Casting the commander on curve starts the deck's plan."
+  },
+  {
+   "id": "stub-low-impact",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "fidelity:stub"
+   ],
+   "any": [],
+   "none": [
+    "type:creature"
+   ],
+   "when": {},
+   "board": {},
+   "score": -1,
+   "why": "This card's abilities are not simulated; its value here is its body and cost."
+  },
+  {
+   "id": "stub-creature-body",
+   "applies": [
+    "cast"
+   ],
+   "all": [
+    "fidelity:stub",
+    "type:creature"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 0.5,
+   "why": "A stubbed creature still adds a body."
+  },
+  {
+   "id": "activate-draw",
+   "applies": [
+    "activate"
+   ],
+   "all": [
+    "draw"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "mana_left_after": [
+     0,
+     null
+    ]
+   },
+   "board": {},
+   "score": 3,
+   "why": "Activated card draw when mana is spare."
+  },
+  {
+   "id": "activate-end-step",
+   "applies": [
+    "activate"
+   ],
+   "all": [],
+   "any": [],
+   "none": [],
+   "when": {
+    "my_turn": [
+     0,
+     0
+    ],
+    "end_step": [
+     1,
+     1
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Use instant-speed activations at the end of an opponent's turn."
+  },
+  {
+   "id": "activate-token",
+   "applies": [
+    "activate"
+   ],
+   "all": [
+    "token_maker"
+   ],
+   "any": [],
+   "none": [],
+   "when": {},
+   "board": {},
+   "score": 2,
+   "why": "Make tokens with spare mana."
+  },
+  {
+   "id": "activate-sink-late",
+   "applies": [
+    "activate"
+   ],
+   "all": [
+    "mana_sink"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     6,
+     null
+    ]
+   },
+   "board": {},
+   "score": 1.5,
+   "why": "Mana sinks absorb late-game mana."
+  },
+  {
+   "id": "activate-sac-valuable",
+   "applies": [
+    "activate"
+   ],
+   "all": [
+    "self_sacrifice",
+    "mana_rock"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "turn": [
+     null,
+     6
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "Avoid sacrificing a permanent that is still developing mana."
+  },
+  {
+   "id": "land-tapped-early",
+   "applies": [
+    "land"
+   ],
+   "all": [
+    "etb_tapped"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "castable_now": [
+     0,
+     0
+    ]
+   },
+   "board": {},
+   "score": 2,
+   "why": "Tapped lands cost the least on turns with nothing to cast."
+  },
+  {
+   "id": "land-tapped-when-casting",
+   "applies": [
+    "land"
+   ],
+   "all": [
+    "etb_tapped"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "castable_now": [
+     1,
+     null
+    ]
+   },
+   "board": {},
+   "score": -4,
+   "why": "An untapped land enables a play this turn."
+  },
+  {
+   "id": "land-fixing",
+   "applies": [
+    "land"
+   ],
+   "all": [
+    "mana_fixing"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "lands": [
+     null,
+     3
+    ]
+   },
+   "board": {},
+   "score": 1.5,
+   "why": "Fixing lands first when colors are missing."
+  },
+  {
+   "id": "land-utility-later",
+   "applies": [
+    "land"
+   ],
+   "all": [
+    "mana_sink"
+   ],
+   "any": [],
+   "none": [],
+   "when": {
+    "lands": [
+     null,
+     2
+    ]
+   },
+   "board": {},
+   "score": -1,
+   "why": "Utility lands with abilities: play later when the basics are already out."
+  }
+ ]
+}

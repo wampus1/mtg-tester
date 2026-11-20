@@ -77,7 +77,15 @@ impl TypeLine {
     }
     pub fn is_permanent(&self) -> bool {
         self.types.iter().any(|t| {
-            matches!(t, CardType::Artifact | CardType::Battle | CardType::Creature | CardType::Enchantment | CardType::Land | CardType::Planeswalker)
+            matches!(
+                t,
+                CardType::Artifact
+                    | CardType::Battle
+                    | CardType::Creature
+                    | CardType::Enchantment
+                    | CardType::Land
+                    | CardType::Planeswalker
+            )
         })
     }
 }
@@ -95,6 +103,8 @@ mod tests {
         let i = TypeLine::parse("Instant");
         assert!(!i.is_permanent());
         let b = TypeLine::parse("Basic Snow Land — Forest");
-        assert!(b.has_super(Supertype::Basic) && b.has_super(Supertype::Snow) && b.has_sub("forest"));
+        assert!(
+            b.has_super(Supertype::Basic) && b.has_super(Supertype::Snow) && b.has_sub("forest")
+        );
     }
 }

@@ -28,6 +28,33 @@ enum Cmd {
     Import(ImportArgs),
     /// Validate a deck for Commander legality
     Validate(ImportArgs),
+    /// Learn tag-brain weights from counterfactual rollouts over reference decks for popular commanders
+    Learn {
+        /// Number of commanders (most popular first) to build reference decks for
+        #[arg(long, default_value_t = 30)]
+        commanders: usize,
+        #[arg(long, default_value_t = 40)]
+        games_per_deck: usize,
+        #[arg(long, default_value_t = 0.35)]
+        sample_rate: f64,
+        /// Commanders to exclude (hold-out decks for evaluation)
+        #[arg(long = "exclude")]
+        exclude: Vec<String>,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Output (default: $MTG_TESTER_DATA/learned-tag-weights.json)
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
+    /// Local web UI: runs, reports, replay viewer, deck import
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        addr: String,
+        #[arg(long, default_value = "runs")]
+        runs: PathBuf,
+    },
+    /// Run the pilot benchmark positions (with and without the tag brain)
+    Bench,
     /// Generate a reference deck for a commander (popular cards by role template)
     Generate {
         #[arg(long)]
@@ -235,9 +262,14 @@ enum CardsCmd {
 }
 
 pub fn load_db(path: &Option<PathBuf>) -> Result<CardDb> {
-    let p = path.clone().unwrap_or_else(mtg_cards::default_snapshot_path);
+    let p = path
+        .clone()
+        .unwrap_or_else(mtg_cards::default_snapshot_path);
     if !p.exists() {
-        anyhow::bail!("card data snapshot not found at {}. Next step: run `mtg cards update`.", p.display());
+        anyhow::bail!(
+            "card data snapshot not found at {}. Next step: run `mtg cards update`.",
+            p.display()
+        );
     }
     let db = CardDb::from_snapshot(scryfall::load_snapshot(&p)?);
     mtg_sim::scripts::install_subtypes(&db);
@@ -256,14 +288,35 @@ pub fn read_deck_input(input: &str) -> Result<(String, String)> {
     } else {
         std::fs::read_to_string(input).with_context(|| format!("reading deck file {input}"))?
     };
-    let name = Path::new(input).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "deck".into());
+    let name = Path::new(input)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "deck".into());
     Ok((name, text))
 }
 
-pub fn import(db: &CardDb, a: &ImportArgs) -> Result<(mtg_cards::Deck, mtg_cards::deck::ResolutionReport)> {
+pub fn import(
+    db: &CardDb,
+    a: &ImportArgs,
+) -> Result<(mtg_cards::Deck, mtg_cards::deck::ResolutionReport)> {
     let (name, text) = read_deck_input(&a.input)?;
-    let fmt = if a.input.ends_with(".dek") { InputFormat::MtgoDek } else if a.input.ends_with(".csv") { InputFormat::Csv } else { InputFormat::Auto };
-    import_text(db, &text, fmt, &ImportOptions { commanders: a.commanders.clone(), deck_name: Some(name), source: Some(a.input.clone()) })
+    let fmt = if a.input.ends_with(".dek") {
+        InputFormat::MtgoDek
+    } else if a.input.ends_with(".csv") {
+        InputFormat::Csv
+    } else {
+        InputFormat::Auto
+    };
+    import_text(
+        db,
+        &text,
+        fmt,
+        &ImportOptions {
+            commanders: a.commanders.clone(),
+            deck_name: Some(name),
+            source: Some(a.input.clone()),
+        },
+    )
 }
 
 pub fn run() -> Result<()> {
@@ -273,21 +326,48 @@ pub fn run() -> Result<()> {
             CardsCmd::Update { offline } => cards_update(*offline, &cli.snapshot),
             CardsCmd::Info => {
                 let db = load_db(&cli.snapshot)?;
-                println!("snapshot {} ({} cards, Scryfall data from {})", db.snapshot_id, db.len(), db.source_updated_at);
+                println!(
+                    "snapshot {} ({} cards, Scryfall data from {})",
+                    db.snapshot_id,
+                    db.len(),
+                    db.source_updated_at
+                );
                 Ok(())
             }
             CardsCmd::Subset { out, deck, sample } => {
-                let p = cli.snapshot.clone().unwrap_or_else(mtg_cards::default_snapshot_path);
+                let p = cli
+                    .snapshot
+                    .clone()
+                    .unwrap_or_else(mtg_cards::default_snapshot_path);
                 let snap = scryfall::load_snapshot(&p)?;
                 let db = CardDb::from_snapshot(snap.clone());
-                let mut keep: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+                let mut keep: std::collections::BTreeSet<String> =
+                    std::collections::BTreeSet::new();
                 for f in deck {
-                    let (d, _) = import(&db, &ImportArgs { input: f.clone(), commanders: vec![], out: None, strict: false })?;
-                    for e in d.commanders.iter().chain(&d.mainboard).chain(&d.maybeboard).chain(&d.sideboard) {
+                    let (d, _) = import(
+                        &db,
+                        &ImportArgs {
+                            input: f.clone(),
+                            commanders: vec![],
+                            out: None,
+                            strict: false,
+                        },
+                    )?;
+                    for e in d
+                        .commanders
+                        .iter()
+                        .chain(&d.mainboard)
+                        .chain(&d.maybeboard)
+                        .chain(&d.sideboard)
+                    {
                         keep.insert(e.oracle_id.clone());
                     }
                 }
-                let mut legal: Vec<&mtg_cards::Card> = snap.cards.iter().filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal).collect();
+                let mut legal: Vec<&mtg_cards::Card> = snap
+                    .cards
+                    .iter()
+                    .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal)
+                    .collect();
                 legal.sort_by_key(|c| mtg_engine::rng::fnv1a64(&c.oracle_id));
                 for c in legal.iter().take(*sample) {
                     keep.insert(c.oracle_id.clone());
@@ -308,16 +388,30 @@ pub fn run() -> Result<()> {
             }
             CardsCmd::Show { name } => {
                 let db = load_db(&cli.snapshot)?;
-                let r = db.resolve(name).ok_or_else(|| anyhow::anyhow!("no card matches '{name}'"))?;
+                let r = db
+                    .resolve(name)
+                    .ok_or_else(|| anyhow::anyhow!("no card matches '{name}'"))?;
                 if cli.json {
                     println!("{}", serde_json::to_string_pretty(&*r.card)?);
                 } else {
                     let c = &r.card;
                     println!("{}  {}", c.name, c.faces[0].mana_cost);
                     for f in &c.faces {
-                        println!("  [{}] {}\n  {}", f.name, f.type_line_raw, f.oracle_text.replace('\n', "\n  "));
+                        println!(
+                            "  [{}] {}\n  {}",
+                            f.name,
+                            f.type_line_raw,
+                            f.oracle_text.replace('\n', "\n  ")
+                        );
                     }
-                    println!("  identity {}  tags: {}", c.color_identity, mtg_cards::tags::derive_tags(c).into_iter().collect::<Vec<_>>().join(", "));
+                    println!(
+                        "  identity {}  tags: {}",
+                        c.color_identity,
+                        mtg_cards::tags::derive_tags(c)
+                            .into_iter()
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                 }
                 Ok(())
             }
@@ -329,30 +423,80 @@ pub fn run() -> Result<()> {
                 std::fs::write(o, serde_json::to_string_pretty(&deck)?)?;
             }
             if cli.json {
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"deck": deck, "report": report}))?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"deck": deck, "report": report})
+                    )?
+                );
             } else {
                 print!("{}", report.to_text());
-                println!("Deck '{}' id {}: {} commander(s), {} main deck cards, {} unresolved", deck.name, deck.id, deck.commanders.len(), deck.main_count(), deck.unresolved.len());
+                println!(
+                    "Deck '{}' id {}: {} commander(s), {} main deck cards, {} unresolved",
+                    deck.name,
+                    deck.id,
+                    deck.commanders.len(),
+                    deck.main_count(),
+                    deck.unresolved.len()
+                );
             }
             Ok(())
         }
-        Cmd::Plan { input, commanders, out } => {
+        Cmd::Plan {
+            input,
+            commanders,
+            out,
+        } => {
             let db = load_db(&cli.snapshot)?;
-            let (deck, _) = import(&db, &ImportArgs { input: input.clone(), commanders: commanders.clone(), out: None, strict: false })?;
+            let (deck, _) = import(
+                &db,
+                &ImportArgs {
+                    input: input.clone(),
+                    commanders: commanders.clone(),
+                    out: None,
+                    strict: false,
+                },
+            )?;
             let mut table = mtg_sim::decks::DefTable::with_forge(mtg_sim::scripts::default_forge());
-            let loaded = mtg_sim::decks::load_deck(&db, &deck, &mut table, mtg_sim::decks::UnsupportedPolicy::Stub)?;
-            let plan = mtg_sim::plan::generate(&deck.id, &deck.name, &table.defs, &loaded.commanders, &loaded.library);
-            let path = out.clone().unwrap_or_else(|| PathBuf::from(format!("{}.plan.json", input.trim_end_matches(".txt"))));
+            let loaded = mtg_sim::decks::load_deck(
+                &db,
+                &deck,
+                &mut table,
+                mtg_sim::decks::UnsupportedPolicy::Stub,
+            )?;
+            let plan = mtg_sim::plan::generate(
+                &deck.id,
+                &deck.name,
+                &table.defs,
+                &loaded.commanders,
+                &loaded.library,
+            );
+            let path = out.clone().unwrap_or_else(|| {
+                PathBuf::from(format!("{}.plan.json", input.trim_end_matches(".txt")))
+            });
             std::fs::write(&path, serde_json::to_string_pretty(&plan)?)?;
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             } else {
-                println!("Plan Profile (generated; edit and save to override) -> {}", path.display());
-                println!("  archetypes: {}", plan.archetypes.iter().map(|(a, s)| format!("{a} {s:.2}")).collect::<Vec<_>>().join(", "));
+                println!(
+                    "Plan Profile (generated; edit and save to override) -> {}",
+                    path.display()
+                );
+                println!(
+                    "  archetypes: {}",
+                    plan.archetypes
+                        .iter()
+                        .map(|(a, s)| format!("{a} {s:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
                 println!("  commander role: {}", plan.commander_role);
                 println!("  key engines: {}", plan.key_engines.join(", "));
                 println!("  win conditions: {}", plan.win_conditions.join("; "));
-                println!("  mulligan: keep {}-{} lands with a play of mana value <= {}", plan.mulligan.min_lands, plan.mulligan.max_lands, plan.mulligan.need_play_by_mv);
+                println!(
+                    "  mulligan: keep {}-{} lands with a play of mana value <= {}",
+                    plan.mulligan.min_lands, plan.mulligan.max_lands, plan.mulligan.need_play_by_mv
+                );
                 for e in &plan.evidence {
                     println!("  evidence: {e}");
                 }
@@ -360,22 +504,197 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Cmd::Run(a) => crate::run::run(&cli.snapshot, a, cli.json),
+        Cmd::Learn {
+            commanders,
+            games_per_deck,
+            sample_rate,
+            exclude,
+            seed,
+            out,
+        } => {
+            let db = load_db(&cli.snapshot)?;
+            let forge = mtg_sim::scripts::default_forge();
+            let excl: Vec<String> = exclude
+                .iter()
+                .map(|e| mtg_cards::db::normalize_name(e))
+                .collect();
+            let mut cmds: Vec<_> = db
+                .cards()
+                .iter()
+                .filter(|c| {
+                    c.commander.can_be_commander
+                        && c.commander_legality == mtg_cards::model::Legality::Legal
+                        && c.edhrec_rank.is_some()
+                })
+                .collect();
+            cmds.sort_by_key(|c| c.edhrec_rank.unwrap());
+            let mut total: std::collections::BTreeMap<String, mtg_sim::learn::Stat> =
+                Default::default();
+            let mut used = 0;
+            for c in cmds {
+                if used >= *commanders {
+                    break;
+                }
+                if excl
+                    .iter()
+                    .any(|e| mtg_cards::db::normalize_name(&c.name).starts_with(e.as_str()))
+                {
+                    continue;
+                }
+                let Ok(deck) = mtg_sim::decks::reference_deck(&db, &c.name) else {
+                    continue;
+                };
+                let mut t = mtg_sim::decks::DefTable::with_forge(forge.clone());
+                let Ok(l) = mtg_sim::decks::load_deck(
+                    &db,
+                    &deck,
+                    &mut t,
+                    mtg_sim::decks::UnsupportedPolicy::Stub,
+                ) else {
+                    continue;
+                };
+                let plan = mtg_sim::plan::generate(
+                    &deck.id,
+                    &deck.name,
+                    &t.defs,
+                    &l.commanders,
+                    &l.library,
+                );
+                let defs = t.freeze();
+                used += 1;
+                for (si, preset) in [None, Some("mid")].iter().enumerate() {
+                    let mut sc = mtg_sim::goldfish::GoldfishScenario::default();
+                    sc.disruption = preset.map(|p| mtg_sim::opponents::preset(p).unwrap().0);
+                    let cfg = mtg_sim::learn::LearnConfig {
+                        games_per_deck: *games_per_deck,
+                        sample_rate: *sample_rate,
+                        candidates: 3,
+                        seed: seed.wrapping_add((used * 10 + si) as u64),
+                        scenario: sc,
+                    };
+                    let st = mtg_sim::learn::learn_deck(
+                        defs.clone(),
+                        &l.commanders,
+                        &l.library,
+                        &plan,
+                        &cfg,
+                    );
+                    for (k, v) in st {
+                        let e = total.entry(k).or_default();
+                        e.n += v.n;
+                        e.sum += v.sum;
+                        e.sumsq += v.sumsq;
+                    }
+                }
+                eprintln!("{used}: {} done ({} tag/turn cells)", c.name, total.len());
+            }
+            let kb = mtg_sim::learn::to_rules(&total, 40, 3.0);
+            let path = out
+                .clone()
+                .unwrap_or_else(|| mtg_cards::data_dir().join("learned-tag-weights.json"));
+            std::fs::write(&path, serde_json::to_string_pretty(&kb)?)?;
+            std::fs::write(
+                path.with_extension("stats.json"),
+                serde_json::to_string(&total)?,
+            )?;
+            println!(
+                "{} learned rules from {} decks -> {}",
+                kb.rules.len(),
+                used,
+                path.display()
+            );
+            let mut top: Vec<_> = kb.rules.iter().collect();
+            top.sort_by(|a, b| b.score.abs().partial_cmp(&a.score.abs()).unwrap());
+            for r in top.iter().take(25) {
+                println!("  {:+.2}  {}", r.score, r.why);
+            }
+            Ok(())
+        }
+        Cmd::Serve { addr, runs } => crate::serve::serve(&cli.snapshot, addr, runs),
+        Cmd::Bench => {
+            for brain in [false, true] {
+                let r = mtg_sim::bench::run(brain);
+                let passed = r.iter().filter(|x| x.passed).count();
+                println!(
+                    "pilot {} (tag brain {}): {}/{} positions passed",
+                    mtg_sim::heuristic::PILOT_VERSION,
+                    if brain { "on" } else { "off" },
+                    passed,
+                    r.len()
+                );
+                for x in &r {
+                    println!(
+                        "  [{}] {:<24} {:<18} chose: {:<28} expected: {}",
+                        if x.passed { "pass" } else { "FAIL" },
+                        x.id,
+                        x.skill,
+                        x.chose,
+                        x.expected
+                    );
+                }
+            }
+            Ok(())
+        }
         Cmd::Generate { commander, out } => {
             let db = load_db(&cli.snapshot)?;
             let d = mtg_sim::decks::reference_deck(&db, commander)?;
             std::fs::write(out, d.to_text())?;
             let v = mtg_cards::validate::validate(&db, &d);
-            println!("wrote {} ({} cards) to {}; validation: {}", d.name, d.total_count(), out.display(), if v.legal { "legal".to_string() } else { v.issues.iter().map(|i| i.message.clone()).collect::<Vec<_>>().join("; ") });
+            println!(
+                "wrote {} ({} cards) to {}; validation: {}",
+                d.name,
+                d.total_count(),
+                out.display(),
+                if v.legal {
+                    "legal".to_string()
+                } else {
+                    v.issues
+                        .iter()
+                        .map(|i| i.message.clone())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                }
+            );
             Ok(())
         }
         Cmd::Compare(a) => crate::run::compare(&cli.snapshot, a, cli.json),
         Cmd::Resilience(a) => crate::run::resilience(&cli.snapshot, a, cli.json),
-        Cmd::Optimize { input, max_swaps, keep, unlock_mana_base, bracket, screen_games, validate_games, seed, out } => {
+        Cmd::Optimize {
+            input,
+            max_swaps,
+            keep,
+            unlock_mana_base,
+            bracket,
+            screen_games,
+            validate_games,
+            seed,
+            out,
+        } => {
             let db = load_db(&cli.snapshot)?;
-            let m = crate::run::build_manifest(&db, input, &[], *screen_games, *seed, 3, 20, None, "stub")?;
-            let c = mtg_sim::optimize::Constraints { max_swaps: *max_swaps, must_keep: keep.clone(), lock_mana_base: !*unlock_mana_base, bracket: *bracket, screen_games: *screen_games, validate_games: *validate_games, ..Default::default() };
+            let m = crate::run::build_manifest(
+                &db,
+                input,
+                &[],
+                *screen_games,
+                *seed,
+                3,
+                20,
+                None,
+                "stub",
+            )?;
+            let c = mtg_sim::optimize::Constraints {
+                max_swaps: *max_swaps,
+                must_keep: keep.clone(),
+                lock_mana_base: !*unlock_mana_base,
+                bracket: *bracket,
+                screen_games: *screen_games,
+                validate_games: *validate_games,
+                ..Default::default()
+            };
             let r = mtg_sim::optimize::optimize(&db, &m, &c)?;
-            let dir = out.clone().unwrap_or_else(|| PathBuf::from(format!("runs/optimize-s{seed}")));
+            let dir = out
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(format!("runs/optimize-s{seed}")));
             std::fs::create_dir_all(&dir)?;
             std::fs::write(dir.join("optimize.json"), serde_json::to_string_pretty(&r)?)?;
             std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m)?)?;
@@ -388,7 +707,13 @@ pub fn run() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Pod { decks, games, seed, turns, out } => {
+        Cmd::Pod {
+            decks,
+            games,
+            seed,
+            turns,
+            out,
+        } => {
             if decks.len() < 2 || decks.len() > 6 {
                 anyhow::bail!("give 2 to 6 deck files (your deck first)");
             }
@@ -399,7 +724,9 @@ pub fn run() -> Result<()> {
                 ds.push((m.deck, m.plan));
             }
             let (r, gs) = mtg_sim::pod::run_pod(&db, &ds, *games, *seed, *turns)?;
-            let dir = out.clone().unwrap_or_else(|| PathBuf::from(format!("runs/pod-s{seed}")));
+            let dir = out
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(format!("runs/pod-s{seed}")));
             std::fs::create_dir_all(&dir)?;
             std::fs::write(dir.join("pod.json"), serde_json::to_string_pretty(&r)?)?;
             std::fs::write(dir.join("games.json"), serde_json::to_string(&gs)?)?;
@@ -412,25 +739,60 @@ pub fn run() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Scripts { cmd: ScriptsCmd::ImportForge { res_dir, commit, out } } => {
+        Cmd::Scripts {
+            cmd:
+                ScriptsCmd::ImportForge {
+                    res_dir,
+                    commit,
+                    out,
+                },
+        } => {
             let idx = mtg_sim::scripts::ForgeIndex::from_dir(res_dir, commit)?;
-            let path = out.clone().unwrap_or_else(|| mtg_cards::data_dir().join("forge-index.json.gz"));
+            let path = out
+                .clone()
+                .unwrap_or_else(|| mtg_cards::data_dir().join("forge-index.json.gz"));
             idx.save(&path)?;
-            println!("indexed {} Forge card scripts and {} token scripts (commit {}) -> {}", idx.cards.len(), idx.tokens.len(), commit, path.display());
+            println!(
+                "indexed {} Forge card scripts and {} token scripts (commit {}) -> {}",
+                idx.cards.len(),
+                idx.tokens.len(),
+                commit,
+                path.display()
+            );
             Ok(())
         }
         Cmd::Report { run_dir } => {
-            print!("{}", std::fs::read_to_string(run_dir.join("report.md")).with_context(|| format!("no report.md in {}", run_dir.display()))?);
+            print!(
+                "{}",
+                std::fs::read_to_string(run_dir.join("report.md"))
+                    .with_context(|| format!("no report.md in {}", run_dir.display()))?
+            );
             Ok(())
         }
-        Cmd::Replay { run_dir, game, all } => crate::run::replay(&cli.snapshot, run_dir, *game, *all, cli.json),
+        Cmd::Replay { run_dir, game, all } => {
+            crate::run::replay(&cli.snapshot, run_dir, *game, *all, cli.json)
+        }
         Cmd::Coverage { input, top } => {
             let db = load_db(&cli.snapshot)?;
             match input {
                 Some(i) => {
-                    let (deck, _) = import(&db, &ImportArgs { input: i.clone(), commanders: vec![], out: None, strict: false })?;
-                    let mut table = mtg_sim::decks::DefTable::with_forge(mtg_sim::scripts::default_forge());
-                    let loaded = mtg_sim::decks::load_deck(&db, &deck, &mut table, mtg_sim::decks::UnsupportedPolicy::Stub)?;
+                    let (deck, _) = import(
+                        &db,
+                        &ImportArgs {
+                            input: i.clone(),
+                            commanders: vec![],
+                            out: None,
+                            strict: false,
+                        },
+                    )?;
+                    let mut table =
+                        mtg_sim::decks::DefTable::with_forge(mtg_sim::scripts::default_forge());
+                    let loaded = mtg_sim::decks::load_deck(
+                        &db,
+                        &deck,
+                        &mut table,
+                        mtg_sim::decks::UnsupportedPolicy::Stub,
+                    )?;
                     let mut cards = vec![];
                     for &c in &loaded.commanders {
                         cards.push((&table.defs[c as usize], 1, true));
@@ -442,8 +804,11 @@ pub fn run() -> Result<()> {
                     for (c, n) in counts {
                         cards.push((&table.defs[c as usize], n, false));
                     }
-                    let mut r = mtg_sim::fidelity::deck_report(&cards, None, &loaded.removed, "stub");
-                    r.compiler = mtg_sim::scripts::script_set_id(mtg_sim::scripts::default_forge().as_deref());
+                    let mut r =
+                        mtg_sim::fidelity::deck_report(&cards, None, &loaded.removed, "stub");
+                    r.compiler = mtg_sim::scripts::script_set_id(
+                        mtg_sim::scripts::default_forge().as_deref(),
+                    );
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&r)?);
                     } else {
@@ -455,15 +820,34 @@ pub fn run() -> Result<()> {
                         .cards()
                         .iter()
                         .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal)
-                        .map(|c| (mtg_sim::scripts::best_def(c, mtg_sim::scripts::default_forge().as_deref()).0, c.edhrec_rank))
+                        .map(|c| {
+                            (
+                                mtg_sim::scripts::best_def(
+                                    c,
+                                    mtg_sim::scripts::default_forge().as_deref(),
+                                )
+                                .0,
+                                c.edhrec_rank,
+                            )
+                        })
                         .collect();
                     let cov = mtg_sim::fidelity::pool_coverage(&defs, *top);
                     if cli.json {
                         println!("{}", serde_json::to_string_pretty(&cov)?);
                     } else {
-                        println!("Coverage of {} commander-legal cards ({}):", cov.cards, mtg_sim::scripts::script_set_id(mtg_sim::scripts::default_forge().as_deref()));
+                        println!(
+                            "Coverage of {} commander-legal cards ({}):",
+                            cov.cards,
+                            mtg_sim::scripts::script_set_id(
+                                mtg_sim::scripts::default_forge().as_deref()
+                            )
+                        );
                         for (k, v) in &cov.by_tier {
-                            println!("  tier {k}: {v} cards ({:.1}%), {:.1}% popularity-weighted", 100.0 * *v as f64 / cov.cards as f64, cov.popularity_weighted.get(k).unwrap_or(&0.0));
+                            println!(
+                                "  tier {k}: {v} cards ({:.1}%), {:.1}% popularity-weighted",
+                                100.0 * *v as f64 / cov.cards as f64,
+                                cov.popularity_weighted.get(k).unwrap_or(&0.0)
+                            );
                         }
                         println!("Most common inert rules-text templates:");
                         for (t, n) in &cov.top_inert_templates {
@@ -483,7 +867,10 @@ pub fn run() -> Result<()> {
             } else {
                 print!("{}", v.to_text());
             }
-            let has_warn = v.issues.iter().any(|i| i.severity == mtg_cards::validate::Severity::Warning);
+            let has_warn = v
+                .issues
+                .iter()
+                .any(|i| i.severity == mtg_cards::validate::Severity::Warning);
             if a.strict && (!v.legal || has_warn) {
                 std::process::exit(2);
             }
@@ -500,7 +887,10 @@ fn cards_update(offline: bool, out: &Option<PathBuf>) -> Result<()> {
     if !offline {
         let idx = scryfall::net::bulk_index()?;
         for (kind, dest) in [("oracle_cards", &oracle), ("rulings", &rulings)] {
-            let b = idx.iter().find(|b| b.kind == kind).ok_or_else(|| anyhow::anyhow!("Scryfall bulk index has no '{kind}' entry"))?;
+            let b = idx
+                .iter()
+                .find(|b| b.kind == kind)
+                .ok_or_else(|| anyhow::anyhow!("Scryfall bulk index has no '{kind}' entry"))?;
             eprintln!("downloading {kind} ({})", b.updated_at);
             scryfall::net::download(&b.url, dest)?;
             if kind == "oracle_cards" {
@@ -508,15 +898,36 @@ fn cards_update(offline: bool, out: &Option<PathBuf>) -> Result<()> {
             }
         }
     } else if !oracle.exists() {
-        anyhow::bail!("offline mode: {} not found. Next step: run `mtg cards update` with network access.", oracle.display());
+        anyhow::bail!(
+            "offline mode: {} not found. Next step: run `mtg cards update` with network access.",
+            oracle.display()
+        );
     }
-    let created = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).to_string();
-    let snap = scryfall::build_snapshot(&oracle, rulings.exists().then_some(rulings.as_path()), &updated_at, &created)?;
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+        .to_string();
+    let snap = scryfall::build_snapshot(
+        &oracle,
+        rulings.exists().then_some(rulings.as_path()),
+        &updated_at,
+        &created,
+    )?;
     let path = out.clone().unwrap_or_else(mtg_cards::default_snapshot_path);
-    eprintln!("snapshot {}: {} cards, {} tokens, {} rulings -> {}", snap.snapshot_id, snap.cards.len(), snap.tokens.len(), snap.rulings.len(), path.display());
+    eprintln!(
+        "snapshot {}: {} cards, {} tokens, {} rulings -> {}",
+        snap.snapshot_id,
+        snap.cards.len(),
+        snap.tokens.len(),
+        snap.rulings.len(),
+        path.display()
+    );
     scryfall::save_snapshot(&snap, &path)?;
     // Keep a copy keyed by snapshot id so old manifests stay reproducible.
-    let keyed = mtg_cards::data_dir().join("snapshots").join(format!("{}.json.gz", snap.snapshot_id));
+    let keyed = mtg_cards::data_dir()
+        .join("snapshots")
+        .join(format!("{}.json.gz", snap.snapshot_id));
     if !keyed.exists() {
         std::fs::create_dir_all(keyed.parent().unwrap())?;
         std::fs::copy(&path, &keyed)?;

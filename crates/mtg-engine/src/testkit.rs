@@ -5,7 +5,13 @@ use crate::Action;
 use std::sync::Arc;
 
 /// Build a canonical card from Scryfall-like fields via the real Scryfall parser.
-pub fn card(name: &str, cost: &str, type_line: &str, text: &str, pt: Option<(&str, &str)>) -> mtg_cards::Card {
+pub fn card(
+    name: &str,
+    cost: &str,
+    type_line: &str,
+    text: &str,
+    pt: Option<(&str, &str)>,
+) -> mtg_cards::Card {
     let mut v = serde_json::json!({
         "oracle_id": format!("test-{}", name.to_lowercase().replace(' ', "-")),
         "name": name,
@@ -48,10 +54,15 @@ pub struct Defs {
 
 impl Defs {
     pub fn new(cards: Vec<mtg_cards::Card>) -> Defs {
-        Defs { defs: Arc::new(cards.iter().map(compile).collect()) }
+        Defs {
+            defs: Arc::new(cards.iter().map(compile).collect()),
+        }
     }
     pub fn idx(&self, name: &str) -> DefIdx {
-        self.defs.iter().position(|d| d.name == name).unwrap_or_else(|| panic!("no def {name}")) as DefIdx
+        self.defs
+            .iter()
+            .position(|d| d.name == name)
+            .unwrap_or_else(|| panic!("no def {name}")) as DefIdx
     }
     pub fn many(&self, name: &str, n: usize) -> Vec<DefIdx> {
         vec![self.idx(name); n]
@@ -59,10 +70,26 @@ impl Defs {
 }
 
 /// One deck-under-test seat plus `dummies` goldfish opponents.
-pub fn goldfish(defs: &Defs, commanders: &[&str], library: Vec<DefIdx>, dummies: usize, config: GameConfig) -> GameState {
-    let mut setups = vec![PlayerSetup { name: "P0".into(), kind: PlayerKind::Active, commanders: commanders.iter().map(|c| defs.idx(c)).collect(), library }];
+pub fn goldfish(
+    defs: &Defs,
+    commanders: &[&str],
+    library: Vec<DefIdx>,
+    dummies: usize,
+    config: GameConfig,
+) -> GameState {
+    let mut setups = vec![PlayerSetup {
+        name: "P0".into(),
+        kind: PlayerKind::Active,
+        commanders: commanders.iter().map(|c| defs.idx(c)).collect(),
+        library,
+    }];
     for i in 0..dummies {
-        setups.push(PlayerSetup { name: format!("Dummy{}", i + 1), kind: PlayerKind::Dummy, commanders: vec![], library: vec![] });
+        setups.push(PlayerSetup {
+            name: format!("Dummy{}", i + 1),
+            kind: PlayerKind::Dummy,
+            commanders: vec![],
+            library: vec![],
+        });
     }
     GameState::new(config, defs.defs.clone(), setups)
 }
@@ -95,7 +122,10 @@ pub fn pass_until(st: &mut GameState, step: Step, player_turn: u32) {
         if st.is_over() {
             return;
         }
-        if st.turn.step == step && st.player(st.turn.active).turns_taken == player_turn && matches!(st.pending, Pending::Priority { .. }) {
+        if st.turn.step == step
+            && st.player(st.turn.active).turns_taken == player_turn
+            && matches!(st.pending, Pending::Priority { .. })
+        {
             return;
         }
         let a = default_action(st);
@@ -107,7 +137,11 @@ pub fn pass_until(st: &mut GameState, step: Step, player_turn: u32) {
 /// The "do nothing" action for the pending decision.
 pub fn default_action(st: &GameState) -> Action {
     let acts = st.legal_actions();
-    for pref in [Action::Keep, Action::PassPriority, Action::FinishDeclaration] {
+    for pref in [
+        Action::Keep,
+        Action::PassPriority,
+        Action::FinishDeclaration,
+    ] {
         if acts.contains(&pref) {
             return pref;
         }
@@ -120,7 +154,12 @@ pub fn find<'a>(acts: &'a [Action], pred: impl Fn(&Action) -> bool) -> Option<&'
 }
 
 pub fn on_battlefield(st: &GameState, name: &str) -> Vec<ObjectId> {
-    st.zones.battlefield.iter().copied().filter(|&id| st.name(id) == name).collect()
+    st.zones
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|&id| st.name(id) == name)
+        .collect()
 }
 
 pub fn in_hand(st: &GameState, p: PlayerId, name: &str) -> Option<ObjectId> {

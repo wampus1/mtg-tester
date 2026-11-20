@@ -3,7 +3,9 @@
 use crate::pilot::{Pilot, PilotContext};
 use mtg_cards::CardType;
 use mtg_engine::events::{Event, EventKind};
-use mtg_engine::{Action, GameConfig, GameOutcome, GameState, Pending, PlayerKind, PlayerSetup, Step, Zone};
+use mtg_engine::{
+    Action, GameConfig, GameOutcome, GameState, Pending, PlayerKind, PlayerSetup, Step, Zone,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,7 +25,13 @@ pub struct GoldfishScenario {
 
 impl Default for GoldfishScenario {
     fn default() -> Self {
-        GoldfishScenario { opponents: 3, opponent_life: 40, turn_limit: 20, free_mulligan: true, disruption: None }
+        GoldfishScenario {
+            opponents: 3,
+            opponent_life: 40,
+            turn_limit: 20,
+            free_mulligan: true,
+            disruption: None,
+        }
     }
 }
 
@@ -84,20 +92,40 @@ pub struct GameSummary {
 }
 
 pub fn setups(commanders: &[u32], library: &[u32], sc: &GoldfishScenario) -> Vec<PlayerSetup> {
-    let mut v = vec![PlayerSetup { name: "You".into(), kind: PlayerKind::Active, commanders: commanders.to_vec(), library: library.to_vec() }];
+    let mut v = vec![PlayerSetup {
+        name: "You".into(),
+        kind: PlayerKind::Active,
+        commanders: commanders.to_vec(),
+        library: library.to_vec(),
+    }];
     for i in 0..sc.opponents {
-        v.push(PlayerSetup { name: format!("Opponent {}", i + 1), kind: PlayerKind::Dummy, commanders: vec![], library: vec![] });
+        v.push(PlayerSetup {
+            name: format!("Opponent {}", i + 1),
+            kind: PlayerKind::Dummy,
+            commanders: vec![],
+            library: vec![],
+        });
     }
     v
 }
 
 pub fn config(seed: u64, sc: &GoldfishScenario, record_events: bool) -> GameConfig {
-    GameConfig { seed, starting_life: 40, max_turns: sc.turn_limit, free_first_mulligan: sc.free_mulligan, record_events, ..Default::default() }
+    GameConfig {
+        seed,
+        starting_life: 40,
+        max_turns: sc.turn_limit,
+        free_first_mulligan: sc.free_mulligan,
+        record_events,
+        ..Default::default()
+    }
 }
 
 fn sample(st: &GameState, actions: &[Action]) -> TurnSample {
     let me = 0u8;
-    let mut s = TurnSample { turn: st.player(me).turns_taken, ..Default::default() };
+    let mut s = TurnSample {
+        turn: st.player(me).turns_taken,
+        ..Default::default()
+    };
     for id in st.battlefield_of(me) {
         let tl = &st.face_of(id).type_line;
         if tl.has(CardType::Land) {
@@ -113,8 +141,20 @@ fn sample(st: &GameState, actions: &[Action]) -> TurnSample {
     }
     s.mana = st.mana_available(me);
     s.hand = st.hand(me).len() as u32;
-    let castable: std::collections::BTreeSet<_> = actions.iter().filter_map(|a| if let Action::Cast { card, .. } = a { Some(*card) } else { None }).collect();
-    s.castable = castable.iter().filter(|c| st.obj(**c).zone == Zone::Hand(me)).count() as u32;
+    let castable: std::collections::BTreeSet<_> = actions
+        .iter()
+        .filter_map(|a| {
+            if let Action::Cast { card, .. } = a {
+                Some(*card)
+            } else {
+                None
+            }
+        })
+        .collect();
+    s.castable = castable
+        .iter()
+        .filter(|c| st.obj(**c).zone == Zone::Hand(me))
+        .count() as u32;
     for &c in st.hand(me) {
         let f = st.face_of(c);
         if f.type_line.has(CardType::Land) || castable.contains(&c) {
@@ -129,7 +169,9 @@ fn sample(st: &GameState, actions: &[Action]) -> TurnSample {
             continue;
         }
         let colored_ok = st.find_payment(me, &cost).is_some();
-        let generic_ok = st.find_payment(me, &mtg_cards::ManaCost::generic(mv)).is_some();
+        let generic_ok = st
+            .find_payment(me, &mtg_cards::ManaCost::generic(mv))
+            .is_some();
         if !colored_ok && generic_ok {
             s.blocked += 1;
         } else if colored_ok {
@@ -142,15 +184,35 @@ fn sample(st: &GameState, actions: &[Action]) -> TurnSample {
 /// Set MTG_CHECK_INVARIANTS=1 to check engine invariants after every action (slow).
 fn check_invariants() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("MTG_CHECK_INVARIANTS").map(|v| v == "1").unwrap_or(false))
+    *ON.get_or_init(|| {
+        std::env::var("MTG_CHECK_INVARIANTS")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+    })
 }
 
 /// Play one goldfish game and summarize it.
-pub fn play_game(index: usize, seed: u64, defs: Arc<Vec<mtg_engine::CardDef>>, commanders: &[u32], library: &[u32], sc: &GoldfishScenario, pilot: &mut dyn Pilot, keep_events: bool) -> GameSummary {
-    let mut st = GameState::new(config(seed, sc, true), defs.clone(), setups(commanders, library, sc));
+pub fn play_game(
+    index: usize,
+    seed: u64,
+    defs: Arc<Vec<mtg_engine::CardDef>>,
+    commanders: &[u32],
+    library: &[u32],
+    sc: &GoldfishScenario,
+    pilot: &mut dyn Pilot,
+    keep_events: bool,
+) -> GameSummary {
+    let mut st = GameState::new(
+        config(seed, sc, true),
+        defs.clone(),
+        setups(commanders, library, sc),
+    );
     let mut samples: Vec<TurnSample> = vec![];
     let mut sampled_turn = 0;
-    let mut disruptor = sc.disruption.clone().map(|m| crate::opponents::Disruptor::new(m, seed));
+    let mut disruptor = sc
+        .disruption
+        .clone()
+        .map(|m| crate::opponents::Disruptor::new(m, seed));
     while !st.is_over() {
         if let Some(d) = disruptor.as_mut() {
             d.act(&mut st);
@@ -160,19 +222,33 @@ pub fn play_game(index: usize, seed: u64, defs: Arc<Vec<mtg_engine::CardDef>>, c
         }
         let p = st.pending.player().expect("decision");
         let actions = st.legal_actions();
-        if p == 0 && st.turn.step == Step::Main1 && matches!(st.pending, Pending::Priority { .. }) && st.turn.active == 0 && st.player(0).turns_taken != sampled_turn && st.zones.stack.is_empty() {
+        if p == 0
+            && st.turn.step == Step::Main1
+            && matches!(st.pending, Pending::Priority { .. })
+            && st.turn.active == 0
+            && st.player(0).turns_taken != sampled_turn
+            && st.zones.stack.is_empty()
+        {
             sampled_turn = st.player(0).turns_taken;
             samples.push(sample(&st, &actions));
         }
         let view = st.view_for(p);
-        let c = pilot.choose(&PilotContext { view: &view, defs: &st.defs.clone(), actions: &actions });
+        let c = pilot.choose(&PilotContext {
+            view: &view,
+            defs: &st.defs.clone(),
+            actions: &actions,
+        });
         if let Some(r) = c.reason {
             st.annotate(p, r);
         }
         st.apply_unchecked(p, actions[c.index].clone());
         if check_invariants() {
             let v = st.check_invariants();
-            assert!(v.is_empty(), "invariant violation (game {index}, seed {seed}, turn {}): {v:?}", st.turn.number);
+            assert!(
+                v.is_empty(),
+                "invariant violation (game {index}, seed {seed}, turn {}): {v:?}",
+                st.turn.number
+            );
         }
     }
     let mut g = summarize(index, seed, &st, samples, keep_events);
@@ -182,7 +258,13 @@ pub fn play_game(index: usize, seed: u64, defs: Arc<Vec<mtg_engine::CardDef>>, c
     g
 }
 
-fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, keep_events: bool) -> GameSummary {
+fn summarize(
+    index: usize,
+    seed: u64,
+    st: &GameState,
+    samples: Vec<TurnSample>,
+    keep_events: bool,
+) -> GameSummary {
     let res = st.result.clone().unwrap();
     let mut own_turn = 0u32;
     let mut seen = BTreeMap::new();
@@ -196,20 +278,37 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
     let mut opening_lands = 0;
     let mut cmd_turn = None;
     let mut first_kill = None;
-    let cmd_names: Vec<String> = st.player(0).commander_defs.iter().map(|&d| st.defs[d as usize].name.clone()).collect();
+    let cmd_names: Vec<String> = st
+        .player(0)
+        .commander_defs
+        .iter()
+        .map(|&d| st.defs[d as usize].name.clone())
+        .collect();
     let mut commander_removed = 0;
     let mut removed_at: Option<u32> = None;
     let mut recovery = vec![];
-    let land_names: std::collections::BTreeSet<String> = st.defs.iter().filter(|d| d.front().type_line.has(CardType::Land)).map(|d| d.name.clone()).collect();
+    let land_names: std::collections::BTreeSet<String> = st
+        .defs
+        .iter()
+        .filter(|d| d.front().type_line.has(CardType::Land))
+        .map(|d| d.name.clone())
+        .collect();
     for e in &st.events {
         match &e.kind {
-            EventKind::TurnStart { player: 0, player_turn } => {
+            EventKind::TurnStart {
+                player: 0,
+                player_turn,
+            } => {
                 own_turn = *player_turn;
                 land_drops.push(false);
                 mana_spent.push(0);
                 damage.push(0);
             }
-            EventKind::Keep { player: 0, hand, mulligans: m } => {
+            EventKind::Keep {
+                player: 0,
+                hand,
+                mulligans: m,
+            } => {
                 mulligans = *m;
                 for h in hand {
                     seen.entry(h.clone()).or_insert(0);
@@ -218,16 +317,25 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
                     }
                 }
             }
-            EventKind::Draw { player: 0, name, .. } if own_turn > 0 => {
+            EventKind::Draw {
+                player: 0, name, ..
+            } if own_turn > 0 => {
                 seen.entry(name.clone()).or_insert(own_turn);
             }
-            EventKind::LandPlayed { player: 0, name, .. } => {
+            EventKind::LandPlayed {
+                player: 0, name, ..
+            } => {
                 if let Some(l) = land_drops.last_mut() {
                     *l = true;
                 }
                 *plays.entry(name.clone()).or_default() += 1;
             }
-            EventKind::SpellCast { player: 0, name, from, .. } => {
+            EventKind::SpellCast {
+                player: 0,
+                name,
+                from,
+                ..
+            } => {
                 first_cast.entry(name.clone()).or_insert(own_turn);
                 *casts.entry(name.clone()).or_default() += 1;
                 *plays.entry(name.clone()).or_default() += 1;
@@ -240,7 +348,11 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
                     }
                 }
             }
-            EventKind::ManaPaid { player: 0, produced, .. } => {
+            EventKind::ManaPaid {
+                player: 0,
+                produced,
+                ..
+            } => {
                 if let Some(m) = mana_spent.last_mut() {
                     *m += produced.len() as u32;
                 }
@@ -250,8 +362,12 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
                     *d += -delta;
                 }
             }
-            EventKind::PlayerLost { player, .. } if *player != 0 && first_kill.is_none() => first_kill = Some(own_turn),
-            EventKind::External { action, target, .. } if (action == "destroy" || action == "exile") && cmd_names.contains(target) => {
+            EventKind::PlayerLost { player, .. } if *player != 0 && first_kill.is_none() => {
+                first_kill = Some(own_turn)
+            }
+            EventKind::External { action, target, .. }
+                if (action == "destroy" || action == "exile") && cmd_names.contains(target) =>
+            {
                 commander_removed += 1;
                 removed_at = Some(own_turn);
             }
@@ -292,12 +408,22 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
         final_hash: st.state_hash(),
         warnings: st.warnings.clone(),
         action_log: st.action_log.clone(),
-        events: if keep_events { st.events.clone() } else { vec![] },
+        events: if keep_events {
+            st.events.clone()
+        } else {
+            vec![]
+        },
     }
 }
 
 /// Failure taxonomy v1: the first matching cause for a game (definitions in docs/metrics.md).
-fn classify(samples: &[TurnSample], first_cast: &BTreeMap<String, u32>, _kill: Option<u32>, outcome: &str, warnings: &[String]) -> Option<String> {
+fn classify(
+    samples: &[TurnSample],
+    first_cast: &BTreeMap<String, u32>,
+    _kill: Option<u32>,
+    outcome: &str,
+    warnings: &[String],
+) -> Option<String> {
     if outcome == "cap" || !warnings.is_empty() {
         return Some("engine anomaly suspected".into());
     }
@@ -305,7 +431,11 @@ fn classify(samples: &[TurnSample], first_cast: &BTreeMap<String, u32>, _kill: O
     if at(4).map(|s| s.lands < 3).unwrap_or(false) {
         return Some("mana screw".into());
     }
-    if samples.iter().filter(|s| (2..=5).contains(&s.turn)).any(|s| s.blocked > 0 && s.castable == 0) {
+    if samples
+        .iter()
+        .filter(|s| (2..=5).contains(&s.turn))
+        .any(|s| s.blocked > 0 && s.castable == 0)
+    {
         return Some("color screw".into());
     }
     if !first_cast.values().any(|&t| t <= 3) {

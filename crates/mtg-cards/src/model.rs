@@ -162,7 +162,11 @@ impl Card {
     }
     /// Full oracle text of all faces joined.
     pub fn all_text(&self) -> String {
-        self.faces.iter().map(|f| f.oracle_text.as_str()).collect::<Vec<_>>().join("\n//\n")
+        self.faces
+            .iter()
+            .map(|f| f.oracle_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n//\n")
     }
     pub fn has_keyword(&self, kw: &str) -> bool {
         self.keywords.iter().any(|k| k.eq_ignore_ascii_case(kw))

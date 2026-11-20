@@ -38,7 +38,10 @@ impl DefTable {
     }
     /// Use translated Forge scripts where they reach a better tier than the parser.
     pub fn with_forge(forge: Option<std::sync::Arc<crate::scripts::ForgeIndex>>) -> DefTable {
-        DefTable { forge, ..Default::default() }
+        DefTable {
+            forge,
+            ..Default::default()
+        }
     }
     pub fn add(&mut self, card: &Card) -> DefIdx {
         if let Some(&i) = self.by_oracle.get(&card.oracle_id) {
@@ -69,15 +72,24 @@ pub struct LoadedDeck {
     pub removed: Vec<String>,
 }
 
-pub fn load_deck(db: &CardDb, deck: &Deck, table: &mut DefTable, policy: UnsupportedPolicy) -> anyhow::Result<LoadedDeck> {
+pub fn load_deck(
+    db: &CardDb,
+    deck: &Deck,
+    table: &mut DefTable,
+    policy: UnsupportedPolicy,
+) -> anyhow::Result<LoadedDeck> {
     let mut commanders = vec![];
     for e in &deck.commanders {
-        let c = db.by_oracle_id(&e.oracle_id).ok_or_else(|| anyhow::anyhow!("commander {} not in card data", e.name))?;
+        let c = db
+            .by_oracle_id(&e.oracle_id)
+            .ok_or_else(|| anyhow::anyhow!("commander {} not in card data", e.name))?;
         commanders.push(table.add(&c));
     }
     let mut library = vec![];
     for e in &deck.mainboard {
-        let c = db.by_oracle_id(&e.oracle_id).ok_or_else(|| anyhow::anyhow!("card {} not in card data", e.name))?;
+        let c = db
+            .by_oracle_id(&e.oracle_id)
+            .ok_or_else(|| anyhow::anyhow!("card {} not in card data", e.name))?;
         let i = table.add(&c);
         for _ in 0..e.qty {
             library.push(i);
@@ -88,28 +100,65 @@ pub fn load_deck(db: &CardDb, deck: &Deck, table: &mut DefTable, policy: Unsuppo
         if !removed.is_empty() {
             anyhow::bail!("strict policy: unresolved cards {}. Next step: fix the names or use --policy stub.", removed.join(", "));
         }
-        let bad: Vec<String> = commanders.iter().chain(&library).map(|&i| &table.defs[i as usize]).filter(|d| d.tier >= Tier::C).map(|d| format!("{} (tier {:?})", d.name, d.tier)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let bad: Vec<String> = commanders
+            .iter()
+            .chain(&library)
+            .map(|&i| &table.defs[i as usize])
+            .filter(|d| d.tier >= Tier::C)
+            .map(|d| format!("{} (tier {:?})", d.name, d.tier))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
         if !bad.is_empty() {
             anyhow::bail!("strict policy: {} card(s) are not implemented exactly: {}. Next step: use --policy stub, or add manual scripts.", bad.len(), bad.join(", "));
         }
     }
-    Ok(LoadedDeck { name: deck.name.clone(), deck_id: deck.id.clone(), commanders, library, removed })
+    Ok(LoadedDeck {
+        name: deck.name.clone(),
+        deck_id: deck.id.clone(),
+        commanders,
+        library,
+        removed,
+    })
 }
 
 /// Build a random (roughly) legal Commander deck from a card pool: random commander, 36-40
 /// basic lands of its colors, the rest random cards within its color identity.
 pub fn random_deck(db: &CardDb, rng: &mut impl Rng) -> Deck {
     let cards = db.cards();
-    let legal: Vec<&Arc<Card>> = cards.iter().filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal).collect();
-    let commanders: Vec<&&Arc<Card>> = legal.iter().filter(|c| c.commander.can_be_commander).collect();
+    let legal: Vec<&Arc<Card>> = cards
+        .iter()
+        .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal)
+        .collect();
+    let commanders: Vec<&&Arc<Card>> = legal
+        .iter()
+        .filter(|c| c.commander.can_be_commander)
+        .collect();
     let cmd = commanders.choose(rng).expect("pool has a commander");
     let ci = cmd.color_identity;
-    let mut pool: Vec<&&Arc<Card>> = legal.iter().filter(|c| c.color_identity.is_subset_of(ci) && !c.is_basic_land() && c.oracle_id != cmd.oracle_id).collect();
+    let mut pool: Vec<&&Arc<Card>> = legal
+        .iter()
+        .filter(|c| {
+            c.color_identity.is_subset_of(ci) && !c.is_basic_land() && c.oracle_id != cmd.oracle_id
+        })
+        .collect();
     pool.shuffle(rng);
     let n_lands = rng.gen_range(34..=40);
     let n_spells = (99 - n_lands).min(pool.len());
-    let mut main: Vec<mtg_cards::DeckEntry> = pool.iter().take(n_spells).map(|c| mtg_cards::DeckEntry { name: c.name.clone(), oracle_id: c.oracle_id.clone(), qty: 1, tags: vec![] }).collect();
-    let basics: Vec<&Arc<Card>> = cards.iter().filter(|c| c.is_basic_land() && !c.type_line().has_super(mtg_cards::Supertype::Snow)).collect();
+    let mut main: Vec<mtg_cards::DeckEntry> = pool
+        .iter()
+        .take(n_spells)
+        .map(|c| mtg_cards::DeckEntry {
+            name: c.name.clone(),
+            oracle_id: c.oracle_id.clone(),
+            qty: 1,
+            tags: vec![],
+        })
+        .collect();
+    let basics: Vec<&Arc<Card>> = cards
+        .iter()
+        .filter(|c| c.is_basic_land() && !c.type_line().has_super(mtg_cards::Supertype::Snow))
+        .collect();
     let mut colors: Vec<mtg_cards::Color> = ci.iter().collect();
     if colors.is_empty() {
         colors = vec![];
@@ -117,7 +166,10 @@ pub fn random_deck(db: &CardDb, rng: &mut impl Rng) -> Deck {
     let remaining = 99 - main.len();
     for i in 0..remaining {
         let basic = if colors.is_empty() {
-            basics.iter().find(|b| b.name == "Wastes").or(basics.first())
+            basics
+                .iter()
+                .find(|b| b.name == "Wastes")
+                .or(basics.first())
         } else {
             let c = colors[i % colors.len()];
             basics.iter().find(|b| b.name == c.basic_land_type())
@@ -126,7 +178,12 @@ pub fn random_deck(db: &CardDb, rng: &mut impl Rng) -> Deck {
             if let Some(e) = main.iter_mut().find(|e| e.oracle_id == b.oracle_id) {
                 e.qty += 1;
             } else {
-                main.push(mtg_cards::DeckEntry { name: b.name.clone(), oracle_id: b.oracle_id.clone(), qty: 1, tags: vec![] });
+                main.push(mtg_cards::DeckEntry {
+                    name: b.name.clone(),
+                    oracle_id: b.oracle_id.clone(),
+                    qty: 1,
+                    tags: vec![],
+                });
             }
         }
     }
@@ -134,7 +191,12 @@ pub fn random_deck(db: &CardDb, rng: &mut impl Rng) -> Deck {
         id: String::new(),
         name: format!("random {}", cmd.name),
         format: "commander".into(),
-        commanders: vec![mtg_cards::DeckEntry { name: cmd.name.clone(), oracle_id: cmd.oracle_id.clone(), qty: 1, tags: vec![] }],
+        commanders: vec![mtg_cards::DeckEntry {
+            name: cmd.name.clone(),
+            oracle_id: cmd.oracle_id.clone(),
+            qty: 1,
+            tags: vec![],
+        }],
         companion: None,
         mainboard: main,
         sideboard: vec![],
@@ -152,10 +214,17 @@ pub fn random_deck(db: &CardDb, rng: &mut impl Rng) -> Deck {
 /// cards not in the reference fill the remaining positions in a stable order.
 pub fn align_library(lib: &[DefIdx], defs: &[CardDef], reference: &[String]) -> Vec<DefIdx> {
     let mut pool: Vec<DefIdx> = lib.to_vec();
-    pool.sort_by(|a, b| defs[*a as usize].oracle_id.cmp(&defs[*b as usize].oracle_id));
+    pool.sort_by(|a, b| {
+        defs[*a as usize]
+            .oracle_id
+            .cmp(&defs[*b as usize].oracle_id)
+    });
     let mut out: Vec<Option<DefIdx>> = vec![None; reference.len().max(lib.len())];
     for (pos, oid) in reference.iter().enumerate() {
-        if let Some(i) = pool.iter().position(|d| &defs[*d as usize].oracle_id == oid) {
+        if let Some(i) = pool
+            .iter()
+            .position(|d| &defs[*d as usize].oracle_id == oid)
+        {
             out[pos] = Some(pool.remove(i));
         }
     }
@@ -184,7 +253,10 @@ pub fn library_reference(deck: &Deck) -> Vec<String> {
 /// color identity by a role template: 36 lands, 10 ramp, 10 draw, 8 removal, 2 sweepers, rest
 /// creatures/other. Used for gauntlets; not an optimized list.
 pub fn reference_deck(db: &CardDb, commander: &str) -> anyhow::Result<Deck> {
-    let cmd = db.resolve(commander).ok_or_else(|| anyhow::anyhow!("no card named {commander}"))?.card;
+    let cmd = db
+        .resolve(commander)
+        .ok_or_else(|| anyhow::anyhow!("no card named {commander}"))?
+        .card;
     if !cmd.commander.can_be_commander {
         anyhow::bail!("{} cannot be a commander", cmd.name);
     }
@@ -192,7 +264,14 @@ pub fn reference_deck(db: &CardDb, commander: &str) -> anyhow::Result<Deck> {
     let mut pool: Vec<&Arc<Card>> = db
         .cards()
         .iter()
-        .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal && c.color_identity.is_subset_of(ci) && c.oracle_id != cmd.oracle_id && !c.is_basic_land() && !c.game_changer && c.edhrec_rank.is_some())
+        .filter(|c| {
+            c.commander_legality == mtg_cards::model::Legality::Legal
+                && c.color_identity.is_subset_of(ci)
+                && c.oracle_id != cmd.oracle_id
+                && !c.is_basic_land()
+                && !c.game_changer
+                && c.edhrec_rank.is_some()
+        })
         .collect();
     pool.sort_by_key(|c| (c.edhrec_rank.unwrap(), c.name.clone()));
     let tags = |c: &Card| mtg_cards::tags::derive_tags(c);
@@ -210,27 +289,94 @@ pub fn reference_deck(db: &CardDb, commander: &str) -> anyhow::Result<Deck> {
         }
     };
     let nonland = |c: &Card| !c.is_land();
-    let in_ci = |m: &String| m == "C" || mtg_cards::Colors::from_letters(std::slice::from_ref(m)).is_subset_of(ci);
-    take(&|c| c.is_land() && c.produced_mana.iter().all(in_ci) && c.produced_mana.iter().any(|m| m != "C"), if ci.count() <= 1 { 6 } else { 14 }, &mut chosen);
+    let in_ci = |m: &String| {
+        m == "C" || mtg_cards::Colors::from_letters(std::slice::from_ref(m)).is_subset_of(ci)
+    };
+    take(
+        &|c| {
+            c.is_land()
+                && c.produced_mana.iter().all(in_ci)
+                && c.produced_mana.iter().any(|m| m != "C")
+        },
+        if ci.count() <= 1 { 6 } else { 14 },
+        &mut chosen,
+    );
     take(&|c| nonland(c) && tags(c).contains("ramp"), 10, &mut chosen);
-    take(&|c| nonland(c) && tags(c).contains("draw") && !tags(c).contains("ramp"), 10, &mut chosen);
-    take(&|c| nonland(c) && tags(c).contains("removal"), 8, &mut chosen);
-    take(&|c| nonland(c) && tags(c).contains("sweeper"), 2, &mut chosen);
-    take(&|c| nonland(c) && c.is_type(mtg_cards::CardType::Creature), 99usize.saturating_sub(chosen.len() + 36 - if ci.count() <= 1 { 6 } else { 14 }), &mut chosen);
-    let mut main: Vec<DeckEntry> = chosen.iter().map(|c| DeckEntry { name: c.name.clone(), oracle_id: c.oracle_id.clone(), qty: 1, tags: vec![] }).collect();
-    let basics: Vec<&Arc<Card>> = db.cards().iter().filter(|c| c.is_basic_land() && !c.type_line().has_super(mtg_cards::Supertype::Snow)).collect();
+    take(
+        &|c| nonland(c) && tags(c).contains("draw") && !tags(c).contains("ramp"),
+        10,
+        &mut chosen,
+    );
+    take(
+        &|c| nonland(c) && tags(c).contains("removal"),
+        8,
+        &mut chosen,
+    );
+    take(
+        &|c| nonland(c) && tags(c).contains("sweeper"),
+        2,
+        &mut chosen,
+    );
+    take(
+        &|c| nonland(c) && c.is_type(mtg_cards::CardType::Creature),
+        99usize.saturating_sub(chosen.len() + 36 - if ci.count() <= 1 { 6 } else { 14 }),
+        &mut chosen,
+    );
+    let mut main: Vec<DeckEntry> = chosen
+        .iter()
+        .map(|c| DeckEntry {
+            name: c.name.clone(),
+            oracle_id: c.oracle_id.clone(),
+            qty: 1,
+            tags: vec![],
+        })
+        .collect();
+    let basics: Vec<&Arc<Card>> = db
+        .cards()
+        .iter()
+        .filter(|c| c.is_basic_land() && !c.type_line().has_super(mtg_cards::Supertype::Snow))
+        .collect();
     let colors: Vec<mtg_cards::Color> = ci.iter().collect();
     let mut i = 0;
     while main.iter().map(|e| e.qty).sum::<u32>() < 99 {
-        let b = if colors.is_empty() { basics.iter().find(|b| b.name == "Wastes") } else { basics.iter().find(|b| b.name == colors[i % colors.len()].basic_land_type()) };
+        let b = if colors.is_empty() {
+            basics.iter().find(|b| b.name == "Wastes")
+        } else {
+            basics
+                .iter()
+                .find(|b| b.name == colors[i % colors.len()].basic_land_type())
+        };
         let b = b.ok_or_else(|| anyhow::anyhow!("basic land missing from card data"))?;
         match main.iter_mut().find(|e| e.oracle_id == b.oracle_id) {
             Some(e) => e.qty += 1,
-            None => main.push(DeckEntry { name: b.name.clone(), oracle_id: b.oracle_id.clone(), qty: 1, tags: vec![] }),
+            None => main.push(DeckEntry {
+                name: b.name.clone(),
+                oracle_id: b.oracle_id.clone(),
+                qty: 1,
+                tags: vec![],
+            }),
         }
         i += 1;
     }
-    let mut d = Deck { id: String::new(), name: format!("reference {}", cmd.name), format: "commander".into(), commanders: vec![DeckEntry { name: cmd.name.clone(), oracle_id: cmd.oracle_id.clone(), qty: 1, tags: vec![] }], companion: None, mainboard: main, sideboard: vec![], maybeboard: vec![], unresolved: vec![], source: "reference-deck generator v1".into(), version: 1, notes: "Generated from popularity and role tags; not an optimized list.".into() };
+    let mut d = Deck {
+        id: String::new(),
+        name: format!("reference {}", cmd.name),
+        format: "commander".into(),
+        commanders: vec![DeckEntry {
+            name: cmd.name.clone(),
+            oracle_id: cmd.oracle_id.clone(),
+            qty: 1,
+            tags: vec![],
+        }],
+        companion: None,
+        mainboard: main,
+        sideboard: vec![],
+        maybeboard: vec![],
+        unresolved: vec![],
+        source: "reference-deck generator v1".into(),
+        version: 1,
+        notes: "Generated from popularity and role tags; not an optimized list.".into(),
+    };
     d.id = d.content_id();
     Ok(d)
 }

@@ -66,41 +66,124 @@ pub struct GoldfishResults {
     pub batch_medians: Vec<f64>,
 }
 
-pub fn aggregate(games: &[GameSummary], crashed: Vec<u64>, turn_limit: u32, seed: u64) -> GoldfishResults {
+pub fn aggregate(
+    games: &[GameSummary],
+    crashed: Vec<u64>,
+    turn_limit: u32,
+    seed: u64,
+) -> GoldfishResults {
     let n = games.len();
     let mut outcomes = BTreeMap::new();
     for g in games {
         *outcomes.entry(g.outcome.clone()).or_default() += 1;
     }
-    let censored: Vec<f64> = games.iter().map(|g| g.kill_turn.map(|t| t as f64).unwrap_or(turn_limit as f64 + 1.0)).collect();
-    let killed: Vec<f64> = games.iter().filter_map(|g| g.kill_turn.map(|t| t as f64)).collect();
+    let censored: Vec<f64> = games
+        .iter()
+        .map(|g| {
+            g.kill_turn
+                .map(|t| t as f64)
+                .unwrap_or(turn_limit as f64 + 1.0)
+        })
+        .collect();
+    let killed: Vec<f64> = games
+        .iter()
+        .filter_map(|g| g.kill_turn.map(|t| t as f64))
+        .collect();
     let kill_by_turn = (1..=turn_limit).map(|t| proportion(&format!("kill_by_turn_{t}"), games.iter().filter(|g| g.kill_turn.map(|k| k <= t).unwrap_or(false)).count(), n, "share of games where all opponents were eliminated by the end of the deck's turn t")).collect();
     let mut median_kill = median_ci("median_kill_turn", &censored, "median turn by which all opponents are eliminated; games without a kill count as turn limit + 1", seed);
     if killed.len() < n {
-        median_kill.caveats.push(format!("{} of {} games had no kill within {} turns (censored)", n - killed.len(), n, turn_limit));
+        median_kill.caveats.push(format!(
+            "{} of {} games had no kill within {} turns (censored)",
+            n - killed.len(),
+            n,
+            turn_limit
+        ));
     }
-    let first: Vec<f64> = games.iter().map(|g| g.first_kill_turn.map(|t| t as f64).unwrap_or(turn_limit as f64 + 1.0)).collect();
-    let cmd: Vec<f64> = games.iter().map(|g| g.commander_cast_turn.map(|t| t as f64).unwrap_or(turn_limit as f64 + 1.0)).collect();
-    let commander_cast_by_turn = (1..=8).map(|t| proportion(&format!("commander_cast_by_turn_{t}"), games.iter().filter(|g| g.commander_cast_turn.map(|c| c <= t).unwrap_or(false)).count(), n, "share of games with the commander cast by turn t")).collect();
+    let first: Vec<f64> = games
+        .iter()
+        .map(|g| {
+            g.first_kill_turn
+                .map(|t| t as f64)
+                .unwrap_or(turn_limit as f64 + 1.0)
+        })
+        .collect();
+    let cmd: Vec<f64> = games
+        .iter()
+        .map(|g| {
+            g.commander_cast_turn
+                .map(|t| t as f64)
+                .unwrap_or(turn_limit as f64 + 1.0)
+        })
+        .collect();
+    let commander_cast_by_turn = (1..=8)
+        .map(|t| {
+            proportion(
+                &format!("commander_cast_by_turn_{t}"),
+                games
+                    .iter()
+                    .filter(|g| g.commander_cast_turn.map(|c| c <= t).unwrap_or(false))
+                    .count(),
+                n,
+                "share of games with the commander cast by turn t",
+            )
+        })
+        .collect();
     let land_drop_by_turn = (1..=8)
         .map(|t| {
-            let eligible: Vec<&GameSummary> = games.iter().filter(|g| g.land_drops.len() >= t as usize).collect();
-            proportion(&format!("land_drop_turn_{t}"), eligible.iter().filter(|g| g.land_drops[t as usize - 1]).count(), eligible.len(), "share of games (that reached turn t) with a land played on turn t")
+            let eligible: Vec<&GameSummary> = games
+                .iter()
+                .filter(|g| g.land_drops.len() >= t as usize)
+                .collect();
+            proportion(
+                &format!("land_drop_turn_{t}"),
+                eligible
+                    .iter()
+                    .filter(|g| g.land_drops[t as usize - 1])
+                    .count(),
+                eligible.len(),
+                "share of games (that reached turn t) with a land played on turn t",
+            )
         })
         .collect();
     let at = |g: &GameSummary, t: u32| g.samples.iter().find(|s| s.turn == t).cloned();
-    let screw = games.iter().filter(|g| at(g, 4).map(|s| s.lands < 3).unwrap_or(false)).count();
-    let color = games.iter().filter(|g| g.samples.iter().filter(|s| (2..=5).contains(&s.turn)).any(|s| s.blocked > 0 && s.castable == 0)).count();
-    let flood = games.iter().filter(|g| at(g, 7).map(|s| s.lands >= 8 && s.hand <= 1).unwrap_or(false)).count();
+    let screw = games
+        .iter()
+        .filter(|g| at(g, 4).map(|s| s.lands < 3).unwrap_or(false))
+        .count();
+    let color = games
+        .iter()
+        .filter(|g| {
+            g.samples
+                .iter()
+                .filter(|s| (2..=5).contains(&s.turn))
+                .any(|s| s.blocked > 0 && s.castable == 0)
+        })
+        .count();
+    let flood = games
+        .iter()
+        .filter(|g| {
+            at(g, 7)
+                .map(|s| s.lands >= 8 && s.hand <= 1)
+                .unwrap_or(false)
+        })
+        .count();
     let mut timeline = vec![];
     for t in 1..=turn_limit.min(15) {
         let ss: Vec<_> = games.iter().filter_map(|g| at(g, t)).collect();
         if ss.is_empty() {
             continue;
         }
-        let m = |f: &dyn Fn(&crate::goldfish::TurnSample) -> f64| ss.iter().map(|s| f(s)).sum::<f64>() / ss.len() as f64;
-        let spent: Vec<f64> = games.iter().filter_map(|g| g.mana_spent.get(t as usize - 1).map(|x| *x as f64)).collect();
-        let dmg: Vec<f64> = games.iter().filter_map(|g| g.damage.get(t as usize - 1).map(|x| *x as f64)).collect();
+        let m = |f: &dyn Fn(&crate::goldfish::TurnSample) -> f64| {
+            ss.iter().map(|s| f(s)).sum::<f64>() / ss.len() as f64
+        };
+        let spent: Vec<f64> = games
+            .iter()
+            .filter_map(|g| g.mana_spent.get(t as usize - 1).map(|x| *x as f64))
+            .collect();
+        let dmg: Vec<f64> = games
+            .iter()
+            .filter_map(|g| g.damage.get(t as usize - 1).map(|x| *x as f64))
+            .collect();
         timeline.push(TimelineRow {
             turn: t,
             n: ss.len(),
@@ -116,14 +199,25 @@ pub fn aggregate(games: &[GameSummary], crashed: Vec<u64>, turn_limit: u32, seed
     }
     // Failure taxonomy over slow games: no kill, or kill slower than the median.
     let med = median(&censored);
-    let slow: Vec<&GameSummary> = games.iter().filter(|g| g.kill_turn.map(|k| k as f64 > med).unwrap_or(true)).collect();
+    let slow: Vec<&GameSummary> = games
+        .iter()
+        .filter(|g| g.kill_turn.map(|k| k as f64 > med).unwrap_or(true))
+        .collect();
     let mut causes: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for g in &slow {
         if let Some(f) = &g.failure {
             causes.entry(f.clone()).or_default().push(g.index);
         }
     }
-    let mut failures: Vec<FailureRow> = causes.into_iter().map(|(cause, v)| FailureRow { cause, games: v.len(), share_of_slow: v.len() as f64 / slow.len().max(1) as f64, examples: v.into_iter().take(3).collect() }).collect();
+    let mut failures: Vec<FailureRow> = causes
+        .into_iter()
+        .map(|(cause, v)| FailureRow {
+            cause,
+            games: v.len(),
+            share_of_slow: v.len() as f64 / slow.len().max(1) as f64,
+            examples: v.into_iter().take(3).collect(),
+        })
+        .collect();
     failures.sort_by(|a, b| b.games.cmp(&a.games).then(a.cause.cmp(&b.cause)));
     // Card performance.
     let mut names: std::collections::BTreeSet<String> = Default::default();
@@ -133,27 +227,90 @@ pub fn aggregate(games: &[GameSummary], crashed: Vec<u64>, turn_limit: u32, seed
     }
     let mut cards = vec![];
     for name in names {
-        let seen6: Vec<&GameSummary> = games.iter().filter(|g| g.seen.get(&name).map(|&t| t <= 6).unwrap_or(false)).collect();
-        let cast: Vec<&GameSummary> = games.iter().filter(|g| g.plays_by_card.contains_key(&name)).collect();
-        let turns: Vec<f64> = games.iter().filter_map(|g| g.first_cast.get(&name).map(|&t| t as f64)).collect();
-        let dead = if seen6.is_empty() { None } else { Some(seen6.iter().filter(|g| !g.plays_by_card.contains_key(&name)).count() as f64 / seen6.len() as f64) };
-        let early: Vec<f64> = games.iter().filter(|g| g.first_cast.get(&name).map(|&t| t <= 4).unwrap_or(false)).map(|g| g.kill_turn.map(|t| t as f64).unwrap_or(turn_limit as f64 + 1.0)).collect();
-        let other: Vec<f64> = games.iter().filter(|g| !g.first_cast.get(&name).map(|&t| t <= 4).unwrap_or(false)).map(|g| g.kill_turn.map(|t| t as f64).unwrap_or(turn_limit as f64 + 1.0)).collect();
+        let seen6: Vec<&GameSummary> = games
+            .iter()
+            .filter(|g| g.seen.get(&name).map(|&t| t <= 6).unwrap_or(false))
+            .collect();
+        let cast: Vec<&GameSummary> = games
+            .iter()
+            .filter(|g| g.plays_by_card.contains_key(&name))
+            .collect();
+        let turns: Vec<f64> = games
+            .iter()
+            .filter_map(|g| g.first_cast.get(&name).map(|&t| t as f64))
+            .collect();
+        let dead = if seen6.is_empty() {
+            None
+        } else {
+            Some(
+                seen6
+                    .iter()
+                    .filter(|g| !g.plays_by_card.contains_key(&name))
+                    .count() as f64
+                    / seen6.len() as f64,
+            )
+        };
+        let early: Vec<f64> = games
+            .iter()
+            .filter(|g| g.first_cast.get(&name).map(|&t| t <= 4).unwrap_or(false))
+            .map(|g| {
+                g.kill_turn
+                    .map(|t| t as f64)
+                    .unwrap_or(turn_limit as f64 + 1.0)
+            })
+            .collect();
+        let other: Vec<f64> = games
+            .iter()
+            .filter(|g| !g.first_cast.get(&name).map(|&t| t <= 4).unwrap_or(false))
+            .map(|g| {
+                g.kill_turn
+                    .map(|t| t as f64)
+                    .unwrap_or(turn_limit as f64 + 1.0)
+            })
+            .collect();
         cards.push(CardPerf {
             name,
             games: n,
             seen_by_6: seen6.len() as f64 / n.max(1) as f64,
             cast_rate: cast.len() as f64 / n.max(1) as f64,
-            mean_cast_turn: if turns.is_empty() { None } else { Some(mean(&turns)) },
+            mean_cast_turn: if turns.is_empty() {
+                None
+            } else {
+                Some(mean(&turns))
+            },
             dead_rate: dead,
-            kill_turn_if_cast_by_4: if early.len() >= 20 { Some(mean(&early)) } else { None },
-            kill_turn_otherwise: if early.len() >= 20 && other.len() >= 20 { Some(mean(&other)) } else { None },
+            kill_turn_if_cast_by_4: if early.len() >= 20 {
+                Some(mean(&early))
+            } else {
+                None
+            },
+            kill_turn_otherwise: if early.len() >= 20 && other.len() >= 20 {
+                Some(mean(&other))
+            } else {
+                None
+            },
         });
     }
-    cards.sort_by(|a, b| b.cast_rate.partial_cmp(&a.cast_rate).unwrap().then(a.name.cmp(&b.name)));
+    cards.sort_by(|a, b| {
+        b.cast_rate
+            .partial_cmp(&a.cast_rate)
+            .unwrap()
+            .then(a.name.cmp(&b.name))
+    });
     // Between-batch variability: 5 interleaved batches.
     let k = 5.min(n.max(1));
-    let batch_medians = (0..k).map(|b| median(&censored.iter().enumerate().filter(|(i, _)| i % k == b).map(|(_, x)| *x).collect::<Vec<_>>())).collect();
+    let batch_medians = (0..k)
+        .map(|b| {
+            median(
+                &censored
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| i % k == b)
+                    .map(|(_, x)| *x)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
     GoldfishResults {
         games: n,
         crashed,

@@ -7,29 +7,128 @@ fn std_defs() -> Defs {
         basic("Forest"),
         basic("Mountain"),
         basic("Island"),
-        card("Grizzly Bears", "{1}{G}", "Creature — Bear", "", Some(("2", "2"))),
-        card("Hill Giant", "{3}{R}", "Creature — Giant", "", Some(("3", "3"))),
-        card("Goblin Guide", "{R}", "Creature — Goblin", "Haste", Some(("2", "2"))),
-        card("Elf Lord", "{1}{G}{G}", "Legendary Creature — Elf Warrior", "Trample", Some(("3", "3"))),
-        card("Big Commander", "{G}", "Legendary Creature — Beast", "Haste, trample", Some(("11", "11"))),
-        card("Strike Knight", "{2}", "Creature — Knight", "First strike", Some(("2", "1"))),
-        card("Death Adder", "{1}", "Creature — Snake", "Deathtouch, trample", Some(("3", "1"))),
-        card("Leech", "{1}", "Creature — Leech", "Lifelink, haste", Some(("2", "2"))),
-        card("Blight Rat", "{1}", "Creature — Rat", "Infect, haste", Some(("5", "5"))),
-        card("Sky Drake", "{2}{U}", "Creature — Drake", "Flying", Some(("2", "2"))),
+        card(
+            "Grizzly Bears",
+            "{1}{G}",
+            "Creature — Bear",
+            "",
+            Some(("2", "2")),
+        ),
+        card(
+            "Hill Giant",
+            "{3}{R}",
+            "Creature — Giant",
+            "",
+            Some(("3", "3")),
+        ),
+        card(
+            "Goblin Guide",
+            "{R}",
+            "Creature — Goblin",
+            "Haste",
+            Some(("2", "2")),
+        ),
+        card(
+            "Elf Lord",
+            "{1}{G}{G}",
+            "Legendary Creature — Elf Warrior",
+            "Trample",
+            Some(("3", "3")),
+        ),
+        card(
+            "Big Commander",
+            "{G}",
+            "Legendary Creature — Beast",
+            "Haste, trample",
+            Some(("11", "11")),
+        ),
+        card(
+            "Strike Knight",
+            "{2}",
+            "Creature — Knight",
+            "First strike",
+            Some(("2", "1")),
+        ),
+        card(
+            "Death Adder",
+            "{1}",
+            "Creature — Snake",
+            "Deathtouch, trample",
+            Some(("3", "1")),
+        ),
+        card(
+            "Leech",
+            "{1}",
+            "Creature — Leech",
+            "Lifelink, haste",
+            Some(("2", "2")),
+        ),
+        card(
+            "Blight Rat",
+            "{1}",
+            "Creature — Rat",
+            "Infect, haste",
+            Some(("5", "5")),
+        ),
+        card(
+            "Sky Drake",
+            "{2}{U}",
+            "Creature — Drake",
+            "Flying",
+            Some(("2", "2")),
+        ),
         card("Mana Rock", "{1}", "Artifact", "{T}: Add {C}{C}.", None),
-        card("Prism", "{2}", "Artifact", "{T}: Add one mana of any color.", None),
-        card("Pain Land", "", "Land", "{T}: Add {C}.\n{T}: Add {R} or {G}. This land deals 1 damage to you.", None),
-        card("Tapped Land", "", "Land", "This land enters tapped.\n{T}: Add {G}.", None),
-        card("Blade", "{1}", "Artifact — Equipment", "Equipped creature gets +2/+0.\nEquip {1}", None),
-        card("Banner", "{3}", "Artifact", "Creatures you control get +1/+1.", None),
+        card(
+            "Prism",
+            "{2}",
+            "Artifact",
+            "{T}: Add one mana of any color.",
+            None,
+        ),
+        card(
+            "Pain Land",
+            "",
+            "Land",
+            "{T}: Add {C}.\n{T}: Add {R} or {G}. This land deals 1 damage to you.",
+            None,
+        ),
+        card(
+            "Tapped Land",
+            "",
+            "Land",
+            "This land enters tapped.\n{T}: Add {G}.",
+            None,
+        ),
+        card(
+            "Blade",
+            "{1}",
+            "Artifact — Equipment",
+            "Equipped creature gets +2/+0.\nEquip {1}",
+            None,
+        ),
+        card(
+            "Banner",
+            "{3}",
+            "Artifact",
+            "Creatures you control get +1/+1.",
+            None,
+        ),
         card("Big X", "{X}{G}", "Creature — Ooze", "", Some(("1", "1"))),
-        card("Inert Sorcery", "{G}", "Sorcery", "Exchange control of two target creatures.", None),
+        card(
+            "Inert Sorcery",
+            "{G}",
+            "Sorcery",
+            "Exchange control of two target creatures.",
+            None,
+        ),
     ])
 }
 
 fn cfg(seed: u64) -> GameConfig {
-    GameConfig { seed, ..Default::default() }
+    GameConfig {
+        seed,
+        ..Default::default()
+    }
 }
 
 fn forests_and(defs: &Defs, extra: &[(&str, usize)]) -> Vec<DefIdx> {
@@ -53,35 +152,84 @@ fn free_first_mulligan_then_london() {
     st.apply(Action::Mulligan).unwrap();
     st.apply(Action::Keep).unwrap();
     // Second mulligan: bottom 1 card.
-    assert!(matches!(st.pending, Pending::Bottom { player: 0, remaining: 1 }));
+    assert!(matches!(
+        st.pending,
+        Pending::Bottom {
+            player: 0,
+            remaining: 1
+        }
+    ));
     let c = st.hand(0)[0];
     st.apply(Action::Bottom(c)).unwrap();
     assert_eq!(st.hand(0).len(), 6);
     assert_eq!(st.library(0).len(), 93);
-    assert!(st.check_invariants().is_empty(), "{:?}", st.check_invariants());
+    assert!(
+        st.check_invariants().is_empty(),
+        "{:?}",
+        st.check_invariants()
+    );
 }
 
 /// Rule 305.2: one land per turn. Rule 302.6: summoning sickness.
 #[test]
 fn land_per_turn_and_summoning_sickness() {
     let d = std_defs();
-    let mut st = goldfish(&d, &["Big Commander"], forests_and(&d, &[("Grizzly Bears", 10)]), 1, cfg(2));
-    set_library_top(&mut st, 0, &[d.idx("Forest"), d.idx("Forest"), d.idx("Grizzly Bears")]);
+    let mut st = goldfish(
+        &d,
+        &["Big Commander"],
+        forests_and(&d, &[("Grizzly Bears", 10)]),
+        1,
+        cfg(2),
+    );
+    set_library_top(
+        &mut st,
+        0,
+        &[d.idx("Forest"), d.idx("Forest"), d.idx("Grizzly Bears")],
+    );
     st.apply(Action::Keep).unwrap();
     pass_until(&mut st, Step::Main1, 1);
     let acts = st.legal_actions();
-    let land = find(&acts, |a| matches!(a, Action::PlayLand { .. })).unwrap().clone();
+    let land = find(&acts, |a| matches!(a, Action::PlayLand { .. }))
+        .unwrap()
+        .clone();
     st.apply(land).unwrap();
-    assert!(find(&st.legal_actions(), |a| matches!(a, Action::PlayLand { .. })).is_none(), "second land must not be playable");
+    assert!(
+        find(&st.legal_actions(), |a| matches!(
+            a,
+            Action::PlayLand { .. }
+        ))
+        .is_none(),
+        "second land must not be playable"
+    );
     // One Forest: the commander ({G}) is castable, bears ({1}{G}) are not.
     let acts = st.legal_actions();
-    assert!(find(&acts, |a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Grizzly Bears")).is_none());
-    assert!(find(&acts, |a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Big Commander")).is_some());
+    assert!(find(
+        &acts,
+        |a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Grizzly Bears")
+    )
+    .is_none());
+    assert!(find(
+        &acts,
+        |a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Big Commander")
+    )
+    .is_some());
     pass_until(&mut st, Step::Main1, 2);
-    let land = find(&st.legal_actions(), |a| matches!(a, Action::PlayLand { .. })).unwrap().clone();
+    let land = find(&st.legal_actions(), |a| {
+        matches!(a, Action::PlayLand { .. })
+    })
+    .unwrap()
+    .clone();
     st.apply(land).unwrap();
     let bears = in_hand(&st, 0, "Grizzly Bears").unwrap();
-    st.apply(Action::Cast { card: bears, face: 0, x: 0, targets: vec![], mode: 0, alt: 0 }).unwrap();
+    st.apply(Action::Cast {
+        card: bears,
+        face: 0,
+        x: 0,
+        targets: vec![],
+        mode: 0,
+        alt: 0,
+    })
+    .unwrap();
     st.apply(Action::PassPriority).unwrap(); // resolves (single active player)
     let b = on_battlefield(&st, "Grizzly Bears")[0];
     assert!(st.summoning_sick(b));
@@ -97,10 +245,22 @@ fn commander_tax_and_return() {
     let mut st = goldfish(&d, &["Big Commander"], forests_and(&d, &[]), 1, cfg(3));
     st.apply(Action::Keep).unwrap();
     pass_until(&mut st, Step::Main1, 1);
-    let land = find(&st.legal_actions(), |a| matches!(a, Action::PlayLand { .. })).unwrap().clone();
+    let land = find(&st.legal_actions(), |a| {
+        matches!(a, Action::PlayLand { .. })
+    })
+    .unwrap()
+    .clone();
     st.apply(land).unwrap();
     let cmd = st.zones.command[0];
-    st.apply(Action::Cast { card: cmd, face: 0, x: 0, targets: vec![], mode: 0, alt: 0 }).unwrap();
+    st.apply(Action::Cast {
+        card: cmd,
+        face: 0,
+        x: 0,
+        targets: vec![],
+        mode: 0,
+        alt: 0,
+    })
+    .unwrap();
     st.apply(Action::PassPriority).unwrap();
     let c = on_battlefield(&st, "Big Commander")[0];
     // Kill it directly (no removal spells exist yet): mark lethal damage and run SBAs.
@@ -114,24 +274,44 @@ fn commander_tax_and_return() {
         let a = default_action(&st);
         st.apply(a).unwrap();
     }
-    assert!(matches!(st.pending, Pending::CommanderToCommandZone { player: 0, .. }));
+    assert!(matches!(
+        st.pending,
+        Pending::CommanderToCommandZone { player: 0, .. }
+    ));
     st.apply(Action::ChooseOption(1)).unwrap();
     assert_eq!(st.zones.command.len(), 1);
     assert_eq!(st.player(0).commander_casts[0], 1);
     let cmd = st.zones.command[0];
     assert_eq!(st.spell_cost(0, cmd, 0, 0).to_string(), "{2}{G}");
-    assert!(st.check_invariants().is_empty(), "{:?}", st.check_invariants());
+    assert!(
+        st.check_invariants().is_empty(),
+        "{:?}",
+        st.check_invariants()
+    );
 }
 
 /// Rule 903.10a: 21 or more combat damage from one commander loses the game.
 #[test]
 fn commander_damage_kills() {
     let d = std_defs();
-    let mut st = goldfish(&d, &["Big Commander"], forests_and(&d, &[]), 1, GameConfig { starting_life: 100, ..cfg(4) });
+    let mut st = goldfish(
+        &d,
+        &["Big Commander"],
+        forests_and(&d, &[]),
+        1,
+        GameConfig {
+            starting_life: 100,
+            ..cfg(4)
+        },
+    );
     st.apply(Action::Keep).unwrap();
     for turn in 1..=2 {
         pass_until(&mut st, Step::Main1, turn);
-        if let Some(l) = find(&st.legal_actions(), |a| matches!(a, Action::PlayLand { .. })).cloned() {
+        if let Some(l) = find(&st.legal_actions(), |a| {
+            matches!(a, Action::PlayLand { .. })
+        })
+        .cloned()
+        {
             st.apply(l).unwrap();
         }
         if let Some(c) = find(&st.legal_actions(), |a| matches!(a, Action::Cast { .. })).cloned() {
@@ -140,22 +320,40 @@ fn commander_damage_kills() {
         }
         pass_until(&mut st, Step::BeginCombat, turn);
         st.apply(Action::PassPriority).unwrap();
-        let atk = find(&st.legal_actions(), |a| matches!(a, Action::Attack { .. })).unwrap().clone();
+        let atk = find(&st.legal_actions(), |a| matches!(a, Action::Attack { .. }))
+            .unwrap()
+            .clone();
         st.apply(atk).unwrap();
         st.apply(Action::FinishDeclaration).unwrap();
     }
     pass_until(&mut st, Step::Main2, 2);
     assert_eq!(st.player(1).life, 100 - 22);
-    assert!(st.player(1).lost, "22 commander damage must eliminate the player");
+    assert!(
+        st.player(1).lost,
+        "22 commander damage must eliminate the player"
+    );
     assert!(st.is_over());
-    assert_eq!(st.result.as_ref().unwrap().outcome, GameOutcome::Win { player: 0 });
+    assert_eq!(
+        st.result.as_ref().unwrap().outcome,
+        GameOutcome::Win { player: 0 }
+    );
 }
 
 fn battlefield_setup(d: &Defs, mine: &[&str], theirs: &[&str]) -> GameState {
     // Two active players; put creatures directly onto the battlefield.
     let setups = vec![
-        PlayerSetup { name: "A".into(), kind: PlayerKind::Active, commanders: vec![], library: d.many("Forest", 60) },
-        PlayerSetup { name: "B".into(), kind: PlayerKind::Active, commanders: vec![], library: d.many("Forest", 60) },
+        PlayerSetup {
+            name: "A".into(),
+            kind: PlayerKind::Active,
+            commanders: vec![],
+            library: d.many("Forest", 60),
+        },
+        PlayerSetup {
+            name: "B".into(),
+            kind: PlayerKind::Active,
+            commanders: vec![],
+            library: d.many("Forest", 60),
+        },
     ];
     let mut st = GameState::new(cfg(9), d.defs.clone(), setups);
     st.apply(Action::Keep).unwrap();
@@ -172,7 +370,9 @@ fn battlefield_setup(d: &Defs, mine: &[&str], theirs: &[&str]) -> GameState {
 
 fn attack_with(st: &mut GameState, names: &[&str]) {
     pass_until(st, Step::BeginCombat, 1);
-    while st.turn.step != Step::DeclareAttackers || !matches!(st.pending, Pending::DeclareAttackers { .. }) {
+    while st.turn.step != Step::DeclareAttackers
+        || !matches!(st.pending, Pending::DeclareAttackers { .. })
+    {
         st.apply(Action::PassPriority).unwrap();
     }
     for n in names {
@@ -188,7 +388,8 @@ fn attack_with(st: &mut GameState, names: &[&str]) {
 
 fn block(st: &mut GameState, blocker: &str, attacker: &str) {
     let a = find(&st.legal_actions(), |a| matches!(a, Action::Block { blocker: b, attacker: at } if st.name(*b) == blocker && st.name(*at) == attacker)).cloned();
-    st.apply(a.unwrap_or_else(|| panic!("{blocker} cannot block {attacker}"))).unwrap();
+    st.apply(a.unwrap_or_else(|| panic!("{blocker} cannot block {attacker}")))
+        .unwrap();
 }
 
 fn to_end_of_combat(st: &mut GameState) {
@@ -224,7 +425,11 @@ fn deathtouch_trample() {
     block(&mut st, "Hill Giant", "Death Adder");
     st.apply(Action::FinishDeclaration).unwrap();
     to_end_of_combat(&mut st);
-    assert_eq!(st.player(1).life, 40 - 2, "1 to the blocker, 2 trample over");
+    assert_eq!(
+        st.player(1).life,
+        40 - 2,
+        "1 to the blocker, 2 trample over"
+    );
     assert!(on_battlefield(&st, "Hill Giant").is_empty());
 }
 
@@ -262,13 +467,21 @@ fn equipment_and_anthem() {
     let d = std_defs();
     let mut st = battlefield_setup(&d, &["Grizzly Bears", "Blade", "Banner", "Forest"], &[]);
     pass_until(&mut st, Step::Main1, 1);
-    let eq = find(&st.legal_actions(), |a| matches!(a, Action::Activate { .. })).unwrap().clone();
+    let eq = find(&st.legal_actions(), |a| {
+        matches!(a, Action::Activate { .. })
+    })
+    .unwrap()
+    .clone();
     st.apply(eq).unwrap();
     st.apply(Action::PassPriority).unwrap();
     st.apply(Action::PassPriority).unwrap();
     let b = on_battlefield(&st, "Grizzly Bears")[0];
     let c = st.chars(b);
-    assert_eq!((c.power, c.toughness), (5, 3), "2/2 +2/+0 (Blade) +1/+1 (Banner)");
+    assert_eq!(
+        (c.power, c.toughness),
+        (5, 3),
+        "2/2 +2/+0 (Blade) +1/+1 (Banner)"
+    );
     assert!(st.explain(b).contains("+2/+0 from Blade"));
 }
 
@@ -286,7 +499,11 @@ fn legend_rule() {
         let a = default_action(&st);
         st.apply(a).unwrap();
     }
-    assert!(matches!(st.pending, Pending::LegendRule { player: 0, .. }), "{:?}", st.pending);
+    assert!(
+        matches!(st.pending, Pending::LegendRule { player: 0, .. }),
+        "{:?}",
+        st.pending
+    );
     st.apply(Action::ChooseOption(0)).unwrap();
     assert_eq!(on_battlefield(&st, "Elf Lord").len(), 1);
 }
@@ -297,9 +514,13 @@ fn mana_abilities() {
     let d = std_defs();
     let mut st = battlefield_setup(&d, &["Pain Land", "Mana Rock"], &[]);
     pass_until(&mut st, Step::Main1, 1);
-    let pay = st.find_payment(0, &mtg_cards::ManaCost::parse("{1}{G}").unwrap()).unwrap();
+    let pay = st
+        .find_payment(0, &mtg_cards::ManaCost::parse("{1}{G}").unwrap())
+        .unwrap();
     assert_eq!(pay.ability_life, 1, "G must come from the pain land");
-    let pay = st.find_payment(0, &mtg_cards::ManaCost::parse("{2}").unwrap()).unwrap();
+    let pay = st
+        .find_payment(0, &mtg_cards::ManaCost::parse("{2}").unwrap())
+        .unwrap();
     assert_eq!(pay.ability_life, 0, "generic paid by the rock without pain");
     assert!(d.defs[d.idx("Tapped Land") as usize].front().enters_tapped);
     assert_eq!(d.defs[d.idx("Pain Land") as usize].tier, Tier::B);
@@ -321,14 +542,23 @@ fn decking_loses() {
         st.apply(a).unwrap();
     }
     assert!(st.player(0).lost);
-    assert_eq!(st.player(0).loss_reason.as_deref(), Some("drew from an empty library"));
+    assert_eq!(
+        st.player(0).loss_reason.as_deref(),
+        Some("drew from an empty library")
+    );
 }
 
 /// Rule 514.1: cleanup discard to maximum hand size (7).
 #[test]
 fn cleanup_discard() {
     let d = std_defs();
-    let mut st = goldfish(&d, &["Big Commander"], forests_and(&d, &[("Hill Giant", 40)]), 1, cfg(6));
+    let mut st = goldfish(
+        &d,
+        &["Big Commander"],
+        forests_and(&d, &[("Hill Giant", 40)]),
+        1,
+        cfg(6),
+    );
     st.apply(Action::Keep).unwrap();
     let mut discards = 0;
     for _ in 0..200 {

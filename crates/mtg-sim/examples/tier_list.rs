@@ -7,7 +7,11 @@ fn main() {
     let limit: usize = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(20);
     let mut notes: std::collections::BTreeMap<String, usize> = Default::default();
     let mut shown = 0;
-    for c in db.cards().iter().filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal) {
+    for c in db
+        .cards()
+        .iter()
+        .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal)
+    {
         let d = mtg_engine::behavior::compile(c);
         if format!("{:?}", d.tier) == want {
             for n in &d.notes {

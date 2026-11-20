@@ -16,30 +16,87 @@ macro_rules! re {
     };
 }
 
-re!(ADD_MANA, r"\badd \{|\badd (one|two|three|x) mana|\badd an amount of");
+re!(
+    ADD_MANA,
+    r"\badd \{|\badd (one|two|three|x) mana|\badd an amount of"
+);
 re!(TAP_ADD, r"\{t\}(, [^:]+)?: add ");
-re!(LAND_TO_BF, r"search your library for (up to \w+ |a |an )?[^.]*\b(land|forest|island|swamp|mountain|plains|gate)s?\b[^.]*cards?[^.]*onto the battlefield|put (a|up to \w+) lands? cards? from your hand onto the battlefield|play an additional land|you may play (two|three|any number of) additional lands");
-re!(DRAW, r"\bdraws? (a|an|one|two|three|four|five|six|seven|x|that many|\w+) cards?\b|\bdraw cards equal");
-re!(TUTOR, r"search your library for (a|an|up to \w+|any number of)? ?[^.]*?\bcards?\b");
-re!(TUTOR_LAND_ONLY, r"search your library for (a|an|up to \w+|any number of)? ?(basic |snow |nonbasic )?(land|forest|island|swamp|mountain|plains|gate|desert)s?( cards?)?( or (forest|island|swamp|mountain|plains))*( cards?)?[, ]");
-re!(REMOVAL, r"(destroy|exile) (target|another target|up to (one|two|three) target)|deals? (\d+|x|that much) damage to (any target|target creature|target planeswalker|target permanent|each of up to)|target (creature|permanent) gets -\d+/-\d+|target (creature|artifact|enchantment|permanent|nonland permanent) (an opponent controls )?(to its owner's hand)|return target (nonland |creature |artifact |enchantment )?permanent to its owner's hand|target (player|opponent) sacrifices|fights? target");
-re!(SWEEPER, r"(destroy|exile) all (creatures|nonland permanents|artifacts|enchantments|permanents|other creatures|nontoken)|deals? (\d+|x) damage to each creature|all creatures get -|each player sacrifices (all|a creature)|return all (creatures|nonland permanents)");
+re!(
+    LAND_TO_BF,
+    r"search your library for (up to \w+ |a |an )?[^.]*\b(land|forest|island|swamp|mountain|plains|gate)s?\b[^.]*cards?[^.]*onto the battlefield|put (a|up to \w+) lands? cards? from your hand onto the battlefield|play an additional land|you may play (two|three|any number of) additional lands"
+);
+re!(
+    DRAW,
+    r"\bdraws? (a|an|one|two|three|four|five|six|seven|x|that many|\w+) cards?\b|\bdraw cards equal"
+);
+re!(
+    TUTOR,
+    r"search your library for (a|an|up to \w+|any number of)? ?[^.]*?\bcards?\b"
+);
+re!(
+    TUTOR_LAND_ONLY,
+    r"search your library for (a|an|up to \w+|any number of)? ?(basic |snow |nonbasic )?(land|forest|island|swamp|mountain|plains|gate|desert)s?( cards?)?( or (forest|island|swamp|mountain|plains))*( cards?)?[, ]"
+);
+re!(
+    REMOVAL,
+    r"(destroy|exile) (target|another target|up to (one|two|three) target)|deals? (\d+|x|that much) damage to (any target|target creature|target planeswalker|target permanent|each of up to)|target (creature|permanent) gets -\d+/-\d+|target (creature|artifact|enchantment|permanent|nonland permanent) (an opponent controls )?(to its owner's hand)|return target (nonland |creature |artifact |enchantment )?permanent to its owner's hand|target (player|opponent) sacrifices|fights? target"
+);
+re!(
+    SWEEPER,
+    r"(destroy|exile) all (creatures|nonland permanents|artifacts|enchantments|permanents|other creatures|nontoken)|deals? (\d+|x) damage to each creature|all creatures get -|each player sacrifices (all|a creature)|return all (creatures|nonland permanents)"
+);
 re!(COUNTER, r"\bcounter target\b");
-re!(PROTECTION, r"(gains?|have|has) (hexproof|indestructible|shroud|protection from)|phases? out|can't be countered|you have hexproof");
-re!(RECURSION, r"return (target |up to \w+ target |a |an |all )?[^.]*cards? from (your|a) graveyard to (your hand|the battlefield)|return ~ from your graveyard|cast [^.]* from your graveyard");
-re!(REANIMATE, r"from (a|your|an opponent's) graveyards? onto the battlefield|return [^.]*creature cards? [^.]*graveyard to the battlefield");
-re!(SAC_OUTLET, r"(^|\n|, )sacrifice (an?|another|x|one or more) [^:.]*:");
-re!(TOKEN, r"\bcreates? (a|an|one|two|three|four|five|x|that many|\w+) [^.]*tokens?");
-re!(ETB, r"when(ever)? (~|this (creature|artifact|enchantment|land|permanent)) enters");
-re!(GY_HATE, r"exile (target player's|each opponent's|all|target card from a) graveyards?|exile all cards from (all )?graveyards|cards in graveyards can't|if a card would be put into an opponent's graveyard");
-re!(WIN_ALT, r"you win the game|loses the game|each opponent loses (\d+|x|that much) life|deals? (\d+|x) damage to each opponent");
-re!(STAX, r"(players|opponents|each player|your opponents) can't|(spells|abilities) (your opponents cast )?cost \{\d\} more|don't untap|doesn't untap|can't untap|skips? (their|his or her) untap");
-re!(COST_REDUCER, r"(spells?|abilities) [^.]*cost \{\d\} less|costs? \{\d\} less to (cast|activate)|affinity for|convoke|improvise");
+re!(
+    PROTECTION,
+    r"(gains?|have|has) (hexproof|indestructible|shroud|protection from)|phases? out|can't be countered|you have hexproof"
+);
+re!(
+    RECURSION,
+    r"return (target |up to \w+ target |a |an |all )?[^.]*cards? from (your|a) graveyard to (your hand|the battlefield)|return ~ from your graveyard|cast [^.]* from your graveyard"
+);
+re!(
+    REANIMATE,
+    r"from (a|your|an opponent's) graveyards? onto the battlefield|return [^.]*creature cards? [^.]*graveyard to the battlefield"
+);
+re!(
+    SAC_OUTLET,
+    r"(^|\n|, )sacrifice (an?|another|x|one or more) [^:.]*:"
+);
+re!(
+    TOKEN,
+    r"\bcreates? (a|an|one|two|three|four|five|x|that many|\w+) [^.]*tokens?"
+);
+re!(
+    ETB,
+    r"when(ever)? (~|this (creature|artifact|enchantment|land|permanent)) enters"
+);
+re!(
+    GY_HATE,
+    r"exile (target player's|each opponent's|all|target card from a) graveyards?|exile all cards from (all )?graveyards|cards in graveyards can't|if a card would be put into an opponent's graveyard"
+);
+re!(
+    WIN_ALT,
+    r"you win the game|loses the game|each opponent loses (\d+|x|that much) life|deals? (\d+|x) damage to each opponent"
+);
+re!(
+    STAX,
+    r"(players|opponents|each player|your opponents) can't|(spells|abilities) (your opponents cast )?cost \{\d\} more|don't untap|doesn't untap|can't untap|skips? (their|his or her) untap"
+);
+re!(
+    COST_REDUCER,
+    r"(spells?|abilities) [^.]*cost \{\d\} less|costs? \{\d\} less to (cast|activate)|affinity for|convoke|improvise"
+);
 re!(UNTAPPER, r"\buntap (target|all|another|up to|each)");
 re!(EXTRA_TURN, r"take an extra turn");
-re!(MLD, r"destroy all lands|each player sacrifices [^.]*lands|destroy (all|each) (nonbasic )?lands?");
+re!(
+    MLD,
+    r"destroy all lands|each player sacrifices [^.]*lands|destroy (all|each) (nonbasic )?lands?"
+);
 re!(ARTIFACT_SYN, r"\bartifacts?\b");
-re!(DESIGNATION, r"become the monarch|take the initiative|venture into the dungeon");
+re!(
+    DESIGNATION,
+    r"become the monarch|take the initiative|venture into the dungeon"
+);
 re!(MANA_SYMBOLS_ADDED, r"add ((\{[wubrgc]\})+)");
 
 fn text_of(card: &Card) -> String {
@@ -68,7 +125,11 @@ pub fn derive_tags(card: &Card) -> BTreeSet<&'static str> {
         if card.is_basic_land() {
             tags.insert("basic_land");
         }
-        let colors = card.produced_mana.iter().filter(|m| m.as_str() != "C").count();
+        let colors = card
+            .produced_mana
+            .iter()
+            .filter(|m| m.as_str() != "C")
+            .count();
         if colors >= 2 || t.contains("any color") {
             tags.insert("mana_fixing");
         }
@@ -95,8 +156,14 @@ pub fn derive_tags(card: &Card) -> BTreeSet<&'static str> {
         tags.insert("ramp");
     }
     // Fast mana: produces more mana than it costs, cheaply.
-    if (tags.contains("mana_rock") || tags.contains("ritual") || tags.contains("mana_source")) && card.mana_value <= 2.0 {
-        let max_added = MANA_SYMBOLS_ADDED.captures_iter(&t).map(|c| c[1].matches('{').count()).max().unwrap_or(1) as f32;
+    if (tags.contains("mana_rock") || tags.contains("ritual") || tags.contains("mana_source"))
+        && card.mana_value <= 2.0
+    {
+        let max_added = MANA_SYMBOLS_ADDED
+            .captures_iter(&t)
+            .map(|c| c[1].matches('{').count())
+            .max()
+            .unwrap_or(1) as f32;
         if max_added > card.mana_value || card.mana_value == 0.0 {
             tags.insert("fast_mana");
         }
@@ -143,7 +210,12 @@ pub fn derive_tags(card: &Card) -> BTreeSet<&'static str> {
         tags.insert("win_con_candidate");
     }
     if creature {
-        let p: i32 = card.front().power.as_deref().and_then(|p| p.parse().ok()).unwrap_or(0);
+        let p: i32 = card
+            .front()
+            .power
+            .as_deref()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(0);
         if p >= 6 || card.has_keyword("Infect") || card.has_keyword("Double strike") {
             tags.insert("win_con_candidate");
         }
@@ -188,7 +260,11 @@ pub struct TagOverrides {
     pub remove: BTreeMap<String, Vec<String>>,
 }
 
-pub fn tags_with_overrides(card: &Card, user_tags: &[String], ov: Option<&TagOverrides>) -> Vec<String> {
+pub fn tags_with_overrides(
+    card: &Card,
+    user_tags: &[String],
+    ov: Option<&TagOverrides>,
+) -> Vec<String> {
     let mut set: BTreeSet<String> = derive_tags(card).into_iter().map(String::from).collect();
     for t in user_tags {
         set.insert(t.to_lowercase().replace(' ', "_"));

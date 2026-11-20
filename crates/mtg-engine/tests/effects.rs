@@ -28,10 +28,27 @@ fn defs() -> Defs {
 
 fn setup(d: &Defs, mine: &[&str], hand: &[&str]) -> GameState {
     let setups = vec![
-        PlayerSetup { name: "A".into(), kind: PlayerKind::Active, commanders: vec![], library: d.many("Forest", 60) },
-        PlayerSetup { name: "D".into(), kind: PlayerKind::Dummy, commanders: vec![], library: vec![] },
+        PlayerSetup {
+            name: "A".into(),
+            kind: PlayerKind::Active,
+            commanders: vec![],
+            library: d.many("Forest", 60),
+        },
+        PlayerSetup {
+            name: "D".into(),
+            kind: PlayerKind::Dummy,
+            commanders: vec![],
+            library: vec![],
+        },
     ];
-    let mut st = GameState::new(GameConfig { seed: 3, ..Default::default() }, d.defs.clone(), setups);
+    let mut st = GameState::new(
+        GameConfig {
+            seed: 3,
+            ..Default::default()
+        },
+        d.defs.clone(),
+        setups,
+    );
     st.apply(Action::Keep).unwrap();
     for n in mine {
         let id = st.create_object_for_test(d.idx(n), 0, Zone::Battlefield);
@@ -49,16 +66,26 @@ fn setup(d: &Defs, mine: &[&str], hand: &[&str]) -> GameState {
 
 fn cast(st: &mut GameState, name: &str, pick: impl Fn(&Action) -> bool) {
     let acts = st.legal_actions();
-    let a = acts.iter().find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == name) && pick(a)).cloned().unwrap_or_else(|| panic!("cannot cast {name}: {acts:?}"));
+    let a = acts
+        .iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == name) && pick(a))
+        .cloned()
+        .unwrap_or_else(|| panic!("cannot cast {name}: {acts:?}"));
     st.apply(a).unwrap();
 }
 
 fn resolve_all(st: &mut GameState) {
     for _ in 0..50 {
         match &st.pending {
-            Pending::Priority { .. } if !st.zones.stack.is_empty() => st.apply(Action::PassPriority).unwrap(),
+            Pending::Priority { .. } if !st.zones.stack.is_empty() => {
+                st.apply(Action::PassPriority).unwrap()
+            }
             Pending::Choose { .. } | Pending::YesNo { .. } | Pending::ChooseTargets { .. } => {
-                let a = st.legal_actions().into_iter().find(|a| !matches!(a, Action::FinishDeclaration)).unwrap_or(Action::FinishDeclaration);
+                let a = st
+                    .legal_actions()
+                    .into_iter()
+                    .find(|a| !matches!(a, Action::FinishDeclaration))
+                    .unwrap_or(Action::FinishDeclaration);
                 st.apply(a).unwrap();
             }
             _ => return,
@@ -69,26 +96,62 @@ fn resolve_all(st: &mut GameState) {
 #[test]
 fn compiled_tiers() {
     let d = defs();
-    for n in ["Shock Bolt", "Grow Wide", "Elf Scout", "Pirate Haul", "Foundry", "Artificer Lord", "Thopter Maker", "Monk", "Golem Count", "Choice Charm", "Peek", "Cycler", "No Way"] {
+    for n in [
+        "Shock Bolt",
+        "Grow Wide",
+        "Elf Scout",
+        "Pirate Haul",
+        "Foundry",
+        "Artificer Lord",
+        "Thopter Maker",
+        "Monk",
+        "Golem Count",
+        "Choice Charm",
+        "Peek",
+        "Cycler",
+        "No Way",
+    ] {
         let def = &d.defs[d.idx(n) as usize];
-        assert_eq!(def.tier, Tier::A, "{n}: {:?} {:?}", def.notes, def.faces[0].lines);
+        assert_eq!(
+            def.tier,
+            Tier::A,
+            "{n}: {:?} {:?}",
+            def.notes,
+            def.faces[0].lines
+        );
     }
-    assert_eq!(d.defs[d.idx("Anthem Beast") as usize].tier, Tier::B, "'you may' is approximated as always yes");
+    assert_eq!(
+        d.defs[d.idx("Anthem Beast") as usize].tier,
+        Tier::B,
+        "'you may' is approximated as always yes"
+    );
 }
 
 /// Damage to any target: player and creature (rule 120).
 #[test]
 fn burn_spell() {
     let d = defs();
-    let mut st = setup(&d, &["Mountain", "Elf Scout"], &["Shock Bolt", "Shock Bolt"]);
-    cast(&mut st, "Shock Bolt", |a| matches!(a, Action::Cast { targets, .. } if targets == &vec![Target::Player(1)]));
+    let mut st = setup(
+        &d,
+        &["Mountain", "Elf Scout"],
+        &["Shock Bolt", "Shock Bolt"],
+    );
+    cast(
+        &mut st,
+        "Shock Bolt",
+        |a| matches!(a, Action::Cast { targets, .. } if targets == &vec![Target::Player(1)]),
+    );
     resolve_all(&mut st);
     assert_eq!(st.player(1).life, 37);
     let elf = on_battlefield(&st, "Elf Scout")[0];
     st.obj_mut(elf).tapped = false;
     let m = on_battlefield(&st, "Mountain")[0];
     st.obj_mut(m).tapped = false;
-    cast(&mut st, "Shock Bolt", |a| matches!(a, Action::Cast { targets, .. } if targets == &vec![Target::Object(elf)]));
+    cast(
+        &mut st,
+        "Shock Bolt",
+        |a| matches!(a, Action::Cast { targets, .. } if targets == &vec![Target::Object(elf)]),
+    );
     resolve_all(&mut st);
     assert!(on_battlefield(&st, "Elf Scout").is_empty());
 }
@@ -106,7 +169,11 @@ fn ramp_spell() {
     assert_eq!(st.hand(0).len(), hand_before - 1 + 1);
     let new_land = *st.zones.battlefield.last().unwrap();
     assert!(st.obj(new_land).tapped);
-    assert!(st.check_invariants().is_empty(), "{:?}", st.check_invariants());
+    assert!(
+        st.check_invariants().is_empty(),
+        "{:?}",
+        st.check_invariants()
+    );
 }
 
 /// ETB trigger (rule 603.6a) and "you may" draw.
@@ -129,11 +196,17 @@ fn treasure_mana() {
     resolve_all(&mut st);
     assert_eq!(on_battlefield(&st, "Treasure").len(), 2);
     // Widget costs {3}: needs both Treasures + ... only 2 treasures and 0 untapped lands -> not castable.
-    assert!(!st.legal_actions().iter().any(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Widget")));
+    assert!(!st
+        .legal_actions()
+        .iter()
+        .any(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Widget")));
     let m = on_battlefield(&st, "Mountain")[0];
     st.obj_mut(m).tapped = false;
     cast(&mut st, "Widget", |_| true);
-    assert!(on_battlefield(&st, "Treasure").is_empty(), "treasures sacrificed for mana");
+    assert!(
+        on_battlefield(&st, "Treasure").is_empty(),
+        "treasures sacrificed for mana"
+    );
     resolve_all(&mut st);
     assert_eq!(on_battlefield(&st, "Widget").len(), 1);
 }
@@ -142,7 +215,11 @@ fn treasure_mana() {
 #[test]
 fn cost_reduction_and_tap_artifacts() {
     let d = defs();
-    let mut st = setup(&d, &["Foundry", "Island", "Artificer Lord", "Widget"], &["Widget"]);
+    let mut st = setup(
+        &d,
+        &["Foundry", "Island", "Artificer Lord", "Widget"],
+        &["Widget"],
+    );
     let w = in_hand(&st, 0, "Widget").unwrap();
     assert_eq!(st.spell_cost(0, w, 0, 0).to_string(), "{2}");
     // Mana: Island + tap Foundry (artifact) + tap Widget (artifact) via the Lord = 3 >= 2.
@@ -155,7 +232,11 @@ fn cost_reduction_and_tap_artifacts() {
 #[test]
 fn cast_trigger_tokens_and_cda() {
     let d = defs();
-    let mut st = setup(&d, &["Thopter Maker", "Island", "Island", "Island", "Golem Count"], &["Widget"]);
+    let mut st = setup(
+        &d,
+        &["Thopter Maker", "Island", "Island", "Island", "Golem Count"],
+        &["Widget"],
+    );
     cast(&mut st, "Widget", |_| true);
     resolve_all(&mut st);
     let thopters = on_battlefield(&st, "Thopter");
@@ -171,7 +252,11 @@ fn cast_trigger_tokens_and_cda() {
 fn prowess() {
     let d = defs();
     let mut st = setup(&d, &["Monk", "Mountain", "Forest"], &["Shock Bolt"]);
-    cast(&mut st, "Shock Bolt", |a| matches!(a, Action::Cast { targets, .. } if targets == &vec![Target::Player(1)]));
+    cast(
+        &mut st,
+        "Shock Bolt",
+        |a| matches!(a, Action::Cast { targets, .. } if targets == &vec![Target::Player(1)]),
+    );
     resolve_all(&mut st);
     let m = on_battlefield(&st, "Monk")[0];
     assert_eq!(st.chars(m).power, 2);
@@ -184,7 +269,9 @@ fn prowess() {
 fn modal_spell() {
     let d = defs();
     let mut st = setup(&d, &["Forest"], &["Choice Charm"]);
-    cast(&mut st, "Choice Charm", |a| matches!(a, Action::Cast { mode: 0, .. }));
+    cast(&mut st, "Choice Charm", |a| {
+        matches!(a, Action::Cast { mode: 0, .. })
+    });
     resolve_all(&mut st);
     assert_eq!(st.player(0).life, 44);
 }
@@ -206,21 +293,34 @@ fn cycling() {
     let d = defs();
     let mut st = setup(&d, &["Forest", "Forest"], &["Cycler"]);
     let h = st.hand(0).len();
-    let a = st.legal_actions().into_iter().find(|a| matches!(a, Action::Activate { source, .. } if st.name(*source) == "Cycler")).unwrap();
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Activate { source, .. } if st.name(*source) == "Cycler"))
+        .unwrap();
     st.apply(a).unwrap();
     resolve_all(&mut st);
     assert_eq!(st.hand(0).len(), h, "discard Cycler, draw one");
-    assert!(st.zones.graveyard[0].iter().any(|&c| st.name(c) == "Cycler"));
+    assert!(st.zones.graveyard[0]
+        .iter()
+        .any(|&c| st.name(c) == "Cycler"));
 }
 
 /// Counterspell: counter target spell (own spell, solo test).
 #[test]
 fn counterspell() {
     let d = defs();
-    let mut st = setup(&d, &["Island", "Island", "Mountain"], &["No Way", "Shock Bolt"]);
-    cast(&mut st, "Shock Bolt", |a| matches!(a, Action::Cast { targets, .. } if targets == &vec![Target::Player(1)]));
+    let mut st = setup(
+        &d,
+        &["Island", "Island", "Mountain"],
+        &["No Way", "Shock Bolt"],
+    );
+    cast(
+        &mut st,
+        "Shock Bolt",
+        |a| matches!(a, Action::Cast { targets, .. } if targets == &vec![Target::Player(1)]),
+    );
     cast(&mut st, "No Way", |_| true);
     resolve_all(&mut st);
     assert_eq!(st.player(1).life, 40, "bolt was countered");
 }
-

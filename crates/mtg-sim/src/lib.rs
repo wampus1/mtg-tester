@@ -1,18 +1,22 @@
 //! Pilots, scenarios, simulation orchestrator and analytics.
 pub mod anomaly;
+pub mod bench;
 pub mod compare;
 pub mod decks;
 pub mod fidelity;
 pub mod goldfish;
+pub mod heuristic;
+pub mod learn;
 pub mod manifest;
 pub mod metrics;
 pub mod opponents;
 pub mod optimize;
-pub mod report;
-pub mod scripts;
-pub mod stats;
-pub mod heuristic;
+pub mod pilot;
 pub mod plan;
 pub mod pod;
-pub mod pilot;
+pub mod replay;
+pub mod report;
 pub mod runner;
+pub mod scripts;
+pub mod stats;
+pub mod tagbrain;

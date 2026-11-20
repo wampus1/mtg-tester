@@ -144,13 +144,32 @@ pub struct ResolutionReport {
 
 impl ResolutionReport {
     pub fn needs_attention(&self) -> Vec<&LineResolution> {
-        self.lines.iter().filter(|l| matches!(l.status, LineStatus::Fuzzy | LineStatus::Unresolved)).collect()
+        self.lines
+            .iter()
+            .filter(|l| matches!(l.status, LineStatus::Fuzzy | LineStatus::Unresolved))
+            .collect()
     }
     pub fn to_text(&self) -> String {
-        let mut s = format!("Format: {}\nCommander: {}\n", self.format_detected, self.commander_detection);
+        let mut s = format!(
+            "Format: {}\nCommander: {}\n",
+            self.format_detected, self.commander_detection
+        );
         let att = self.needs_attention();
-        let n_cards = self.lines.iter().filter(|l| matches!(l.status, LineStatus::Exact | LineStatus::FaceName | LineStatus::Fuzzy)).count();
-        s.push_str(&format!("{} card lines resolved, {} need attention\n", n_cards, att.len()));
+        let n_cards = self
+            .lines
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l.status,
+                    LineStatus::Exact | LineStatus::FaceName | LineStatus::Fuzzy
+                )
+            })
+            .count();
+        s.push_str(&format!(
+            "{} card lines resolved, {} need attention\n",
+            n_cards,
+            att.len()
+        ));
         for l in &self.lines {
             let tag = match l.status {
                 LineStatus::Exact => "ok   ",
@@ -161,7 +180,13 @@ impl ResolutionReport {
                 LineStatus::Blank => continue,
                 LineStatus::Comment => "note ",
             };
-            s.push_str(&format!("{:>4} {} {:<10} {}", l.line_no, tag, format!("{:?}", l.board).to_lowercase(), l.raw.trim()));
+            s.push_str(&format!(
+                "{:>4} {} {:<10} {}",
+                l.line_no,
+                tag,
+                format!("{:?}", l.board).to_lowercase(),
+                l.raw.trim()
+            ));
             if let Some(n) = &l.resolved_name {
                 if !matches!(l.status, LineStatus::Exact) {
                     s.push_str(&format!("  -> {n}"));
@@ -256,7 +281,11 @@ fn parse_text_lines(text: &str) -> Vec<RawLine> {
             out.push(RawLine::Comment(line_no, t.to_string()));
             continue;
         }
-        let (sb_prefix, t2) = if let Some(r) = t.strip_prefix("SB:") { (true, r.trim()) } else { (false, t) };
+        let (sb_prefix, t2) = if let Some(r) = t.strip_prefix("SB:") {
+            (true, r.trim())
+        } else {
+            (false, t)
+        };
         let Some(c) = CARD_LINE.captures(t2) else {
             out.push(RawLine::Comment(line_no, t.to_string()));
             continue;
@@ -288,7 +317,16 @@ fn parse_text_lines(text: &str) -> Vec<RawLine> {
                 }
             }
         }
-        out.push(RawLine::Entry(RawEntry { line_no, raw: line.to_string(), qty, name, board: eboard, tags, commander_marker, block }));
+        out.push(RawLine::Entry(RawEntry {
+            line_no,
+            raw: line.to_string(),
+            qty,
+            name,
+            board: eboard,
+            tags,
+            commander_marker,
+            block,
+        }));
     }
     out
 }
@@ -315,7 +353,16 @@ fn parse_mtgo_dek(xml: &str) -> Result<Vec<RawLine>> {
                     }
                 }
                 let raw = format!("{qty} {name}{}", if side { " (sideboard)" } else { "" });
-                out.push(RawLine::Entry(RawEntry { line_no: n, raw, qty, name, board: if side { Board::Sideboard } else { Board::Main }, tags: vec![], commander_marker: false, block: 0 }));
+                out.push(RawLine::Entry(RawEntry {
+                    line_no: n,
+                    raw,
+                    qty,
+                    name,
+                    board: if side { Board::Sideboard } else { Board::Main },
+                    tags: vec![],
+                    commander_marker: false,
+                    block: 0,
+                }));
             }
             Event::Eof => break,
             _ => {}
@@ -325,10 +372,18 @@ fn parse_mtgo_dek(xml: &str) -> Result<Vec<RawLine>> {
 }
 
 fn parse_csv(text: &str) -> Result<Vec<RawLine>> {
-    let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(text.as_bytes());
-    let headers: Vec<String> = rdr.headers()?.iter().map(|h| h.trim().to_ascii_lowercase()).collect();
+    let mut rdr = csv::ReaderBuilder::new()
+        .flexible(true)
+        .from_reader(text.as_bytes());
+    let headers: Vec<String> = rdr
+        .headers()?
+        .iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .collect();
     let find = |names: &[&str]| headers.iter().position(|h| names.contains(&h.as_str()));
-    let name_i = find(&["name", "card", "card name", "cardname"]).ok_or_else(|| anyhow::anyhow!("CSV has no 'Name' column (headers: {})", headers.join(", ")))?;
+    let name_i = find(&["name", "card", "card name", "cardname"]).ok_or_else(|| {
+        anyhow::anyhow!("CSV has no 'Name' column (headers: {})", headers.join(", "))
+    })?;
     let qty_i = find(&["count", "quantity", "qty", "amount"]);
     let board_i = find(&["board", "section", "category", "categories", "zone"]);
     let tags_i = find(&["tags", "tag"]);
@@ -336,17 +391,36 @@ fn parse_csv(text: &str) -> Result<Vec<RawLine>> {
     for (i, rec) in rdr.records().enumerate() {
         let rec = rec?;
         let name = rec.get(name_i).unwrap_or("").trim().to_string();
-        let qty = qty_i.and_then(|q| rec.get(q)).and_then(|q| q.trim().parse().ok()).unwrap_or(1);
+        let qty = qty_i
+            .and_then(|q| rec.get(q))
+            .and_then(|q| q.trim().parse().ok())
+            .unwrap_or(1);
         let bstr = board_i.and_then(|b| rec.get(b)).unwrap_or("").to_string();
-        let board = if bstr.is_empty() { Board::Main } else { section_board(bstr.split(',').next().unwrap_or("").trim()) };
+        let board = if bstr.is_empty() {
+            Board::Main
+        } else {
+            section_board(bstr.split(',').next().unwrap_or("").trim())
+        };
         let commander_marker = board == Board::Commander;
-        let tags = tags_i.and_then(|t| rec.get(t)).map(|t| t.split([',', ';']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+        let tags = tags_i
+            .and_then(|t| rec.get(t))
+            .map(|t| {
+                t.split([',', ';'])
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         out.push(RawLine::Entry(RawEntry {
             line_no: i + 2,
             raw: rec.iter().collect::<Vec<_>>().join(","),
             qty,
             name,
-            board: if board == Board::Commander { Board::Main } else { board },
+            board: if board == Board::Commander {
+                Board::Main
+            } else {
+                board
+            },
             tags,
             commander_marker,
             block: 0,
@@ -370,7 +444,10 @@ fn detect_format(text: &str) -> InputFormat {
         return InputFormat::MtgoDek;
     }
     let first = t.lines().next().unwrap_or("").to_ascii_lowercase();
-    if first.contains(',') && (first.contains("name") && (first.contains("count") || first.contains("quantity") || first.contains("qty"))) {
+    if first.contains(',')
+        && (first.contains("name")
+            && (first.contains("count") || first.contains("quantity") || first.contains("qty")))
+    {
         return InputFormat::Csv;
     }
     InputFormat::Text
@@ -385,8 +462,17 @@ pub struct ImportOptions {
 }
 
 /// Parse and resolve a deck from text in any supported format.
-pub fn import_text(db: &CardDb, text: &str, fmt: InputFormat, opts: &ImportOptions) -> Result<(Deck, ResolutionReport)> {
-    let fmt = if fmt == InputFormat::Auto { detect_format(text) } else { fmt };
+pub fn import_text(
+    db: &CardDb,
+    text: &str,
+    fmt: InputFormat,
+    opts: &ImportOptions,
+) -> Result<(Deck, ResolutionReport)> {
+    let fmt = if fmt == InputFormat::Auto {
+        detect_format(text)
+    } else {
+        fmt
+    };
     let lines = match fmt {
         InputFormat::MtgoDek => parse_mtgo_dek(text)?,
         InputFormat::Csv => parse_csv(text)?,
@@ -400,33 +486,85 @@ pub fn import_text(db: &CardDb, text: &str, fmt: InputFormat, opts: &ImportOptio
     resolve_lines(db, lines, fmt_name, opts)
 }
 
-fn resolve_lines(db: &CardDb, lines: Vec<RawLine>, fmt_name: &str, opts: &ImportOptions) -> Result<(Deck, ResolutionReport)> {
-    let mut report = ResolutionReport { format_detected: fmt_name.to_string(), ..Default::default() };
+fn resolve_lines(
+    db: &CardDb,
+    lines: Vec<RawLine>,
+    fmt_name: &str,
+    opts: &ImportOptions,
+) -> Result<(Deck, ResolutionReport)> {
+    let mut report = ResolutionReport {
+        format_detected: fmt_name.to_string(),
+        ..Default::default()
+    };
     let mut entries: Vec<(RawEntry, Option<crate::db::Resolved>)> = vec![];
     for l in lines {
         match l {
-            RawLine::Blank(n) => report.lines.push(LineResolution { line_no: n, raw: String::new(), status: LineStatus::Blank, resolved_name: None, qty: 0, board: Board::Ignored, note: String::new() }),
-            RawLine::Comment(n, t) => report.lines.push(LineResolution { line_no: n, raw: t, status: LineStatus::Comment, resolved_name: None, qty: 0, board: Board::Ignored, note: "not a card line; ignored".into() }),
-            RawLine::Section(n, t, b) => report.lines.push(LineResolution { line_no: n, raw: t, status: LineStatus::Section, resolved_name: None, qty: 0, board: b, note: String::new() }),
+            RawLine::Blank(n) => report.lines.push(LineResolution {
+                line_no: n,
+                raw: String::new(),
+                status: LineStatus::Blank,
+                resolved_name: None,
+                qty: 0,
+                board: Board::Ignored,
+                note: String::new(),
+            }),
+            RawLine::Comment(n, t) => report.lines.push(LineResolution {
+                line_no: n,
+                raw: t,
+                status: LineStatus::Comment,
+                resolved_name: None,
+                qty: 0,
+                board: Board::Ignored,
+                note: "not a card line; ignored".into(),
+            }),
+            RawLine::Section(n, t, b) => report.lines.push(LineResolution {
+                line_no: n,
+                raw: t,
+                status: LineStatus::Section,
+                resolved_name: None,
+                qty: 0,
+                board: b,
+                note: String::new(),
+            }),
             RawLine::Entry(e) => {
-                let r = if e.board == Board::Ignored { None } else { db.resolve(&e.name) };
+                let r = if e.board == Board::Ignored {
+                    None
+                } else {
+                    db.resolve(&e.name)
+                };
                 entries.push((e, r));
             }
         }
     }
 
     // Commander detection.
-    let explicit: Vec<String> = opts.commanders.iter().map(|n| crate::db::normalize_name(n)).collect();
+    let explicit: Vec<String> = opts
+        .commanders
+        .iter()
+        .map(|n| crate::db::normalize_name(n))
+        .collect();
     let mut is_cmd = vec![false; entries.len()];
     let detection;
     if !explicit.is_empty() {
         for (i, (e, r)) in entries.iter().enumerate() {
-            let hit = r.as_ref().map(|r| explicit.contains(&crate::db::normalize_name(&r.card.name)) || r.card.faces.iter().any(|f| explicit.contains(&crate::db::normalize_name(&f.name)))).unwrap_or(false)
+            let hit = r
+                .as_ref()
+                .map(|r| {
+                    explicit.contains(&crate::db::normalize_name(&r.card.name))
+                        || r.card
+                            .faces
+                            .iter()
+                            .any(|f| explicit.contains(&crate::db::normalize_name(&f.name)))
+                })
+                .unwrap_or(false)
                 || explicit.contains(&crate::db::normalize_name(&e.name));
             is_cmd[i] = hit;
         }
         detection = "given on the command line".to_string();
-    } else if entries.iter().any(|(e, _)| e.board == Board::Commander || e.commander_marker) {
+    } else if entries
+        .iter()
+        .any(|(e, _)| e.board == Board::Commander || e.commander_marker)
+    {
         for (i, (e, _)) in entries.iter().enumerate() {
             is_cmd[i] = e.board == Board::Commander || e.commander_marker;
         }
@@ -434,17 +572,29 @@ fn resolve_lines(db: &CardDb, lines: Vec<RawLine>, fmt_name: &str, opts: &Import
     } else {
         // Heuristic: a block of 1-2 commander-eligible cards at the start or the end of the list,
         // separated by a blank line from a block of ~98 cards.
-        let main_idx: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].0.board == Board::Main).collect();
+        let main_idx: Vec<usize> = (0..entries.len())
+            .filter(|&i| entries[i].0.board == Board::Main)
+            .collect();
         let blocks: Vec<usize> = {
             let mut b: Vec<usize> = main_idx.iter().map(|&i| entries[i].0.block).collect();
             b.dedup();
             b
         };
-        let eligible = |i: usize| entries[i].1.as_ref().map(|r| r.card.commander.can_be_commander || r.card.commander.is_background).unwrap_or(false);
+        let eligible = |i: usize| {
+            entries[i]
+                .1
+                .as_ref()
+                .map(|r| r.card.commander.can_be_commander || r.card.commander.is_background)
+                .unwrap_or(false)
+        };
         let mut found = None;
         if blocks.len() >= 2 {
             for cand in [*blocks.first().unwrap(), *blocks.last().unwrap()] {
-                let members: Vec<usize> = main_idx.iter().copied().filter(|&i| entries[i].0.block == cand).collect();
+                let members: Vec<usize> = main_idx
+                    .iter()
+                    .copied()
+                    .filter(|&i| entries[i].0.block == cand)
+                    .collect();
                 let qty: u32 = members.iter().map(|&i| entries[i].0.qty).sum();
                 if (1..=2).contains(&qty) && members.iter().all(|&i| eligible(i)) {
                     found = Some(members);
@@ -469,7 +619,10 @@ fn resolve_lines(db: &CardDb, lines: Vec<RawLine>, fmt_name: &str, opts: &Import
     report.commander_detection = detection;
     let mut deck = Deck {
         id: String::new(),
-        name: opts.deck_name.clone().unwrap_or_else(|| "Imported deck".into()),
+        name: opts
+            .deck_name
+            .clone()
+            .unwrap_or_else(|| "Imported deck".into()),
         format: "commander".into(),
         commanders: vec![],
         companion: None,
@@ -484,7 +637,15 @@ fn resolve_lines(db: &CardDb, lines: Vec<RawLine>, fmt_name: &str, opts: &Import
     let mut filled = vec![];
     for (i, (e, r)) in entries.into_iter().enumerate() {
         let board = if is_cmd[i] { Board::Commander } else { e.board };
-        let mut lr = LineResolution { line_no: e.line_no, raw: e.raw.clone(), status: LineStatus::Unresolved, resolved_name: None, qty: e.qty, board, note: String::new() };
+        let mut lr = LineResolution {
+            line_no: e.line_no,
+            raw: e.raw.clone(),
+            status: LineStatus::Unresolved,
+            resolved_name: None,
+            qty: e.qty,
+            board,
+            note: String::new(),
+        };
         match r {
             None if board == Board::Ignored => {
                 lr.status = LineStatus::Comment;
@@ -492,27 +653,44 @@ fn resolve_lines(db: &CardDb, lines: Vec<RawLine>, fmt_name: &str, opts: &Import
             }
             None => {
                 lr.note = format!("no card named '{}' in snapshot {}", e.name, db.snapshot_id);
-                deck.unresolved.push(UnresolvedEntry { raw_name: e.name.clone(), qty: e.qty, board, line_no: e.line_no });
+                deck.unresolved.push(UnresolvedEntry {
+                    raw_name: e.name.clone(),
+                    qty: e.qty,
+                    board,
+                    line_no: e.line_no,
+                });
             }
             Some(res) => {
                 lr.resolved_name = Some(res.card.name.clone());
                 match &res.kind {
                     MatchKind::Exact => lr.status = LineStatus::Exact,
                     MatchKind::FaceName => lr.status = LineStatus::FaceName,
-                    MatchKind::Fuzzy { score, alternatives } => {
+                    MatchKind::Fuzzy {
+                        score,
+                        alternatives,
+                    } => {
                         lr.status = LineStatus::Fuzzy;
                         lr.note = format!("similarity {:.2}", score);
                         if !alternatives.is_empty() {
-                            lr.note.push_str(&format!("; also close: {}", alternatives.join(", ")));
+                            lr.note
+                                .push_str(&format!("; also close: {}", alternatives.join(", ")));
                         }
                     }
                 }
-                let entry = DeckEntry { name: res.card.name.clone(), oracle_id: res.card.oracle_id.clone(), qty: e.qty, tags: e.tags.clone() };
+                let entry = DeckEntry {
+                    name: res.card.name.clone(),
+                    oracle_id: res.card.oracle_id.clone(),
+                    qty: e.qty,
+                    tags: e.tags.clone(),
+                };
                 let target = match board {
                     Board::Commander => &mut deck.commanders,
                     Board::Companion => {
                         if deck.companion.is_some() {
-                            report.warnings.push(format!("more than one companion listed; '{}' kept in sideboard", entry.name));
+                            report.warnings.push(format!(
+                                "more than one companion listed; '{}' kept in sideboard",
+                                entry.name
+                            ));
                             &mut deck.sideboard
                         } else {
                             deck.companion = Some(entry.clone());
@@ -547,15 +725,31 @@ fn resolve_lines(db: &CardDb, lines: Vec<RawLine>, fmt_name: &str, opts: &Import
     // Companion inferred from sideboard: a sideboard card with the Companion keyword when the
     // list has exactly one such card.
     if deck.companion.is_none() {
-        let comps: Vec<usize> = deck.sideboard.iter().enumerate().filter(|(_, e)| db.by_oracle_id(&e.oracle_id).map(|c| c.commander.companion).unwrap_or(false)).map(|(i, _)| i).collect();
+        let comps: Vec<usize> = deck
+            .sideboard
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                db.by_oracle_id(&e.oracle_id)
+                    .map(|c| c.commander.companion)
+                    .unwrap_or(false)
+            })
+            .map(|(i, _)| i)
+            .collect();
         if comps.len() == 1 {
             let c = deck.sideboard.remove(comps[0]);
-            report.warnings.push(format!("'{}' in the sideboard treated as companion", c.name));
+            report.warnings.push(format!(
+                "'{}' in the sideboard treated as companion",
+                c.name
+            ));
             deck.companion = Some(c);
         }
     }
     for u in &deck.unresolved {
-        report.warnings.push(format!("line {}: '{}' was not found and is kept as unresolved (not dropped)", u.line_no, u.raw_name));
+        report.warnings.push(format!(
+            "line {}: '{}' was not found and is kept as unresolved (not dropped)",
+            u.line_no, u.raw_name
+        ));
     }
     deck.id = deck.content_id();
     Ok((deck, report))
@@ -563,8 +757,10 @@ fn resolve_lines(db: &CardDb, lines: Vec<RawLine>, fmt_name: &str, opts: &Import
 
 /// Recognize deck-site URLs. Returns (site, id).
 pub fn parse_deck_url(url: &str) -> Option<(&'static str, String)> {
-    static MOX: Lazy<Regex> = Lazy::new(|| Regex::new(r"moxfield\.com/decks/([A-Za-z0-9_\-]+)").unwrap());
-    static ARCH: Lazy<Regex> = Lazy::new(|| Regex::new(r"archidekt\.com/(?:api/)?decks/(\d+)").unwrap());
+    static MOX: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"moxfield\.com/decks/([A-Za-z0-9_\-]+)").unwrap());
+    static ARCH: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"archidekt\.com/(?:api/)?decks/(\d+)").unwrap());
     if let Some(c) = MOX.captures(url) {
         return Some(("moxfield", c[1].to_string()));
     }
@@ -578,12 +774,26 @@ pub fn parse_deck_url(url: &str) -> Option<(&'static str, String)> {
 pub fn moxfield_json_to_text(v: &serde_json::Value) -> (String, String) {
     let name = v["name"].as_str().unwrap_or("Moxfield deck").to_string();
     let mut s = String::new();
-    for (board, title) in [("commanders", "Commander"), ("companions", "Companion"), ("mainboard", "Deck"), ("sideboard", "Sideboard"), ("maybeboard", "Maybeboard")] {
-        let cards = v["boards"][board]["cards"].as_object().or_else(|| v[board].as_object());
+    for (board, title) in [
+        ("commanders", "Commander"),
+        ("companions", "Companion"),
+        ("mainboard", "Deck"),
+        ("sideboard", "Sideboard"),
+        ("maybeboard", "Maybeboard"),
+    ] {
+        let cards = v["boards"][board]["cards"]
+            .as_object()
+            .or_else(|| v[board].as_object());
         let Some(cards) = cards else { continue };
         let mut lines: Vec<String> = cards
             .values()
-            .map(|c| format!("{} {}", c["quantity"].as_u64().unwrap_or(1), c["card"]["name"].as_str().unwrap_or("?")))
+            .map(|c| {
+                format!(
+                    "{} {}",
+                    c["quantity"].as_u64().unwrap_or(1),
+                    c["card"]["name"].as_str().unwrap_or("?")
+                )
+            })
             .collect();
         lines.sort();
         if !lines.is_empty() {
@@ -611,10 +821,27 @@ pub fn archidekt_json_to_text(v: &serde_json::Value) -> (String, String) {
     let mut maybe = vec![];
     for c in v["cards"].as_array().cloned().unwrap_or_default() {
         let qty = c["quantity"].as_u64().unwrap_or(1);
-        let nm = c["card"]["oracleCard"]["name"].as_str().unwrap_or("?").to_string();
-        let cats: Vec<String> = c["categories"].as_array().cloned().unwrap_or_default().iter().filter_map(|x| x.as_str().map(String::from)).collect();
-        let tags: Vec<String> = cats.iter().filter(|c| *c != "Commander").map(|c| format!("#{c}")).collect();
-        let line = format!("{qty} {nm}{}{}", if tags.is_empty() { "" } else { " " }, tags.join(" "));
+        let nm = c["card"]["oracleCard"]["name"]
+            .as_str()
+            .unwrap_or("?")
+            .to_string();
+        let cats: Vec<String> = c["categories"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|x| x.as_str().map(String::from))
+            .collect();
+        let tags: Vec<String> = cats
+            .iter()
+            .filter(|c| *c != "Commander")
+            .map(|c| format!("#{c}"))
+            .collect();
+        let line = format!(
+            "{qty} {nm}{}{}",
+            if tags.is_empty() { "" } else { " " },
+            tags.join(" ")
+        );
         if cats.iter().any(|c| c == "Commander") {
             cmd.push(line);
         } else if cats.first().map(|c| excluded.contains(c)).unwrap_or(false) {
@@ -634,13 +861,18 @@ pub fn archidekt_json_to_text(v: &serde_json::Value) -> (String, String) {
 
 #[cfg(feature = "net")]
 pub fn fetch_deck_url(url: &str) -> Result<(String, String)> {
-    let (site, id) = parse_deck_url(url).ok_or_else(|| anyhow::anyhow!("not a recognized Moxfield or Archidekt deck URL: {url}"))?;
+    let (site, id) = parse_deck_url(url)
+        .ok_or_else(|| anyhow::anyhow!("not a recognized Moxfield or Archidekt deck URL: {url}"))?;
     let agent = crate::scryfall::net::agent();
     let api = match site {
         "moxfield" => format!("https://api2.moxfield.com/v3/decks/all/{id}"),
         _ => format!("https://archidekt.com/api/decks/{id}/"),
     };
-    let resp = agent.get(&api).set("User-Agent", crate::scryfall::net::USER_AGENT).set("Accept", "application/json").call();
+    let resp = agent
+        .get(&api)
+        .set("User-Agent", crate::scryfall::net::USER_AGENT)
+        .set("Accept", "application/json")
+        .call();
     let v: serde_json::Value = match resp {
         Ok(r) => r.into_json()?,
         Err(e) => anyhow::bail!(

@@ -47,7 +47,10 @@ fn default_script_set() -> String {
 
 impl Manifest {
     pub fn game_seed(&self, i: usize) -> u64 {
-        mtg_engine::rng::derive_seed(self.master_seed, &format!("game/{}", i as u64 + self.seed_offset))
+        mtg_engine::rng::derive_seed(
+            self.master_seed,
+            &format!("game/{}", i as u64 + self.seed_offset),
+        )
     }
 }
 
@@ -60,11 +63,24 @@ pub struct RunOutput {
 }
 
 /// Build definitions and the loaded deck for a manifest.
-pub fn prepare(db: &CardDb, m: &Manifest) -> anyhow::Result<(std::sync::Arc<Vec<mtg_engine::CardDef>>, crate::decks::LoadedDeck)> {
+pub fn prepare(
+    db: &CardDb,
+    m: &Manifest,
+) -> anyhow::Result<(
+    std::sync::Arc<Vec<mtg_engine::CardDef>>,
+    crate::decks::LoadedDeck,
+)> {
     if db.snapshot_id != m.data_snapshot {
         anyhow::bail!("manifest needs card data snapshot {} but {} is loaded. Next step: load the matching snapshot from .cache/snapshots/{}.json.gz with --snapshot.", m.data_snapshot, db.snapshot_id, m.data_snapshot);
     }
-    let forge = if m.script_set.contains("forge") { crate::scripts::default_forge() } else { None };
+    if m.pilot_version.contains("+kb:") && m.pilot_version != crate::heuristic::pilot_version() {
+        anyhow::bail!("manifest was run with pilot {} but {} is loaded (knowledge base or learned weights changed). Next step: restore the matching data/play-knowledge.json and learned-tag-weights.json.", m.pilot_version, crate::heuristic::pilot_version());
+    }
+    let forge = if m.script_set.contains("forge") {
+        crate::scripts::default_forge()
+    } else {
+        None
+    };
     let have = crate::scripts::script_set_id(forge.as_deref());
     if have != m.script_set {
         anyhow::bail!("manifest needs card script set {} but {} is available. Next step: import the matching Forge scripts with `mtg scripts import-forge`.", m.script_set, have);
@@ -77,7 +93,12 @@ pub fn prepare(db: &CardDb, m: &Manifest) -> anyhow::Result<(std::sync::Arc<Vec<
     Ok((table.freeze(), loaded))
 }
 
-pub fn run(db: &CardDb, m: &Manifest, keep_events_for: &[usize], progress: Option<&(dyn Fn(usize) + Sync)>) -> anyhow::Result<RunOutput> {
+pub fn run(
+    db: &CardDb,
+    m: &Manifest,
+    keep_events_for: &[usize],
+    progress: Option<&(dyn Fn(usize) + Sync)>,
+) -> anyhow::Result<RunOutput> {
     let (defs, loaded) = prepare(db, m)?;
     let t0 = std::time::Instant::now();
     let done = std::sync::atomic::AtomicUsize::new(0);
@@ -88,7 +109,18 @@ pub fn run(db: &CardDb, m: &Manifest, keep_events_for: &[usize], progress: Optio
             let mut pilot = HeuristicPilot::new(m.plan.clone());
             let defs = defs.clone();
             let keep = keep_events_for.contains(&i);
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play_game(i, seed, defs, &loaded.commanders, &loaded.library, &m.scenario, &mut pilot, keep)));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                play_game(
+                    i,
+                    seed,
+                    defs,
+                    &loaded.commanders,
+                    &loaded.library,
+                    &m.scenario,
+                    &mut pilot,
+                    keep,
+                )
+            }));
             let d = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if let Some(p) = progress {
                 p(d);
@@ -110,43 +142,118 @@ pub fn run(db: &CardDb, m: &Manifest, keep_events_for: &[usize], progress: Optio
     for &c in &loaded.library {
         *counts.entry(c).or_default() += 1;
     }
-    let mut cards: Vec<(&mtg_engine::CardDef, u32, bool)> = loaded.commanders.iter().map(|&c| (&defs[c as usize], 1, true)).collect();
+    let mut cards: Vec<(&mtg_engine::CardDef, u32, bool)> = loaded
+        .commanders
+        .iter()
+        .map(|&c| (&defs[c as usize], 1, true))
+        .collect();
     for (c, n) in &counts {
         cards.push((&defs[*c as usize], *n, false));
     }
-    let mut fidelity = deck_report(&cards, None, &loaded.removed, &format!("{:?}", m.policy).to_lowercase());
+    let mut fidelity = deck_report(
+        &cards,
+        None,
+        &loaded.removed,
+        &format!("{:?}", m.policy).to_lowercase(),
+    );
     fidelity.compiler = m.script_set.clone();
     // Play weighting from game summaries.
     let mut plays_by_tier: std::collections::BTreeMap<String, u32> = Default::default();
     let mut total = 0u32;
     for g in &games {
         for (name, k) in &g.plays_by_card {
-            if let Some(d) = defs.iter().find(|d| &d.name == name || d.faces.iter().any(|f| &f.name == name)) {
+            if let Some(d) = defs
+                .iter()
+                .find(|d| &d.name == name || d.faces.iter().any(|f| &f.name == name))
+            {
                 *plays_by_tier.entry(format!("{:?}", d.tier)).or_default() += k;
                 total += k;
             }
         }
     }
-    fidelity.play_weighted_by_tier = Some(plays_by_tier.into_iter().map(|(k, v)| (k, 100.0 * v as f64 / total.max(1) as f64)).collect());
+    fidelity.play_weighted_by_tier = Some(
+        plays_by_tier
+            .into_iter()
+            .map(|(k, v)| (k, 100.0 * v as f64 / total.max(1) as f64))
+            .collect(),
+    );
     for f in fidelity.flagged_cards.iter_mut() {
-        let k = games.iter().filter(|g| g.plays_by_card.contains_key(&f.name) || defs.iter().any(|d| d.name == f.name && d.faces.iter().any(|fc| g.plays_by_card.contains_key(&fc.name)))).count();
+        let k = games
+            .iter()
+            .filter(|g| {
+                g.plays_by_card.contains_key(&f.name)
+                    || defs.iter().any(|d| {
+                        d.name == f.name
+                            && d.faces
+                                .iter()
+                                .any(|fc| g.plays_by_card.contains_key(&fc.name))
+                    })
+            })
+            .count();
         f.play_rate = Some(k as f64 / games.len().max(1) as f64);
     }
-    let lands: Vec<String> = defs.iter().filter(|d| d.faces.iter().any(|f| f.type_line.has(mtg_cards::CardType::Land))).flat_map(|d| d.faces.iter().map(|f| f.name.clone()).chain(std::iter::once(d.name.clone()))).collect();
+    let lands: Vec<String> = defs
+        .iter()
+        .filter(|d| {
+            d.faces
+                .iter()
+                .any(|f| f.type_line.has(mtg_cards::CardType::Land))
+        })
+        .flat_map(|d| {
+            d.faces
+                .iter()
+                .map(|f| f.name.clone())
+                .chain(std::iter::once(d.name.clone()))
+        })
+        .collect();
     let idle_ok: Vec<String> = defs
         .iter()
         .filter(|d| {
             use mtg_engine::script::{TargetKind, Who};
-            let opp_only = |t: &mtg_engine::script::TargetSpec| t.kind == TargetKind::Spell || t.kind == TargetKind::Opponent || t.filter.controller == Some(Who::Opponents);
-            let targeted = d.faces.iter().any(|f| f.spell.as_ref().map(|s| !s.targets.is_empty() || s.modes.iter().any(|m| !m.0.is_empty())).unwrap_or(false));
-            let only_opponents = d.faces.iter().any(|f| f.spell.as_ref().map(|s| (!s.targets.is_empty() && s.targets.iter().all(opp_only)) || (!s.modes.is_empty() && s.modes.iter().all(|m| !m.0.is_empty() && m.0.iter().all(opp_only)))).unwrap_or(false));
-            only_opponents || (targeted && d.tags.iter().any(|t| t == "removal" || t == "counterspell"))
+            let opp_only = |t: &mtg_engine::script::TargetSpec| {
+                t.kind == TargetKind::Spell
+                    || t.kind == TargetKind::Opponent
+                    || t.filter.controller == Some(Who::Opponents)
+            };
+            let targeted = d.faces.iter().any(|f| {
+                f.spell
+                    .as_ref()
+                    .map(|s| !s.targets.is_empty() || s.modes.iter().any(|m| !m.0.is_empty()))
+                    .unwrap_or(false)
+            });
+            let only_opponents = d.faces.iter().any(|f| {
+                f.spell
+                    .as_ref()
+                    .map(|s| {
+                        (!s.targets.is_empty() && s.targets.iter().all(opp_only))
+                            || (!s.modes.is_empty()
+                                && s.modes
+                                    .iter()
+                                    .all(|m| !m.0.is_empty() && m.0.iter().all(opp_only)))
+                    })
+                    .unwrap_or(false)
+            });
+            only_opponents
+                || (targeted && d.tags.iter().any(|t| t == "removal" || t == "counterspell"))
         })
         .map(|d| d.name.clone())
         .collect();
-    let mut anomalies = crate::anomaly::detect(&results, &games, &lands, &m.plan.hold_up, &idle_ok, m.scenario.opponents as i32 * m.scenario.opponent_life);
+    let mut anomalies = crate::anomaly::detect(
+        &results,
+        &games,
+        &lands,
+        &m.plan.hold_up,
+        &idle_ok,
+        m.scenario.opponents as i32 * m.scenario.opponent_life,
+    );
     if m.games >= 50 {
         anomalies.extend(crate::anomaly::determinism_check(db, m, &games, 5));
     }
-    Ok(RunOutput { anomalies, results, fidelity, games, elapsed_secs: t0.elapsed().as_secs_f64() })
+    Ok(RunOutput {
+        anomalies,
+        results,
+        fidelity,
+        games,
+        elapsed_secs: t0.elapsed().as_secs_f64(),
+    })
 }

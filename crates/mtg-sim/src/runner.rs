@@ -24,12 +24,22 @@ pub struct RunOptions {
 }
 
 /// Play a game to completion. `pilots[p]` decides for player p (dummies never decide).
-pub fn play(config: GameConfig, defs: Arc<Vec<mtg_engine::CardDef>>, setups: Vec<PlayerSetup>, pilots: &mut [Box<dyn Pilot>], opts: &RunOptions) -> GameRecord {
+pub fn play(
+    config: GameConfig,
+    defs: Arc<Vec<mtg_engine::CardDef>>,
+    setups: Vec<PlayerSetup>,
+    pilots: &mut [Box<dyn Pilot>],
+    opts: &RunOptions,
+) -> GameRecord {
     let seed = config.seed;
     let mut st = GameState::new(config, defs.clone(), setups);
     let mut violations = vec![];
     if opts.check_invariants {
-        violations.extend(st.check_invariants().into_iter().map(|v| format!("at start: {v}")));
+        violations.extend(
+            st.check_invariants()
+                .into_iter()
+                .map(|v| format!("at start: {v}")),
+        );
     }
     while !st.is_over() {
         let p = st.pending.player().expect("pending decision has a player");
@@ -38,7 +48,11 @@ pub fn play(config: GameConfig, defs: Arc<Vec<mtg_engine::CardDef>>, setups: Vec
         let view = st.view_for(p);
         // Use the game's definitions: token definitions are appended at game start.
         let gdefs = st.defs.clone();
-        let choice = pilots[p as usize].choose(&PilotContext { view: &view, defs: &gdefs, actions: &actions });
+        let choice = pilots[p as usize].choose(&PilotContext {
+            view: &view,
+            defs: &gdefs,
+            actions: &actions,
+        });
         if let Some(r) = choice.reason.clone() {
             st.annotate(p, r);
         }
@@ -47,7 +61,10 @@ pub fn play(config: GameConfig, defs: Arc<Vec<mtg_engine::CardDef>>, setups: Vec
         if opts.check_invariants {
             for v in st.check_invariants() {
                 if violations.len() < 20 {
-                    violations.push(format!("after action {} {:?} (turn {}, {:?}): {v}", st.total_actions, a, st.turn.number, st.turn.step));
+                    violations.push(format!(
+                        "after action {} {:?} (turn {}, {:?}): {v}",
+                        st.total_actions, a, st.turn.number, st.turn.step
+                    ));
                 }
             }
         }
@@ -65,7 +82,12 @@ pub fn play(config: GameConfig, defs: Arc<Vec<mtg_engine::CardDef>>, setups: Vec
 }
 
 /// Re-run a game from its seed and action log; returns the final state.
-pub fn replay(config: GameConfig, defs: Arc<Vec<mtg_engine::CardDef>>, setups: Vec<PlayerSetup>, log: &[(u8, mtg_engine::Action)]) -> GameState {
+pub fn replay(
+    config: GameConfig,
+    defs: Arc<Vec<mtg_engine::CardDef>>,
+    setups: Vec<PlayerSetup>,
+    log: &[(u8, mtg_engine::Action)],
+) -> GameState {
     let mut st = GameState::new(config, defs, setups);
     for (p, a) in log {
         assert_eq!(st.pending.player(), Some(*p), "replay diverged");

@@ -16,7 +16,10 @@ use std::path::Path;
 
 /// Layouts that are not cards a Commander deck can contain.
 fn is_excluded_layout(layout: &str) -> bool {
-    matches!(layout, "art_series" | "planar" | "scheme" | "vanguard" | "token" | "double_faced_token" | "emblem")
+    matches!(
+        layout,
+        "art_series" | "planar" | "scheme" | "vanguard" | "token" | "double_faced_token" | "emblem"
+    )
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -28,13 +31,21 @@ fn opt_s(v: &Value, k: &str) -> Option<String> {
 fn str_list(v: &Value, k: &str) -> Vec<String> {
     v.get(k)
         .and_then(|x| x.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn parse_face(f: &Value, fallback_colors: Colors) -> Face {
     let type_line_raw = s(f, "type_line");
-    let colors = if f.get("colors").is_some() { Colors::from_letters(&str_list(f, "colors")) } else { fallback_colors };
+    let colors = if f.get("colors").is_some() {
+        Colors::from_letters(&str_list(f, "colors"))
+    } else {
+        fallback_colors
+    };
     Face {
         name: s(f, "name"),
         mana_cost: ManaCost::parse(&s(f, "mana_cost")).unwrap_or_else(|_| ManaCost::none()),
@@ -49,14 +60,24 @@ fn parse_face(f: &Value, fallback_colors: Colors) -> Face {
     }
 }
 
-static PARTNER_WITH: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?m)^Partner with ([^(\n]+?)\s*(\(|$)").unwrap());
-static PARTNER_GROUP: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?m)^Partner—([^(\n]+?)\s*(\(|$)").unwrap());
+static PARTNER_WITH: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?m)^Partner with ([^(\n]+?)\s*(\(|$)").unwrap());
+static PARTNER_GROUP: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?m)^Partner—([^(\n]+?)\s*(\(|$)").unwrap());
 static PARTNER_PLAIN: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?m)^Partner\s*(\(|$)").unwrap());
-static UP_TO_N: Lazy<Regex> = Lazy::new(|| Regex::new(r"A deck can have up to (\w+) cards named").unwrap());
+static UP_TO_N: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"A deck can have up to (\w+) cards named").unwrap());
 
 fn word_number(w: &str) -> Option<u32> {
-    let words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-    words.iter().position(|x| x.eq_ignore_ascii_case(w)).map(|i| i as u32).or_else(|| w.parse().ok())
+    let words = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    ];
+    words
+        .iter()
+        .position(|x| x.eq_ignore_ascii_case(w))
+        .map(|i| i as u32)
+        .or_else(|| w.parse().ok())
 }
 
 pub fn commander_flags(faces: &[Face], keywords: &[String]) -> CommanderFlags {
@@ -96,14 +117,26 @@ pub fn parse_card(v: &Value) -> Option<Card> {
     };
     let keywords = str_list(v, "keywords");
     let commander = commander_flags(&faces, &keywords);
-    let colors = if v.get("colors").is_some() { top_colors } else { faces.iter().fold(Colors::NONE, |a, f| a.union(f.colors)) };
-    let leg = v.get("legalities").and_then(|l| l.get("commander")).and_then(|x| x.as_str()).unwrap_or("not_legal");
+    let colors = if v.get("colors").is_some() {
+        top_colors
+    } else {
+        faces.iter().fold(Colors::NONE, |a, f| a.union(f.colors))
+    };
+    let leg = v
+        .get("legalities")
+        .and_then(|l| l.get("commander"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("not_legal");
     let related = v
         .get("all_parts")
         .and_then(|x| x.as_array())
         .map(|a| {
             a.iter()
-                .map(|p| RelatedPart { name: s(p, "name"), component: s(p, "component"), scryfall_id: s(p, "id") })
+                .map(|p| RelatedPart {
+                    name: s(p, "name"),
+                    component: s(p, "component"),
+                    scryfall_id: s(p, "id"),
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -123,19 +156,30 @@ pub fn parse_card(v: &Value) -> Option<Card> {
             "restricted" => Legality::Restricted,
             _ => Legality::NotLegal,
         },
-        game_changer: v.get("game_changer").and_then(|x| x.as_bool()).unwrap_or(false),
+        game_changer: v
+            .get("game_changer")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false),
         commander,
-        edhrec_rank: v.get("edhrec_rank").and_then(|x| x.as_u64()).map(|x| x as u32),
+        edhrec_rank: v
+            .get("edhrec_rank")
+            .and_then(|x| x.as_u64())
+            .map(|x| x as u32),
         related,
         set: s(v, "set"),
         collector_number: s(v, "collector_number"),
-        is_token: matches!(layout_s.as_str(), "token" | "double_faced_token") || s(v, "set_type") == "token",
+        is_token: matches!(layout_s.as_str(), "token" | "double_faced_token")
+            || s(v, "set_type") == "token",
     })
 }
 
 fn open_lines(path: &Path) -> Result<Box<dyn BufRead>> {
     let f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    let r: Box<dyn Read> = if path.extension().map(|e| e == "gz").unwrap_or(false) { Box::new(flate2::read::GzDecoder::new(f)) } else { Box::new(f) };
+    let r: Box<dyn Read> = if path.extension().map(|e| e == "gz").unwrap_or(false) {
+        Box::new(flate2::read::GzDecoder::new(f))
+    } else {
+        Box::new(f)
+    };
     Ok(Box::new(BufReader::with_capacity(1 << 20, r)))
 }
 
@@ -151,12 +195,20 @@ fn read_objects(path: &Path) -> Result<Vec<Value>> {
     if first == "[" {
         Ok(serde_json::from_str::<Vec<Value>>(&text)?)
     } else {
-        text.lines().filter(|l| !l.trim().is_empty()).map(|l| Ok(serde_json::from_str(l)?)).collect()
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| Ok(serde_json::from_str(l)?))
+            .collect()
     }
 }
 
 /// Build a snapshot from a Scryfall Oracle Cards bulk file and optional rulings file.
-pub fn build_snapshot(oracle_path: &Path, rulings_path: Option<&Path>, source_updated_at: &str, created_at: &str) -> Result<Snapshot> {
+pub fn build_snapshot(
+    oracle_path: &Path,
+    rulings_path: Option<&Path>,
+    source_updated_at: &str,
+    created_at: &str,
+) -> Result<Snapshot> {
     let mut cards = Vec::new();
     let mut tokens = Vec::new();
     for v in read_objects(oracle_path)? {
@@ -179,9 +231,19 @@ pub fn build_snapshot(oracle_path: &Path, rulings_path: Option<&Path>, source_up
     let mut rulings = Vec::new();
     if let Some(rp) = rulings_path {
         for v in read_objects(rp)? {
-            rulings.push(Ruling { oracle_id: s(&v, "oracle_id"), published_at: s(&v, "published_at"), source: s(&v, "source"), comment: s(&v, "comment") });
+            rulings.push(Ruling {
+                oracle_id: s(&v, "oracle_id"),
+                published_at: s(&v, "published_at"),
+                source: s(&v, "source"),
+                comment: s(&v, "comment"),
+            });
         }
-        rulings.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id).then(a.published_at.cmp(&b.published_at)).then(a.comment.cmp(&b.comment)));
+        rulings.sort_by(|a, b| {
+            a.oracle_id
+                .cmp(&b.oracle_id)
+                .then(a.published_at.cmp(&b.published_at))
+                .then(a.comment.cmp(&b.comment))
+        });
     }
     let mut h = Sha256::new();
     h.update(serde_json::to_vec(&cards)?);
@@ -208,7 +270,8 @@ pub fn save_snapshot(snap: &Snapshot, path: &Path) -> Result<()> {
         std::fs::create_dir_all(p)?;
     }
     let f = std::fs::File::create(path)?;
-    let mut w = flate2::write::GzEncoder::new(std::io::BufWriter::new(f), flate2::Compression::default());
+    let mut w =
+        flate2::write::GzEncoder::new(std::io::BufWriter::new(f), flate2::Compression::default());
     serde_json::to_writer(&mut w, snap)?;
     w.finish()?;
     Ok(())
@@ -216,9 +279,15 @@ pub fn save_snapshot(snap: &Snapshot, path: &Path) -> Result<()> {
 
 pub fn load_snapshot(path: &Path) -> Result<Snapshot> {
     let r = open_lines(path)?;
-    let snap: Snapshot = serde_json::from_reader(r).with_context(|| format!("parsing snapshot {}", path.display()))?;
+    let snap: Snapshot = serde_json::from_reader(r)
+        .with_context(|| format!("parsing snapshot {}", path.display()))?;
     if snap.schema_version != SNAPSHOT_SCHEMA_VERSION {
-        anyhow::bail!("snapshot {} has schema version {}, expected {}; run `mtg cards update`", path.display(), snap.schema_version, SNAPSHOT_SCHEMA_VERSION);
+        anyhow::bail!(
+            "snapshot {} has schema version {}, expected {}; run `mtg cards update`",
+            path.display(),
+            snap.schema_version,
+            SNAPSHOT_SCHEMA_VERSION
+        );
     }
     Ok(snap)
 }
@@ -239,11 +308,15 @@ pub mod net {
     }
 
     pub fn agent() -> ureq::Agent {
-        ureq::AgentBuilder::new().try_proxy_from_env(true).timeout(std::time::Duration::from_secs(300)).build()
+        ureq::AgentBuilder::new()
+            .try_proxy_from_env(true)
+            .timeout(std::time::Duration::from_secs(300))
+            .build()
     }
 
     pub fn bulk_index() -> Result<Vec<BulkInfo>> {
-        let v: serde_json::Value = agent().get("https://api.scryfall.com/bulk-data")
+        let v: serde_json::Value = agent()
+            .get("https://api.scryfall.com/bulk-data")
             .set("User-Agent", USER_AGENT)
             .set("Accept", "application/json")
             .call()
@@ -251,15 +324,28 @@ pub mod net {
             .into_json()?;
         let mut out = vec![];
         for x in v["data"].as_array().cloned().unwrap_or_default() {
-            let url = x.get("jsonl_download_uri").or(x.get("download_uri")).and_then(|u| u.as_str()).unwrap_or("").to_string();
-            out.push(BulkInfo { kind: x["type"].as_str().unwrap_or("").into(), updated_at: x["updated_at"].as_str().unwrap_or("").into(), url });
+            let url = x
+                .get("jsonl_download_uri")
+                .or(x.get("download_uri"))
+                .and_then(|u| u.as_str())
+                .unwrap_or("")
+                .to_string();
+            out.push(BulkInfo {
+                kind: x["type"].as_str().unwrap_or("").into(),
+                updated_at: x["updated_at"].as_str().unwrap_or("").into(),
+                url,
+            });
         }
         Ok(out)
     }
 
     pub fn download(url: &str, dest: &Path) -> Result<PathBuf> {
         std::fs::create_dir_all(dest.parent().unwrap())?;
-        let resp = agent().get(url).set("User-Agent", USER_AGENT).call().with_context(|| format!("downloading {url}"))?;
+        let resp = agent()
+            .get(url)
+            .set("User-Agent", USER_AGENT)
+            .call()
+            .with_context(|| format!("downloading {url}"))?;
         let tmp = dest.with_extension("part");
         let mut f = std::fs::File::create(&tmp)?;
         std::io::copy(&mut resp.into_reader(), &mut f)?;

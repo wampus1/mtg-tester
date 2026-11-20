@@ -43,11 +43,16 @@ pub struct RngStreams {
 
 impl RngStreams {
     pub fn new(master: u64) -> Self {
-        RngStreams { master, streams: BTreeMap::new() }
+        RngStreams {
+            master,
+            streams: BTreeMap::new(),
+        }
     }
     pub fn stream(&mut self, name: &str) -> &mut ChaCha8Rng {
         let m = self.master;
-        self.streams.entry(name.to_string()).or_insert_with(|| stream_rng(m, name))
+        self.streams
+            .entry(name.to_string())
+            .or_insert_with(|| stream_rng(m, name))
     }
     pub fn shuffle<T>(&mut self, name: &str, v: &mut [T]) {
         let r = self.stream(name);

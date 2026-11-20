@@ -51,20 +51,49 @@ pub struct PlanProfile {
     pub evidence: Vec<String>,
     #[serde(default)]
     pub user_edited: bool,
+    /// Use the tag brain (secondary tag-based play intelligence).
+    #[serde(default = "yes")]
+    pub tag_brain: bool,
+    /// How strongly the tag brain adjusts decisions on cards the pilot understands (0-1).
+    #[serde(default = "assist")]
+    pub tag_brain_assist: f64,
+}
+
+fn yes() -> bool {
+    true
+}
+fn assist() -> f64 {
+    0.3
 }
 
 fn has(d: &CardDef, t: &str) -> bool {
     d.tags.iter().any(|x| x == t)
 }
 
-pub fn generate(deck_id: &str, deck_name: &str, defs: &[CardDef], commanders: &[DefIdx], library: &[DefIdx]) -> PlanProfile {
+pub fn generate(
+    deck_id: &str,
+    deck_name: &str,
+    defs: &[CardDef],
+    commanders: &[DefIdx],
+    library: &[DefIdx],
+) -> PlanProfile {
     let all: Vec<&CardDef> = library.iter().map(|&i| &defs[i as usize]).collect();
     let cmd: Vec<&CardDef> = commanders.iter().map(|&i| &defs[i as usize]).collect();
     let n = all.len().max(1) as f64;
     let count = |t: &str| all.iter().filter(|d| has(d, t)).count() as f64;
-    let lands = all.iter().filter(|d| d.front().type_line.has(mtg_cards::CardType::Land)).count() as u32;
-    let nonland: Vec<&&CardDef> = all.iter().filter(|d| !d.front().type_line.has(mtg_cards::CardType::Land)).collect();
-    let avg_mv = nonland.iter().map(|d| d.front().mana_cost.mana_value() as f64).sum::<f64>() / nonland.len().max(1) as f64;
+    let lands = all
+        .iter()
+        .filter(|d| d.front().type_line.has(mtg_cards::CardType::Land))
+        .count() as u32;
+    let nonland: Vec<&&CardDef> = all
+        .iter()
+        .filter(|d| !d.front().type_line.has(mtg_cards::CardType::Land))
+        .collect();
+    let avg_mv = nonland
+        .iter()
+        .map(|d| d.front().mana_cost.mana_value() as f64)
+        .sum::<f64>()
+        / nonland.len().max(1) as f64;
     let mut pips: BTreeMap<String, u32> = BTreeMap::new();
     let mut sources: BTreeMap<String, u32> = BTreeMap::new();
     for d in all.iter().chain(cmd.iter()) {
@@ -101,26 +130,51 @@ pub fn generate(deck_id: &str, deck_name: &str, defs: &[CardDef], commanders: &[
     let artifacts = count("artifact") / n;
     let creatures = count("creature") / n;
     let tokens = count("token_maker") / n;
-    let spells = nonland.iter().filter(|d| d.front().type_line.has(mtg_cards::CardType::Instant) || d.front().type_line.has(mtg_cards::CardType::Sorcery)).count() as f64 / n;
+    let spells = nonland
+        .iter()
+        .filter(|d| {
+            d.front().type_line.has(mtg_cards::CardType::Instant)
+                || d.front().type_line.has(mtg_cards::CardType::Sorcery)
+        })
+        .count() as f64
+        / n;
     let interaction = (count("removal") + count("counterspell") + count("sweeper")) / n;
     let stax = count("stax") / n;
     let reanimate = count("reanimation") / n;
-    let equipment = all.iter().filter(|d| d.front().type_line.has_sub("Equipment") || d.front().type_line.has_sub("Aura")).count() as f64 / n;
+    let equipment = all
+        .iter()
+        .filter(|d| d.front().type_line.has_sub("Equipment") || d.front().type_line.has_sub("Aura"))
+        .count() as f64
+        / n;
     let mut arch = vec![
         ("artifacts".to_string(), (artifacts / 0.35).min(1.0)),
         ("tokens".to_string(), (tokens / 0.12).min(1.0)),
         ("spellslinger".to_string(), (spells / 0.35).min(1.0)),
         ("control".to_string(), (interaction / 0.2).min(1.0)),
-        ("aggro/midrange creatures".to_string(), (creatures / 0.4).min(1.0)),
+        (
+            "aggro/midrange creatures".to_string(),
+            (creatures / 0.4).min(1.0),
+        ),
         ("stax".to_string(), (stax / 0.1).min(1.0)),
         ("reanimator".to_string(), (reanimate / 0.06).min(1.0)),
         ("voltron".to_string(), (equipment / 0.12).min(1.0)),
     ];
     arch.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then(a.0.cmp(&b.0)));
     arch.truncate(3);
-    let commander_role = if cmd.iter().any(|c| c.front().power.unwrap_or(0) >= 5 || c.front().keywords.has(Keyword::DoubleStrike)) && equipment > 0.06 {
+    let commander_role = if cmd
+        .iter()
+        .any(|c| c.front().power.unwrap_or(0) >= 5 || c.front().keywords.has(Keyword::DoubleStrike))
+        && equipment > 0.06
+    {
         "voltron threat"
-    } else if cmd.iter().any(|c| !c.front().triggers.is_empty() || !c.front().cost_reductions.is_empty() || c.front().mana_abilities.iter().any(|m| m.tap_others.is_some())) {
+    } else if cmd.iter().any(|c| {
+        !c.front().triggers.is_empty()
+            || !c.front().cost_reductions.is_empty()
+            || c.front()
+                .mana_abilities
+                .iter()
+                .any(|m| m.tap_others.is_some())
+    }) {
         "engine"
     } else if cmd.iter().any(|c| has(c, "win_con_candidate")) {
         "win condition"
@@ -130,7 +184,14 @@ pub fn generate(deck_id: &str, deck_name: &str, defs: &[CardDef], commanders: &[
     let key_engines: Vec<String> = all
         .iter()
         .chain(cmd.iter())
-        .filter(|d| has(d, "cost_reducer") || (!d.front().triggers.is_empty() && (has(d, "token_maker") || has(d, "draw"))) || d.front().mana_abilities.iter().any(|m| m.tap_others.is_some()))
+        .filter(|d| {
+            has(d, "cost_reducer")
+                || (!d.front().triggers.is_empty() && (has(d, "token_maker") || has(d, "draw")))
+                || d.front()
+                    .mana_abilities
+                    .iter()
+                    .any(|m| m.tap_others.is_some())
+        })
         .map(|d| d.name.clone())
         .collect();
     let mut win_conditions = vec!["combat damage".to_string()];
@@ -138,7 +199,12 @@ pub fn generate(deck_id: &str, deck_name: &str, defs: &[CardDef], commanders: &[
         win_conditions.push("commander damage".into());
     }
     if count("win_con_candidate") > 0.0 {
-        let names: Vec<String> = all.iter().filter(|d| has(d, "win_con_candidate")).map(|d| d.name.clone()).take(6).collect();
+        let names: Vec<String> = all
+            .iter()
+            .filter(|d| has(d, "win_con_candidate"))
+            .map(|d| d.name.clone())
+            .take(6)
+            .collect();
         win_conditions.push(format!("candidates: {}", names.join(", ")));
     }
     let mut priorities = BTreeMap::new();
@@ -160,9 +226,22 @@ pub fn generate(deck_id: &str, deck_name: &str, defs: &[CardDef], commanders: &[
             priorities.insert(d.name.clone(), p);
         }
     }
-    let hold_up: Vec<String> = all.iter().filter(|d| has(d, "counterspell") || (has(d, "protection") && d.front().type_line.has(mtg_cards::CardType::Instant))).map(|d| d.name.clone()).collect();
+    let hold_up: Vec<String> = all
+        .iter()
+        .filter(|d| {
+            has(d, "counterspell")
+                || (has(d, "protection") && d.front().type_line.has(mtg_cards::CardType::Instant))
+        })
+        .map(|d| d.name.clone())
+        .collect();
     let ramp = (count("ramp") + count("land_ramp")) as u32;
-    let (min_lands, max_lands) = if lands >= 38 { (3, 5) } else if lands <= 31 { (2, 4) } else { (2, 5) };
+    let (min_lands, max_lands) = if lands >= 38 {
+        (3, 5)
+    } else if lands <= 31 {
+        (2, 4)
+    } else {
+        (2, 5)
+    };
     let evidence = vec![
         format!("{lands} lands, {ramp} ramp pieces, average nonland mana value {avg_mv:.2}"),
         format!("tag densities: artifacts {:.0}%, creatures {:.0}%, token makers {:.0}%, instants/sorceries {:.0}%, interaction {:.0}%", artifacts * 100.0, creatures * 100.0, tokens * 100.0, spells * 100.0, interaction * 100.0),
@@ -179,11 +258,25 @@ pub fn generate(deck_id: &str, deck_name: &str, defs: &[CardDef], commanders: &[
         commander_role: commander_role.into(),
         key_engines,
         win_conditions,
-        mana: ManaSummary { lands, ramp_pieces: ramp, average_mv_nonland: (avg_mv * 100.0).round() / 100.0, pips, sources },
-        mulligan: MulliganRules { min_lands, max_lands, keep_any_after: 2, need_play_by_mv: 3, must_have_any_of: vec![] },
+        mana: ManaSummary {
+            lands,
+            ramp_pieces: ramp,
+            average_mv_nonland: (avg_mv * 100.0).round() / 100.0,
+            pips,
+            sources,
+        },
+        mulligan: MulliganRules {
+            min_lands,
+            max_lands,
+            keep_any_after: 2,
+            need_play_by_mv: 3,
+            must_have_any_of: vec![],
+        },
         card_priorities: priorities,
         hold_up,
         evidence,
         user_edited: false,
+        tag_brain: true,
+        tag_brain_assist: 0.3,
     }
 }

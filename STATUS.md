@@ -72,6 +72,25 @@ scenario can value it yet), never cuts or adds stubbed cards, mana base locked b
 Game Changers only at bracket 4+. Not done: budget constraint (no price data), mana base
 optimizer, genetic or beam search.
 
+**Tag brain (secondary play intelligence, ADR-013).** Every card gets play tags from its role
+tags, its script, Forge's AI hints and the text of lines the engine cannot execute. A knowledge
+base of 100 hand-written situational rules (`data/play-knowledge.json`, generated from
+`data/gen_play_knowledge.py`) and rules learned from counterfactual rollouts (`mtg learn`,
+292 rules from 40 decks, stored in `$MTG_TESTER_DATA/learned-tag-weights.json`) score each
+candidate play from those tags and the game state. The pilot leads with this score for cards it
+does not understand (tier C/X) and uses it as a light nudge (plan `tag_brain_assist`, default
+0.3) for scripted cards. Every pilot reason names the rules that fired. The knowledge base
+fingerprint is part of the pilot version in each manifest. `mtg bench`: 9 benchmark positions,
+9/9 with the tag brain, 8/9 without. Measured on 5 decks (600 paired games each): kill turn
+changes of -0.04 to +0.14 turns; noise on 3 decks, slightly slower on Krenko (+0.06) and
+Talrand (+0.14). The cause: the brain gets stub cards cast at sensible times, but the engine
+cannot execute stub effects, so goldfish runs cannot reward those plays.
+
+**Web UI.** `mtg serve` (local only, default 127.0.0.1:8080): runs list, rendered reports
+with sortable tables, a replay viewer (turn list, events with the pilot's reasons, board panel,
+search, j/k/n/p keys, markdown export, state-hash verification), and deck import with a
+line-by-line resolution table, validation, fidelity report and a run form.
+
 **Phases 6 and 8 not started** (search-based pilot and combo layer; differential testing against
 Forge, plugin SDK, packaging).
 
@@ -89,13 +108,14 @@ fuzz with Forge scripts: 1,500 games, 1.56 million actions, 0 invariant violatio
   most disrupted games for slow decks; tune the presets before reading resilience numbers.
 - Pods: every seat uses the same heuristic pilot, which does not hold up interaction or play
   politics. Reference decks are template lists, not tuned decks.
-- Not implemented: replacement-effect framework, layers 1-5, kicker/flashback/other alternative
-  costs, planeswalker loyalty abilities, mana abilities with mana costs (filter lands),
-  opponent interaction, protection, ward, regeneration, sagas/classes, transform.
+- Not implemented: replacement-effect framework, layers 1-5, kicker, protection, ward,
+  regeneration, sagas/classes, transform. (Flashback, overload, alternative costs, loyalty
+  abilities, filter-land mana and opponent counterspells/blocks are implemented.)
 - Approximations: "you may" effects are always taken; "any color" mana from spells uses the
   first commander color; scry keeps the original order of cards left on top; conditional
   enters-tapped lands always enter tapped; pain-land damage is modeled as life payment.
-- The pilot is a greedy heuristic (no search). No pilot benchmark suite yet.
+- The pilot is a greedy heuristic (no search). The benchmark suite has 9 positions only.
+- The tag brain chooses when to play a stub card, but cannot execute its effect.
 - Moxfield URL import is implemented but untested against the live site.
 - Battlefield safety cap: 1,000 permanents (token explosions end the game as a reported draw).
 
@@ -103,10 +123,10 @@ fuzz with Forge scripts: 1,500 games, 1.56 million actions, 0 invariant violatio
 1. Coverage: extend the Forge translator for the biggest gaps (conditional statics, counters-based
    properties, mana abilities with mana costs, modal triggers, planeswalker abilities,
    kicker/flashback), and add generated scenario tests from rulings.
-2. Opponents that act with priority and block, so interaction cards can be valued (this also
-   lets the optimizer consider cutting them).
+2. Optional tag-approximated effects for stub cards (opt-in, reported as tier C*), so the tag
+   brain's choices for stubs have a measurable effect.
 3. Phase 6: search-based pilot with determinization; combo and loop handling.
-4. Web UI and replay viewer; differential testing against Forge.
+4. Differential testing against Forge; more benchmark positions.
 
 ## Blocked / needs owner
 - Nothing blocked.

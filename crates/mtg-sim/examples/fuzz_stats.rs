@@ -10,12 +10,24 @@ use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 fn main() {
-    let path = std::env::args().nth(1).unwrap_or_else(|| "fixtures/cards-mini.json.gz".into());
-    let games: u64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(2000);
+    let path = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "fixtures/cards-mini.json.gz".into());
+    let games: u64 = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2000);
     let db = CardDb::from_snapshot(scryfall::load_snapshot(std::path::Path::new(&path)).unwrap());
     mtg_sim::scripts::install_subtypes(&db);
-    let forge = if std::env::var("FORGE").is_ok() { mtg_sim::scripts::default_forge() } else { None };
-    eprintln!("script set: {}", mtg_sim::scripts::script_set_id(forge.as_deref()));
+    let forge = if std::env::var("FORGE").is_ok() {
+        mtg_sim::scripts::default_forge()
+    } else {
+        None
+    };
+    eprintln!(
+        "script set: {}",
+        mtg_sim::scripts::script_set_id(forge.as_deref())
+    );
     let t0 = std::time::Instant::now();
     let recs: Vec<_> = (0..games)
         .into_par_iter()
@@ -28,15 +40,40 @@ fn main() {
             for i in 0..n_active {
                 let d = random_deck(&db, &mut rng);
                 let l = load_deck(&db, &d, &mut table, UnsupportedPolicy::Stub).unwrap();
-                setups.push(PlayerSetup { name: format!("P{i}"), kind: PlayerKind::Active, commanders: l.commanders, library: l.library });
+                setups.push(PlayerSetup {
+                    name: format!("P{i}"),
+                    kind: PlayerKind::Active,
+                    commanders: l.commanders,
+                    library: l.library,
+                });
             }
             for i in 0..n_dummy {
-                setups.push(PlayerSetup { name: format!("D{i}"), kind: PlayerKind::Dummy, commanders: vec![], library: vec![] });
+                setups.push(PlayerSetup {
+                    name: format!("D{i}"),
+                    kind: PlayerKind::Dummy,
+                    commanders: vec![],
+                    library: vec![],
+                });
             }
             let n = setups.len();
-            let config = GameConfig { seed, max_turns: 40, randomize_seats: true, ..Default::default() };
-            let mut pilots: Vec<Box<dyn Pilot>> = (0..n).map(|i| Box::new(RandomPilot::new(seed * 7 + i as u64)) as Box<dyn Pilot>).collect();
-            play(config, table.freeze(), setups, &mut pilots, &RunOptions { check_invariants: std::env::var("CHECK").map(|v| v != "0").unwrap_or(true) })
+            let config = GameConfig {
+                seed,
+                max_turns: 40,
+                randomize_seats: true,
+                ..Default::default()
+            };
+            let mut pilots: Vec<Box<dyn Pilot>> = (0..n)
+                .map(|i| Box::new(RandomPilot::new(seed * 7 + i as u64)) as Box<dyn Pilot>)
+                .collect();
+            play(
+                config,
+                table.freeze(),
+                setups,
+                &mut pilots,
+                &RunOptions {
+                    check_invariants: std::env::var("CHECK").map(|v| v != "0").unwrap_or(true),
+                },
+            )
         })
         .collect();
     let dt = t0.elapsed();
@@ -49,16 +86,43 @@ fn main() {
         actions += r.actions;
         violations += r.invariant_violations.len();
         if matches!(&r.result.outcome, GameOutcome::Draw { reason } if reason.contains("cap")) {
-            let tail: Vec<String> = r.action_log.iter().rev().take(6).map(|(p, a)| format!("{p}:{a:?}")).collect();
-            let acts: Vec<String> = r.events.iter().rev().filter_map(|e| if let EventKind::AbilityActivated { name, ability, .. } = &e.kind { Some(format!("{name}: {ability}")) } else { None }).take(3).collect();
-            eprintln!("cap seed {}: last actions {:?}; last abilities {:?}", r.seed, tail, acts);
+            let tail: Vec<String> = r
+                .action_log
+                .iter()
+                .rev()
+                .take(6)
+                .map(|(p, a)| format!("{p}:{a:?}"))
+                .collect();
+            let acts: Vec<String> = r
+                .events
+                .iter()
+                .rev()
+                .filter_map(|e| {
+                    if let EventKind::AbilityActivated { name, ability, .. } = &e.kind {
+                        Some(format!("{name}: {ability}"))
+                    } else {
+                        None
+                    }
+                })
+                .take(3)
+                .collect();
+            eprintln!(
+                "cap seed {}: last actions {:?}; last abilities {:?}",
+                r.seed, tail, acts
+            );
         }
         if !r.invariant_violations.is_empty() {
-            eprintln!("seed {}: {:?}", r.seed, &r.invariant_violations[..r.invariant_violations.len().min(3)]);
+            eprintln!(
+                "seed {}: {:?}",
+                r.seed,
+                &r.invariant_violations[..r.invariant_violations.len().min(3)]
+            );
         }
         let k = match &r.result.outcome {
             GameOutcome::Win { .. } => "win".to_string(),
-            GameOutcome::Draw { reason } => format!("draw: {}", reason.split(" (").next().unwrap_or("")),
+            GameOutcome::Draw { reason } => {
+                format!("draw: {}", reason.split(" (").next().unwrap_or(""))
+            }
         };
         *outcomes.entry(k).or_default() += 1;
         for e in &r.events {
@@ -74,7 +138,9 @@ fn main() {
                 EventKind::Mulligan { .. } => "mulligan",
                 EventKind::Discard { .. } => "discard",
                 EventKind::PlayerLost { reason, .. } => {
-                    *loss_reasons.entry(reason.split(" from").next().unwrap_or("").to_string()).or_default() += 1;
+                    *loss_reasons
+                        .entry(reason.split(" from").next().unwrap_or("").to_string())
+                        .or_default() += 1;
                     "player_lost"
                 }
                 _ => continue,

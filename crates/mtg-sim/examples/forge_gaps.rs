@@ -9,13 +9,23 @@ fn main() {
     let idx = mtg_sim::scripts::ForgeIndex::load(std::path::Path::new(&a[2])).unwrap();
     let show = a.get(3).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
     let mut reasons: BTreeMap<String, (usize, f64, usize, Vec<String>)> = BTreeMap::new();
-    for c in db.cards().iter().filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal) {
-        let Some(t) = idx.cards.get(&c.faces[0].name) else { continue };
+    for c in db
+        .cards()
+        .iter()
+        .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal)
+    {
+        let Some(t) = idx.cards.get(&c.faces[0].name) else {
+            continue;
+        };
         if mtg_engine::forge::translate(c, t).is_none() {
             continue;
         }
-        let rs: Vec<(usize, usize, String)> = mtg_engine::forge::LINE_REASONS.with(|r| r.borrow().clone());
-        let w = c.edhrec_rank.map(|r| 1.0 / (r as f64 + 50.0)).unwrap_or(0.0);
+        let rs: Vec<(usize, usize, String)> =
+            mtg_engine::forge::LINE_REASONS.with(|r| r.borrow().clone());
+        let w = c
+            .edhrec_rank
+            .map(|r| 1.0 / (r as f64 + 50.0))
+            .unwrap_or(0.0);
         let fc = mtg_engine::forge::parse_script(t);
         let mut distinct: Vec<String> = rs.iter().map(|x| x.2.clone()).collect();
         distinct.sort();
@@ -25,7 +35,12 @@ fn main() {
             e.0 += 1;
             e.1 += w;
             if e.3.len() < show && w > 0.001 {
-                let raw = fc.faces.get(*fi).and_then(|f| f.lines.get(*li)).map(|l| l.1.chars().take(180).collect::<String>()).unwrap_or_default();
+                let raw = fc
+                    .faces
+                    .get(*fi)
+                    .and_then(|f| f.lines.get(*li))
+                    .map(|l| l.1.chars().take(180).collect::<String>())
+                    .unwrap_or_default();
                 e.3.push(format!("{}: {raw}", c.name));
             }
         }

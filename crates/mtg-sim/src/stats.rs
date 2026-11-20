@@ -31,7 +31,15 @@ pub fn wilson(k: usize, n: usize) -> (f64, f64, f64) {
 
 pub fn proportion(metric: &str, k: usize, n: usize, definition: &str) -> MetricResult {
     let (p, lo, hi) = wilson(k, n);
-    MetricResult { metric: metric.into(), value: p, ci_low: lo, ci_high: hi, n, definition: definition.into(), caveats: small_sample(n) }
+    MetricResult {
+        metric: metric.into(),
+        value: p,
+        ci_low: lo,
+        ci_high: hi,
+        n,
+        definition: definition.into(),
+        caveats: small_sample(n),
+    }
 }
 
 fn small_sample(n: usize) -> Vec<String> {
@@ -74,7 +82,9 @@ pub fn bootstrap(xs: &[f64], stat: fn(&[f64]) -> f64, seed: u64, reps: usize) ->
     let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
     let mut stats: Vec<f64> = (0..reps)
         .map(|_| {
-            let s: Vec<f64> = (0..xs.len()).map(|_| xs[rng.gen_range(0..xs.len())]).collect();
+            let s: Vec<f64> = (0..xs.len())
+                .map(|_| xs[rng.gen_range(0..xs.len())])
+                .collect();
             stat(&s)
         })
         .collect();
@@ -91,12 +101,28 @@ pub fn mean_ci(metric: &str, xs: &[f64], definition: &str) -> MetricResult {
     } else {
         (f64::NAN, f64::NAN)
     };
-    MetricResult { metric: metric.into(), value: m, ci_low: lo, ci_high: hi, n: xs.len(), definition: definition.into(), caveats: small_sample(xs.len()) }
+    MetricResult {
+        metric: metric.into(),
+        value: m,
+        ci_low: lo,
+        ci_high: hi,
+        n: xs.len(),
+        definition: definition.into(),
+        caveats: small_sample(xs.len()),
+    }
 }
 
 pub fn median_ci(metric: &str, xs: &[f64], definition: &str, seed: u64) -> MetricResult {
     let (lo, hi) = bootstrap(xs, median, seed, 1000);
-    MetricResult { metric: metric.into(), value: median(xs), ci_low: lo, ci_high: hi, n: xs.len(), definition: definition.into(), caveats: small_sample(xs.len()) }
+    MetricResult {
+        metric: metric.into(),
+        value: median(xs),
+        ci_low: lo,
+        ci_high: hi,
+        n: xs.len(),
+        definition: definition.into(),
+        caveats: small_sample(xs.len()),
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! `mtg` command-line interface.
 mod commands;
 mod run;
+mod serve;
 
 fn main() {
     if let Err(e) = commands::run() {

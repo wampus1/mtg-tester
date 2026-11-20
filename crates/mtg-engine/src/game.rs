@@ -20,8 +20,20 @@ impl GameState {
             objects: BTreeMap::new(),
             next_id: 1,
             next_timestamp: 1,
-            zones: Zones { library: vec![vec![]; n], hand: vec![vec![]; n], graveyard: vec![vec![]; n], ..Default::default() },
-            turn: TurnState { number: 0, active: 0, step: Step::Untap, priority: 0, passes: 0, actions_this_turn: 0 },
+            zones: Zones {
+                library: vec![vec![]; n],
+                hand: vec![vec![]; n],
+                graveyard: vec![vec![]; n],
+                ..Default::default()
+            },
+            turn: TurnState {
+                number: 0,
+                active: 0,
+                step: Step::Untap,
+                priority: 0,
+                passes: 0,
+                actions_this_turn: 0,
+            },
             combat: None,
             pending: Pending::None,
             flow: Flow::Mulligans,
@@ -50,7 +62,9 @@ impl GameState {
         }
         for (i, s) in setups.iter().enumerate() {
             let p = i as PlayerId;
-            let identity = s.commanders.iter().fold(mtg_cards::Colors::NONE, |a, &d| a.union(st.defs[d as usize].color_identity));
+            let identity = s.commanders.iter().fold(mtg_cards::Colors::NONE, |a, &d| {
+                a.union(st.defs[d as usize].color_identity)
+            });
             st.players.push(Player {
                 id: p,
                 name: s.name.clone(),
@@ -87,7 +101,10 @@ impl GameState {
             }
         }
         let seats = st.seats.clone();
-        st.emit(EventKind::GameStart { seed: st.config.seed, seats: seats.clone() });
+        st.emit(EventKind::GameStart {
+            seed: st.config.seed,
+            seats: seats.clone(),
+        });
         for &p in &seats {
             if st.player(p).kind == PlayerKind::Active {
                 st.shuffle_library(p);
@@ -101,7 +118,10 @@ impl GameState {
     }
 
     fn first_active_seat(&self) -> Option<PlayerId> {
-        self.seats.iter().copied().find(|&p| self.player(p).kind == PlayerKind::Active)
+        self.seats
+            .iter()
+            .copied()
+            .find(|&p| self.player(p).kind == PlayerKind::Active)
     }
 
     pub(crate) fn create_object(&mut self, def: DefIdx, owner: PlayerId, zone: Zone) -> ObjectId {
@@ -154,8 +174,20 @@ impl GameState {
 
     pub(crate) fn emit(&mut self, kind: EventKind) {
         self.event_seq += 1;
-        if self.config.record_events || matches!(kind, EventKind::GameOver { .. } | EventKind::CapHit { .. } | EventKind::PlayerLost { .. }) {
-            self.events.push(Event { seq: self.event_seq, turn: self.turn.number, step: self.turn.step, kind });
+        if self.config.record_events
+            || matches!(
+                kind,
+                EventKind::GameOver { .. }
+                    | EventKind::CapHit { .. }
+                    | EventKind::PlayerLost { .. }
+            )
+        {
+            self.events.push(Event {
+                seq: self.event_seq,
+                turn: self.turn.number,
+                step: self.turn.step,
+                kind,
+            });
         }
     }
 
@@ -164,7 +196,9 @@ impl GameState {
     /// Remove a permanent on behalf of a scripted opponent model (destroy or exile). Indestructible
     /// permanents survive destroy. Returns true if it left the battlefield.
     pub fn external_remove(&mut self, actor: PlayerId, id: ObjectId, exile: bool) -> bool {
-        let Some(o) = self.try_obj(id) else { return false };
+        let Some(o) = self.try_obj(id) else {
+            return false;
+        };
         if o.zone != Zone::Battlefield {
             return false;
         }
@@ -173,19 +207,41 @@ impl GameState {
         }
         let owner = o.owner;
         let name = self.name(id);
-        self.emit(EventKind::External { actor, action: if exile { "exile".into() } else { "destroy".into() }, target: name });
-        self.move_to(id, if exile { Zone::Exile } else { Zone::Graveyard(owner) }, false);
+        self.emit(EventKind::External {
+            actor,
+            action: if exile {
+                "exile".into()
+            } else {
+                "destroy".into()
+            },
+            target: name,
+        });
+        self.move_to(
+            id,
+            if exile {
+                Zone::Exile
+            } else {
+                Zone::Graveyard(owner)
+            },
+            false,
+        );
         true
     }
 
     /// Counter a spell on the stack on behalf of a scripted opponent model.
     pub fn external_counter(&mut self, actor: PlayerId, spell: ObjectId) -> bool {
-        let Some(o) = self.try_obj(spell) else { return false };
+        let Some(o) = self.try_obj(spell) else {
+            return false;
+        };
         if o.zone != Zone::Stack {
             return false;
         }
         let name = self.name(spell);
-        self.emit(EventKind::External { actor, action: "counter".into(), target: name });
+        self.emit(EventKind::External {
+            actor,
+            action: "counter".into(),
+            target: name,
+        });
         let z = self.spell_exit_zone(spell);
         self.move_to(spell, z, false);
         true
@@ -194,18 +250,34 @@ impl GameState {
     /// A scripted opponent chump-blocks an attacker: it deals no combat damage this combat
     /// (modeled by removing it from combat; the blocker itself is abstract).
     pub fn external_chump(&mut self, actor: PlayerId, attacker: ObjectId) -> bool {
-        let Some(c) = self.combat.as_mut() else { return false };
-        let Some(pos) = c.attackers.iter().position(|a| a.id == attacker && !a.blocked) else { return false };
+        let Some(c) = self.combat.as_mut() else {
+            return false;
+        };
+        let Some(pos) = c
+            .attackers
+            .iter()
+            .position(|a| a.id == attacker && !a.blocked)
+        else {
+            return false;
+        };
         c.attackers.remove(pos);
         let name = self.name(attacker);
-        self.emit(EventKind::External { actor, action: "chump block".into(), target: name });
+        self.emit(EventKind::External {
+            actor,
+            action: "chump block".into(),
+            target: name,
+        });
         true
     }
 
     /// Life loss caused by a scripted opponent model (its creatures' attacks, drain, etc.).
     pub fn external_life_loss(&mut self, actor: PlayerId, player: PlayerId, n: i32) {
         let name = self.player(player).name.clone();
-        self.emit(EventKind::External { actor, action: format!("deal {n}"), target: name });
+        self.emit(EventKind::External {
+            actor,
+            action: format!("deal {n}"),
+            target: name,
+        });
         self.change_life(player, -n, "opponent pressure");
     }
 
@@ -254,7 +326,11 @@ impl GameState {
             self.on_draw(p);
             if self.config.record_events {
                 let name = self.name(new);
-                self.emit(EventKind::Draw { player: p, card: new, name });
+                self.emit(EventKind::Draw {
+                    player: p,
+                    card: new,
+                    name,
+                });
             }
         }
     }
@@ -282,14 +358,22 @@ impl GameState {
         }
         // Remove from the old zone.
         if from == Zone::Stack {
-            self.zones.stack.retain(|s| !matches!(s, StackItem::Spell(x) if *x == id));
+            self.zones
+                .stack
+                .retain(|s| !matches!(s, StackItem::Spell(x) if *x == id));
         } else if let Some(list) = self.zone_list(from) {
             list.retain(|&x| x != id);
         }
         let mut attached_lki: Vec<ObjectId> = vec![];
         if from == Zone::Battlefield {
             // Things attached to it become unattached; it stops being attached.
-            let attached: Vec<ObjectId> = self.zones.battlefield.iter().copied().filter(|&x| self.obj(x).attached_to == Some(id)).collect();
+            let attached: Vec<ObjectId> = self
+                .zones
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|&x| self.obj(x).attached_to == Some(id))
+                .collect();
             attached_lki = attached.clone();
             for a in attached {
                 self.obj_mut(a).attached_to = None;
@@ -311,7 +395,11 @@ impl GameState {
             let o = self.obj_mut(new);
             o.commander = old.commander;
             o.is_token = old.is_token;
-            o.controller = if to == Zone::Stack || to == Zone::Battlefield { old.controller } else { old.owner };
+            o.controller = if to == Zone::Stack || to == Zone::Battlefield {
+                old.controller
+            } else {
+                old.owner
+            };
         }
         match to {
             Zone::Stack => self.zones.stack.push(StackItem::Spell(new)),
@@ -326,7 +414,13 @@ impl GameState {
         }
         if self.config.record_events {
             let name = self.defs[old.def as usize].name.clone();
-            self.emit(EventKind::ZoneChange { old: id, new, name, from, to });
+            self.emit(EventKind::ZoneChange {
+                old: id,
+                new,
+                name,
+                from,
+                to,
+            });
         }
         if from == Zone::Battlefield && matches!(to, Zone::Graveyard(_)) {
             self.on_dies(&old, new, &attached_lki);
@@ -342,7 +436,12 @@ impl GameState {
         pl.life += delta;
         pl.life_ledger += delta;
         let life = pl.life;
-        self.emit(EventKind::LifeChange { player: p, delta, life, reason: reason.into() });
+        self.emit(EventKind::LifeChange {
+            player: p,
+            delta,
+            life,
+            reason: reason.into(),
+        });
     }
 
     pub(crate) fn lose(&mut self, p: PlayerId, reason: &str) {
@@ -352,9 +451,17 @@ impl GameState {
         let pl = self.player_mut(p);
         pl.lost = true;
         pl.loss_reason = Some(reason.to_string());
-        self.emit(EventKind::PlayerLost { player: p, reason: reason.into() });
+        self.emit(EventKind::PlayerLost {
+            player: p,
+            reason: reason.into(),
+        });
         // Rule 800.4a: everything the player owns leaves the game.
-        let owned: Vec<ObjectId> = self.objects.values().filter(|o| o.owner == p && o.zone != Zone::Removed).map(|o| o.id).collect();
+        let owned: Vec<ObjectId> = self
+            .objects
+            .values()
+            .filter(|o| o.owner == p && o.zone != Zone::Removed)
+            .map(|o| o.id)
+            .collect();
         let record = self.config.record_events;
         self.config.record_events = false;
         for id in owned {
@@ -362,7 +469,9 @@ impl GameState {
                 self.move_to(id, Zone::Removed, false);
             }
         }
-        self.zones.stack.retain(|s| !matches!(s, StackItem::Ability(a) if a.controller == p));
+        self.zones
+            .stack
+            .retain(|s| !matches!(s, StackItem::Ability(a) if a.controller == p));
         self.config.record_events = record;
         if self.turn.active == p && self.result.is_none() {
             // The eliminated player's turn ends immediately (simplification of rule 800.4b).
@@ -377,10 +486,21 @@ impl GameState {
         if self.result.is_some() {
             return;
         }
-        let alive: Vec<PlayerId> = self.seats.iter().copied().filter(|&p| self.alive(p)).collect();
-        let active_alive: Vec<PlayerId> = alive.iter().copied().filter(|&p| self.player(p).kind == PlayerKind::Active).collect();
+        let alive: Vec<PlayerId> = self
+            .seats
+            .iter()
+            .copied()
+            .filter(|&p| self.alive(p))
+            .collect();
+        let active_alive: Vec<PlayerId> = alive
+            .iter()
+            .copied()
+            .filter(|&p| self.player(p).kind == PlayerKind::Active)
+            .collect();
         let outcome = if alive.is_empty() {
-            Some(GameOutcome::Draw { reason: "all players lost simultaneously".into() })
+            Some(GameOutcome::Draw {
+                reason: "all players lost simultaneously".into(),
+            })
         } else if alive.len() == 1 {
             Some(GameOutcome::Win { player: alive[0] })
         } else if active_alive.is_empty() {
@@ -403,19 +523,38 @@ impl GameState {
             GameOutcome::Draw { reason } => format!("draw: {reason}"),
         };
         let turn = self.turn.number;
-        self.emit(EventKind::GameOver { outcome: desc, turn });
-        self.result = Some(GameResult { outcome, turn, turns_taken: self.players.iter().map(|p| p.turns_taken).collect(), reason: reason.into() });
+        self.emit(EventKind::GameOver {
+            outcome: desc,
+            turn,
+        });
+        self.result = Some(GameResult {
+            outcome,
+            turn,
+            turns_taken: self.players.iter().map(|p| p.turns_taken).collect(),
+            reason: reason.into(),
+        });
         self.pending = Pending::GameOver;
     }
 
     pub(crate) fn cap_hit(&mut self, cap: &str, limit: u64) {
-        self.emit(EventKind::CapHit { cap: cap.into(), limit });
-        self.finish(GameOutcome::Draw { reason: format!("safety cap '{cap}' reached ({limit})") }, "cap");
+        self.emit(EventKind::CapHit {
+            cap: cap.into(),
+            limit,
+        });
+        self.finish(
+            GameOutcome::Draw {
+                reason: format!("safety cap '{cap}' reached ({limit})"),
+            },
+            "cap",
+        );
     }
 
     pub(crate) fn check_caps(&mut self) {
         if self.zones.battlefield.len() as u32 > self.config.caps.battlefield_objects {
-            self.cap_hit("battlefield_objects", self.config.caps.battlefield_objects as u64);
+            self.cap_hit(
+                "battlefield_objects",
+                self.config.caps.battlefield_objects as u64,
+            );
             return;
         }
         if self.total_actions > self.config.caps.total_actions {
@@ -442,15 +581,26 @@ impl GameState {
     }
 
     pub(crate) fn do_keep(&mut self, p: PlayerId) {
-        let free = if self.config.free_first_mulligan { 1 } else { 0 };
+        let free = if self.config.free_first_mulligan {
+            1
+        } else {
+            0
+        };
         let pl = self.player_mut(p);
         pl.kept = true;
         let bottom = pl.mulligans.saturating_sub(free).min(7);
         let mulligans = pl.mulligans;
         let hand: Vec<String> = self.hand(p).iter().map(|&c| self.name(c)).collect();
-        self.emit(EventKind::Keep { player: p, hand, mulligans });
+        self.emit(EventKind::Keep {
+            player: p,
+            hand,
+            mulligans,
+        });
         if bottom > 0 && !self.hand(p).is_empty() {
-            self.pending = Pending::Bottom { player: p, remaining: bottom.min(self.hand(p).len() as u32) };
+            self.pending = Pending::Bottom {
+                player: p,
+                remaining: bottom.min(self.hand(p).len() as u32),
+            };
         } else {
             self.next_mulligan_decision();
         }
@@ -478,7 +628,12 @@ impl GameState {
         if self.turn.number > self.config.max_turns {
             self.turn.number -= 1;
             let limit = self.config.max_turns;
-            self.finish(GameOutcome::Draw { reason: format!("turn limit {limit} reached") }, "turn_limit");
+            self.finish(
+                GameOutcome::Draw {
+                    reason: format!("turn limit {limit} reached"),
+                },
+                "turn_limit",
+            );
             return;
         }
         self.turn.active = p;
@@ -494,14 +649,23 @@ impl GameState {
         }
         self.player_mut(p).turns_taken += 1;
         let pt = self.player(p).turns_taken;
-        self.emit(EventKind::TurnStart { player: p, player_turn: pt });
+        self.emit(EventKind::TurnStart {
+            player: p,
+            player_turn: pt,
+        });
         self.flow = Flow::StepStart;
     }
 
     fn next_turn_player(&self) -> Option<PlayerId> {
         let n = self.seats.len();
-        let start = self.seats.iter().position(|&q| q == self.turn.active).unwrap_or(0);
-        (1..=n).map(|i| self.seats[(start + i) % n]).find(|&q| self.alive(q) && self.player(q).kind == PlayerKind::Active)
+        let start = self
+            .seats
+            .iter()
+            .position(|&q| q == self.turn.active)
+            .unwrap_or(0);
+        (1..=n)
+            .map(|i| self.seats[(start + i) % n])
+            .find(|&q| self.alive(q) && self.player(q).kind == PlayerKind::Active)
     }
 
     fn skip_first_draw(&self) -> bool {
@@ -559,9 +723,17 @@ impl GameState {
             Step::Cleanup => {
                 let hand = self.hand(ap).len() as u32;
                 let max = self.player(ap).max_hand_size;
-                let unlimited = self.battlefield_of(ap).any(|id| self.face_of(id).statics.iter().any(|s| matches!(s, crate::behavior::StaticDef::NoMaxHandSize)));
+                let unlimited = self.battlefield_of(ap).any(|id| {
+                    self.face_of(id)
+                        .statics
+                        .iter()
+                        .any(|s| matches!(s, crate::behavior::StaticDef::NoMaxHandSize))
+                });
                 if hand > max && !unlimited {
-                    self.pending = Pending::Discard { player: ap, remaining: hand - max };
+                    self.pending = Pending::Discard {
+                        player: ap,
+                        remaining: hand - max,
+                    };
                 }
                 for id in self.zones.battlefield.clone() {
                     let o = self.obj_mut(id);
@@ -581,7 +753,15 @@ impl GameState {
         }
         let step = self.turn.step;
         let next = match step {
-            Step::DeclareAttackers if self.combat.as_ref().map(|c| c.attackers.is_empty()).unwrap_or(true) => Some(Step::EndCombat),
+            Step::DeclareAttackers
+                if self
+                    .combat
+                    .as_ref()
+                    .map(|c| c.attackers.is_empty())
+                    .unwrap_or(true) =>
+            {
+                Some(Step::EndCombat)
+            }
             Step::EndCombat => {
                 self.combat = None;
                 Some(Step::Main2)
@@ -645,7 +825,9 @@ impl GameState {
                             }
                         }
                     }
-                    self.pending = Pending::Priority { player: self.turn.priority };
+                    self.pending = Pending::Priority {
+                        player: self.turn.priority,
+                    };
                 }
                 Flow::StepEnd => {
                     if self.run_sbas() {

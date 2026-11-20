@@ -31,7 +31,17 @@ pub struct Constraints {
 
 impl Default for Constraints {
     fn default() -> Self {
-        Constraints { max_swaps: 3, must_keep: vec![], lock_mana_base: true, bracket: 3, cuts_considered: 6, adds_per_cut: 8, screen_games: 200, validate_games: 800, disruption_preset: "mid".into() }
+        Constraints {
+            max_swaps: 3,
+            must_keep: vec![],
+            lock_mana_base: true,
+            bracket: 3,
+            cuts_considered: 6,
+            adds_per_cut: 8,
+            screen_games: 200,
+            validate_games: 800,
+            disruption_preset: "mid".into(),
+        }
     }
 }
 
@@ -70,14 +80,27 @@ fn with_swap(deck: &Deck, out: &str, inn: &Card) -> Deck {
             d.mainboard.retain(|e| e.name != out);
         }
     }
-    d.mainboard.push(DeckEntry { name: inn.name.clone(), oracle_id: inn.oracle_id.clone(), qty: 1, tags: vec![] });
+    d.mainboard.push(DeckEntry {
+        name: inn.name.clone(),
+        oracle_id: inn.oracle_id.clone(),
+        qty: 1,
+        tags: vec![],
+    });
     d.name = format!("{} (-{} +{})", deck.name, out, inn.name);
     d.id = d.content_id();
     d
 }
 
-fn manifest_for(db: &CardDb, base: &Manifest, deck: Deck, seed: u64, games: usize) -> anyhow::Result<Manifest> {
-    let mut table = crate::decks::DefTable::with_forge(crate::scripts::default_forge().filter(|_| base.script_set.contains("forge")));
+fn manifest_for(
+    db: &CardDb,
+    base: &Manifest,
+    deck: Deck,
+    seed: u64,
+    games: usize,
+) -> anyhow::Result<Manifest> {
+    let mut table = crate::decks::DefTable::with_forge(
+        crate::scripts::default_forge().filter(|_| base.script_set.contains("forge")),
+    );
     let l = crate::decks::load_deck(db, &deck, &mut table, base.policy)?;
     let mut m = base.clone();
     m.plan = crate::plan::generate(&deck.id, &deck.name, &table.defs, &l.commanders, &l.library);
@@ -123,12 +146,23 @@ pub fn optimize(db: &CardDb, base: &Manifest, c: &Constraints) -> anyhow::Result
     let mut b = base.clone();
     b.games = c.screen_games.max(300);
     let baseline = crate::manifest::run(db, &b, &[], None)?;
-    let cmd_names: BTreeSet<String> = base.deck.commanders.iter().map(|e| e.name.clone()).collect();
+    let cmd_names: BTreeSet<String> = base
+        .deck
+        .commanders
+        .iter()
+        .map(|e| e.name.clone())
+        .collect();
     let mut cuts: Vec<(f64, String, String)> = vec![];
     let mut protected_interaction = vec![];
     for e in &base.deck.mainboard {
-        let Some(card) = db.by_oracle_id(&e.oracle_id) else { continue };
-        if cmd_names.contains(&e.name) || c.must_keep.contains(&e.name) || (c.lock_mana_base && card.is_land()) || card.is_basic_land() {
+        let Some(card) = db.by_oracle_id(&e.oracle_id) else {
+            continue;
+        };
+        if cmd_names.contains(&e.name)
+            || c.must_keep.contains(&e.name)
+            || (c.lock_mana_base && card.is_land())
+            || card.is_basic_land()
+        {
             continue;
         }
         let d = best(&card);
@@ -137,35 +171,99 @@ pub fn optimize(db: &CardDb, base: &Manifest, c: &Constraints) -> anyhow::Result
         }
         // Interaction has nothing to act on against goldfish or scripted opponents, so no
         // available scenario can measure its value. Never cut it on simulation evidence.
-        let interaction = d.tags.iter().any(|t| matches!(t.as_str(), "removal" | "counterspell" | "sweeper" | "protection" | "graveyard_hate"))
-            || d.faces.iter().any(|f| f.spell.as_ref().map(|sp| sp.targets.iter().chain(sp.modes.iter().flat_map(|m| m.0.iter())).any(|t| t.kind == mtg_engine::script::TargetKind::Spell || t.filter.controller == Some(mtg_engine::script::Who::Opponents))).unwrap_or(false));
+        let interaction = d.tags.iter().any(|t| {
+            matches!(
+                t.as_str(),
+                "removal" | "counterspell" | "sweeper" | "protection" | "graveyard_hate"
+            )
+        }) || d.faces.iter().any(|f| {
+            f.spell
+                .as_ref()
+                .map(|sp| {
+                    sp.targets
+                        .iter()
+                        .chain(sp.modes.iter().flat_map(|m| m.0.iter()))
+                        .any(|t| {
+                            t.kind == mtg_engine::script::TargetKind::Spell
+                                || t.filter.controller == Some(mtg_engine::script::Who::Opponents)
+                        })
+                })
+                .unwrap_or(false)
+        });
         if interaction {
             protected_interaction.push(e.name.clone());
             continue;
         }
         let perf = baseline.results.cards.iter().find(|p| p.name == e.name);
-        let (dead, cast, turn) = perf.map(|p| (p.dead_rate.unwrap_or(0.0), p.cast_rate, p.mean_cast_turn.unwrap_or(20.0))).unwrap_or((0.0, 0.0, 20.0));
+        let (dead, cast, turn) = perf
+            .map(|p| {
+                (
+                    p.dead_rate.unwrap_or(0.0),
+                    p.cast_rate,
+                    p.mean_cast_turn.unwrap_or(20.0),
+                )
+            })
+            .unwrap_or((0.0, 0.0, 20.0));
         // Higher = weaker: dead in hand, rarely cast, cast late.
         let weakness = dead * 2.0 + (1.0 - cast) + turn / 20.0;
-        let reason = format!("dead {:.0}%, cast {:.0}%, mean cast turn {:.1}", 100.0 * dead, 100.0 * cast, turn);
+        let reason = format!(
+            "dead {:.0}%, cast {:.0}%, mean cast turn {:.1}",
+            100.0 * dead,
+            100.0 * cast,
+            turn
+        );
         cuts.push((weakness, e.name.clone(), reason));
     }
     cuts.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
     cuts.truncate(c.cuts_considered);
-    let in_deck: BTreeSet<String> = base.deck.mainboard.iter().chain(base.deck.commanders.iter()).map(|e| e.oracle_id.clone()).collect();
-    let ci = base.deck.commanders.iter().filter_map(|e| db.by_oracle_id(&e.oracle_id)).fold(mtg_cards::Colors::NONE, |a, c| a.union(c.color_identity));
-    let role_tags = ["ramp", "land_ramp", "draw", "tutor", "removal", "token_maker", "cost_reducer", "win_con_candidate", "mana_rock", "mana_dork", "protection", "recursion"];
+    let in_deck: BTreeSet<String> = base
+        .deck
+        .mainboard
+        .iter()
+        .chain(base.deck.commanders.iter())
+        .map(|e| e.oracle_id.clone())
+        .collect();
+    let ci = base
+        .deck
+        .commanders
+        .iter()
+        .filter_map(|e| db.by_oracle_id(&e.oracle_id))
+        .fold(mtg_cards::Colors::NONE, |a, c| a.union(c.color_identity));
+    let role_tags = [
+        "ramp",
+        "land_ramp",
+        "draw",
+        "tutor",
+        "removal",
+        "token_maker",
+        "cost_reducer",
+        "win_con_candidate",
+        "mana_rock",
+        "mana_dork",
+        "protection",
+        "recursion",
+    ];
     // Screening.
     let mut screened: Vec<(f64, String, Arc<Card>, Vec<PairedMetric>)> = vec![];
     let mut n_screened = 0;
     for (_, out, _) in &cuts {
         let out_card = db.get(out).unwrap();
-        let out_tags: BTreeSet<&str> = mtg_cards::tags::derive_tags(&out_card).into_iter().filter(|t| role_tags.contains(t)).collect();
+        let out_tags: BTreeSet<&str> = mtg_cards::tags::derive_tags(&out_card)
+            .into_iter()
+            .filter(|t| role_tags.contains(t))
+            .collect();
         let out_land = out_card.is_land();
         let mut cands: Vec<Arc<Card>> = db
             .cards()
             .iter()
-            .filter(|x| x.commander_legality == mtg_cards::model::Legality::Legal && x.color_identity.is_subset_of(ci) && !in_deck.contains(&x.oracle_id) && x.edhrec_rank.is_some() && (c.bracket >= 4 || !x.game_changer) && x.is_land() == out_land)
+            .filter(|x| {
+                x.commander_legality == mtg_cards::model::Legality::Legal
+                    && x.color_identity.is_subset_of(ci)
+                    && !in_deck.contains(&x.oracle_id)
+                    && x.edhrec_rank.is_some()
+                    && (c.bracket >= 4 || !x.game_changer)
+                    && x.is_land() == out_land
+            })
             .filter(|x| {
                 let t = mtg_cards::tags::derive_tags(x);
                 out_tags.is_empty() || out_tags.iter().any(|ot| t.contains(ot))
@@ -183,14 +281,30 @@ pub fn optimize(db: &CardDb, base: &Manifest, c: &Constraints) -> anyhow::Result
             }
             picked += 1;
             let variant = with_swap(&base.deck, out, &cand);
-            let ma = manifest_for(db, base, base.deck.clone(), base.master_seed + 1, c.screen_games)?;
+            let ma = manifest_for(
+                db,
+                base,
+                base.deck.clone(),
+                base.master_seed + 1,
+                c.screen_games,
+            )?;
             let mb = manifest_for(db, base, variant, base.master_seed + 1, c.screen_games)?;
             let (cmp, _, _) = compare(db, &ma, &mb, true, c.screen_games, c.screen_games, None)?;
             n_screened += 1;
-            screened.push((kill(&cmp.metrics).diff, out.clone(), cand.clone(), cmp.metrics));
+            screened.push((
+                kill(&cmp.metrics).diff,
+                out.clone(),
+                cand.clone(),
+                cmp.metrics,
+            ));
         }
     }
-    screened.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)).then(a.2.name.cmp(&b.2.name)));
+    screened.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap()
+            .then(a.1.cmp(&b.1))
+            .then(a.2.name.cmp(&b.2.name))
+    });
     // Validation on hold-out seeds (different master seed than screening), goldfish + disruption.
     let holdout_seed = base.master_seed + 1_000_003;
     let (model, _) = crate::opponents::preset(&c.disruption_preset)?;
@@ -208,7 +322,15 @@ pub fn optimize(db: &CardDb, base: &Manifest, c: &Constraints) -> anyhow::Result
         let (mut da, mut dbm) = (ma.clone(), mb.clone());
         da.scenario.disruption = Some(model.clone());
         dbm.scenario.disruption = Some(model.clone());
-        let (dz, _, _) = compare(db, &da, &dbm, true, c.validate_games, c.validate_games, None)?;
+        let (dz, _, _) = compare(
+            db,
+            &da,
+            &dbm,
+            true,
+            c.validate_games,
+            c.validate_games,
+            None,
+        )?;
         let gk = kill(&g.metrics);
         let dk = kill(&dz.metrics);
         let confidence = if gk.ci_high < 0.0 && gk.diff.abs() >= gk.meaningful && dk.diff <= 0.0 {
@@ -220,25 +342,47 @@ pub fn optimize(db: &CardDb, base: &Manifest, c: &Constraints) -> anyhow::Result
         };
         let mut risks = vec![];
         if dk.ci_low > 0.0 {
-            risks.push(format!("slower against the '{}' disruption preset ({:+.2} turns)", c.disruption_preset, dk.diff));
+            risks.push(format!(
+                "slower against the '{}' disruption preset ({:+.2} turns)",
+                c.disruption_preset, dk.diff
+            ));
         } else if dk.label == "noise" {
-            risks.push(format!("no detectable effect against the '{}' disruption preset", c.disruption_preset));
+            risks.push(format!(
+                "no detectable effect against the '{}' disruption preset",
+                c.disruption_preset
+            ));
         }
         let ind = best(inn);
         if ind.tier == Tier::B {
-            risks.push(format!("{} is approximated: {}", inn.name, ind.notes.join("; ")));
+            risks.push(format!(
+                "{} is approximated: {}",
+                inn.name,
+                ind.notes.join("; ")
+            ));
         }
-        risks.push("goldfish and scripted opponents only: no politics, blockers or table-specific removal".into());
+        risks.push(
+            "goldfish and scripted opponents only: no politics, blockers or table-specific removal"
+                .into(),
+        );
         if confidence != "noise" {
             used_out.insert(out.clone());
         }
         suggestions.push(Suggestion {
             swap_out: vec![out.clone()],
             swap_in: vec![inn.name.clone()],
-            mechanism: format!("kill turn {:+.2} (95% CI {:+.2} to {:+.2}) on hold-out seeds; {}", gk.diff, gk.ci_low, gk.ci_high, mechanism(&g.metrics)),
+            mechanism: format!(
+                "kill turn {:+.2} (95% CI {:+.2} to {:+.2}) on hold-out seeds; {}",
+                gk.diff,
+                gk.ci_low,
+                gk.ci_high,
+                mechanism(&g.metrics)
+            ),
             delta_goldfish: g.metrics,
             delta_disruption: dz.metrics,
-            scenarios_tested: vec!["goldfish (hold-out seeds)".into(), format!("pod-scripted:{} (hold-out seeds)", c.disruption_preset)],
+            scenarios_tested: vec![
+                "goldfish (hold-out seeds)".into(),
+                format!("pod-scripted:{} (hold-out seeds)", c.disruption_preset),
+            ],
             risks,
             confidence: confidence.into(),
         });
@@ -249,7 +393,12 @@ pub fn optimize(db: &CardDb, base: &Manifest, c: &Constraints) -> anyhow::Result
             "suggestive" => 1,
             _ => 2,
         };
-        r(&a.confidence).cmp(&r(&b.confidence)).then(kill(&a.delta_goldfish).diff.partial_cmp(&kill(&b.delta_goldfish).diff).unwrap())
+        r(&a.confidence).cmp(&r(&b.confidence)).then(
+            kill(&a.delta_goldfish)
+                .diff
+                .partial_cmp(&kill(&b.delta_goldfish).diff)
+                .unwrap(),
+        )
     });
     // Greedy combination of non-noise swaps, re-validated together on another hold-out seed set.
     let mut chosen: Vec<&Suggestion> = vec![];
@@ -258,7 +407,10 @@ pub fn optimize(db: &CardDb, base: &Manifest, c: &Constraints) -> anyhow::Result
             break;
         }
         // Singleton: each added card at most once, each cut at most once.
-        if chosen.iter().any(|x| x.swap_in[0] == sg.swap_in[0] || x.swap_out[0] == sg.swap_out[0]) {
+        if chosen
+            .iter()
+            .any(|x| x.swap_in[0] == sg.swap_in[0] || x.swap_out[0] == sg.swap_out[0])
+        {
             continue;
         }
         chosen.push(sg);
@@ -280,7 +432,15 @@ pub fn optimize(db: &CardDb, base: &Manifest, c: &Constraints) -> anyhow::Result
         let (mut da, mut dbm) = (ma.clone(), mb.clone());
         da.scenario.disruption = Some(model.clone());
         dbm.scenario.disruption = Some(model);
-        let (dz, _, _) = compare(db, &da, &dbm, true, c.validate_games, c.validate_games, None)?;
+        let (dz, _, _) = compare(
+            db,
+            &da,
+            &dbm,
+            true,
+            c.validate_games,
+            c.validate_games,
+            None,
+        )?;
         let gk = kill(&g.metrics);
         Some(Suggestion {
             swap_out: chosen.iter().map(|s| s.swap_out[0].clone()).collect(),
@@ -319,10 +479,28 @@ impl OptimizeReport {
         for x in &self.suggestions {
             let g = &x.delta_goldfish[0];
             let d = &x.delta_disruption[0];
-            s.push_str(&format!("| {} | {} | {} | {:+.2} ({:+.2} to {:+.2}) | {:+.2} ({:+.2} to {:+.2}) | {} |\n", x.confidence, x.swap_out.join(", "), x.swap_in.join(", "), g.diff, g.ci_low, g.ci_high, d.diff, d.ci_low, d.ci_high, x.mechanism));
+            s.push_str(&format!(
+                "| {} | {} | {} | {:+.2} ({:+.2} to {:+.2}) | {:+.2} ({:+.2} to {:+.2}) | {} |\n",
+                x.confidence,
+                x.swap_out.join(", "),
+                x.swap_in.join(", "),
+                g.diff,
+                g.ci_low,
+                g.ci_high,
+                d.diff,
+                d.ci_low,
+                d.ci_high,
+                x.mechanism
+            ));
         }
         if let Some(cb) = &self.combined {
-            s.push_str(&format!("\n**Combined ({}):** -{} +{}. {}\n", cb.confidence, cb.swap_out.join(", -"), cb.swap_in.join(", +"), cb.mechanism));
+            s.push_str(&format!(
+                "\n**Combined ({}):** -{} +{}. {}\n",
+                cb.confidence,
+                cb.swap_out.join(", -"),
+                cb.swap_in.join(", +"),
+                cb.mechanism
+            ));
         }
         s.push_str("\nNegative kill-turn differences are faster (better). Confidence: strong = faster on hold-out seeds by at least 0.25 turns with the interval excluding 0, and not slower against disruption; suggestive = faster on hold-out seeds but smaller or not confirmed against disruption; noise = not distinguishable from no change.\n\n## Cuts considered\n\n");
         for (n, r) in &self.cuts_considered {
@@ -330,7 +508,12 @@ impl OptimizeReport {
         }
         s.push_str("\n## Risks and limits\n\n");
         for x in self.suggestions.iter().filter(|x| x.confidence != "noise") {
-            s.push_str(&format!("- {} → {}: {}\n", x.swap_out[0], x.swap_in[0], x.risks.join("; ")));
+            s.push_str(&format!(
+                "- {} → {}: {}\n",
+                x.swap_out[0],
+                x.swap_in[0],
+                x.risks.join("; ")
+            ));
         }
         for n in &self.notes {
             s.push_str(&format!("- {n}\n"));

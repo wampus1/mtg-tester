@@ -39,8 +39,13 @@ impl ManaSymbol {
     }
     pub fn colors(&self) -> Colors {
         match self {
-            ManaSymbol::Colored(c) | ManaSymbol::MonoHybrid(c) | ManaSymbol::Phyrexian(c) | ManaSymbol::ColorlessHybrid(c) => Colors::single(*c),
-            ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => Colors::single(*a).union(Colors::single(*b)),
+            ManaSymbol::Colored(c)
+            | ManaSymbol::MonoHybrid(c)
+            | ManaSymbol::Phyrexian(c)
+            | ManaSymbol::ColorlessHybrid(c) => Colors::single(*c),
+            ManaSymbol::Hybrid(a, b) | ManaSymbol::HybridPhyrexian(a, b) => {
+                Colors::single(*a).union(Colors::single(*b))
+            }
             _ => Colors::NONE,
         }
     }
@@ -81,10 +86,20 @@ pub enum ManaParseError {
 
 impl ManaCost {
     pub fn none() -> ManaCost {
-        ManaCost { symbols: vec![], exists: false }
+        ManaCost {
+            symbols: vec![],
+            exists: false,
+        }
     }
     pub fn generic(n: u32) -> ManaCost {
-        ManaCost { symbols: if n > 0 { vec![ManaSymbol::Generic(n)] } else { vec![] }, exists: true }
+        ManaCost {
+            symbols: if n > 0 {
+                vec![ManaSymbol::Generic(n)]
+            } else {
+                vec![]
+            },
+            exists: true,
+        }
     }
     pub fn parse(s: &str) -> Result<ManaCost, ManaParseError> {
         let s = s.trim();
@@ -101,25 +116,38 @@ impl ManaCost {
             if !rest_trim.starts_with('{') {
                 return Err(ManaParseError::Unbalanced(s.to_string()));
             }
-            let end = rest_trim.find('}').ok_or_else(|| ManaParseError::Unbalanced(s.to_string()))?;
+            let end = rest_trim
+                .find('}')
+                .ok_or_else(|| ManaParseError::Unbalanced(s.to_string()))?;
             let inner = &rest_trim[1..end];
             symbols.push(parse_symbol(inner)?);
             rest = &rest_trim[end + 1..];
         }
-        Ok(ManaCost { symbols, exists: true })
+        Ok(ManaCost {
+            symbols,
+            exists: true,
+        })
     }
     pub fn mana_value(&self) -> u32 {
         self.symbols.iter().map(|s| s.mana_value()).sum()
     }
     pub fn colors(&self) -> Colors {
-        self.symbols.iter().fold(Colors::NONE, |a, s| a.union(s.colors()))
+        self.symbols
+            .iter()
+            .fold(Colors::NONE, |a, s| a.union(s.colors()))
     }
     pub fn x_count(&self) -> u32 {
-        self.symbols.iter().filter(|s| matches!(s, ManaSymbol::X)).count() as u32
+        self.symbols
+            .iter()
+            .filter(|s| matches!(s, ManaSymbol::X))
+            .count() as u32
     }
     /// Number of pips of a given color (hybrid counts for both).
     pub fn pips(&self, c: Color) -> u32 {
-        self.symbols.iter().filter(|s| s.colors().contains(c)).count() as u32
+        self.symbols
+            .iter()
+            .filter(|s| s.colors().contains(c))
+            .count() as u32
     }
     /// Replace X symbols by generic mana of value x each, and merge generic.
     pub fn with_x(&self, x: u32) -> ManaCost {
@@ -135,7 +163,10 @@ impl ManaCost {
         if generic > 0 {
             out.insert(0, ManaSymbol::Generic(generic));
         }
-        ManaCost { symbols: out, exists: true }
+        ManaCost {
+            symbols: out,
+            exists: true,
+        }
     }
     /// Add generic mana (e.g. commander tax).
     pub fn plus_generic(&self, n: u32) -> ManaCost {
@@ -144,7 +175,11 @@ impl ManaCost {
         if n == 0 {
             return c;
         }
-        if let Some(ManaSymbol::Generic(g)) = c.symbols.iter_mut().find(|s| matches!(s, ManaSymbol::Generic(_))) {
+        if let Some(ManaSymbol::Generic(g)) = c
+            .symbols
+            .iter_mut()
+            .find(|s| matches!(s, ManaSymbol::Generic(_)))
+        {
             *g += n;
         } else {
             c.symbols.insert(0, ManaSymbol::Generic(n));
@@ -250,7 +285,16 @@ mod tests {
     fn tax() {
         let c = ManaCost::parse("{1}{G}").unwrap().plus_generic(4);
         assert_eq!(c.to_string(), "{5}{G}");
-        assert_eq!(ManaCost::parse("{G}").unwrap().plus_generic(2).to_string(), "{2}{G}");
-        assert_eq!(ManaCost::parse("{3}{G}").unwrap().minus_generic(5).to_string(), "{G}");
+        assert_eq!(
+            ManaCost::parse("{G}").unwrap().plus_generic(2).to_string(),
+            "{2}{G}"
+        );
+        assert_eq!(
+            ManaCost::parse("{3}{G}")
+                .unwrap()
+                .minus_generic(5)
+                .to_string(),
+            "{G}"
+        );
     }
 }

@@ -12,7 +12,10 @@ fn db() -> CardDb {
 }
 
 fn deck_text() -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/decks/urza-artifacts.txt")).unwrap()
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/decks/urza-artifacts.txt"),
+    )
+    .unwrap()
 }
 
 fn manifest(db: &CardDb, text: &str, games: usize, seed: u64) -> Manifest {
@@ -29,7 +32,10 @@ fn manifest(db: &CardDb, text: &str, games: usize, seed: u64) -> Manifest {
         pilot_version: "test".into(),
         data_snapshot: db.snapshot_id.clone(),
         scenario_kind: "goldfish".into(),
-        scenario: GoldfishScenario { turn_limit: 16, ..Default::default() },
+        scenario: GoldfishScenario {
+            turn_limit: 16,
+            ..Default::default()
+        },
         games,
         master_seed: seed,
         policy: UnsupportedPolicy::Stub,
@@ -70,7 +76,16 @@ fn detects_known_slowdown() {
     let db = db();
     let a = deck_text();
     let mut b = a.clone();
-    for rock in ["Sol Ring (C21) 263", "Mind Stone", "Thought Vessel", "Fellwar Stone", "Worn Powerstone", "Thran Dynamo", "Gilded Lotus", "Grim Monolith"] {
+    for rock in [
+        "Sol Ring (C21) 263",
+        "Mind Stone",
+        "Thought Vessel",
+        "Fellwar Stone",
+        "Worn Powerstone",
+        "Thran Dynamo",
+        "Gilded Lotus",
+        "Grim Monolith",
+    ] {
         let line = format!("1 {rock}\n");
         assert!(b.contains(&line), "{rock}");
         b = b.replacen(&line, "", 1);
@@ -82,7 +97,11 @@ fn detects_known_slowdown() {
     let k = &c.metrics[0];
     assert!(k.ci_low > 0.0, "B (no rocks) should be slower: {k:?}");
     assert_eq!(k.label, "strong", "{k:?}");
-    assert!(c.kill_turn_correlation > 0.3, "pairing should correlate games: {}", c.kill_turn_correlation);
+    assert!(
+        c.kill_turn_correlation > 0.3,
+        "pairing should correlate games: {}",
+        c.kill_turn_correlation
+    );
 }
 
 /// Seeded bug: a card made uncastable must be flagged by the anomaly detector.
@@ -92,22 +111,45 @@ fn anomaly_detector_catches_uncastable_card() {
     let m = manifest(&db, &deck_text(), 200, 3);
     let (defs, loaded) = mtg_sim::manifest::prepare(&db, &m).unwrap();
     let mut defs = (*defs).clone();
-    let i = defs.iter().position(|d| d.name == "Thought Vessel").unwrap();
+    let i = defs
+        .iter()
+        .position(|d| d.name == "Thought Vessel")
+        .unwrap();
     defs[i].faces[0].mana_cost = mtg_cards::ManaCost::parse("{40}").unwrap();
     let defs = std::sync::Arc::new(defs);
     let games: Vec<_> = (0..200)
         .map(|g| {
             let mut pilot = mtg_sim::heuristic::HeuristicPilot::new(m.plan.clone());
-            mtg_sim::goldfish::play_game(g, m.game_seed(g), defs.clone(), &loaded.commanders, &loaded.library, &m.scenario, &mut pilot, false)
+            mtg_sim::goldfish::play_game(
+                g,
+                m.game_seed(g),
+                defs.clone(),
+                &loaded.commanders,
+                &loaded.library,
+                &m.scenario,
+                &mut pilot,
+                false,
+            )
         })
         .collect();
     let r = mtg_sim::metrics::aggregate(&games, vec![], m.scenario.turn_limit, 1);
     let lands = vec!["Island".to_string()];
     let a = mtg_sim::anomaly::detect(&r, &games, &lands, &[], &[], 120);
-    assert!(a.iter().any(|x| x.kind == "never_cast" && x.card.as_deref() == Some("Thought Vessel")), "{a:?}");
+    assert!(
+        a.iter()
+            .any(|x| x.kind == "never_cast" && x.card.as_deref() == Some("Thought Vessel")),
+        "{a:?}"
+    );
     // The unmodified deck has no never-cast flag for it.
     let clean = mtg_sim::manifest::run(&db, &m, &[], None).unwrap();
-    assert!(!clean.anomalies.iter().any(|x| x.card.as_deref() == Some("Thought Vessel")), "{:?}", clean.anomalies);
+    assert!(
+        !clean
+            .anomalies
+            .iter()
+            .any(|x| x.card.as_deref() == Some("Thought Vessel")),
+        "{:?}",
+        clean.anomalies
+    );
 }
 
 /// Optimizer guards: never cuts interaction or stubs, only adds exact cards, keeps singleton.
@@ -115,24 +157,55 @@ fn anomaly_detector_catches_uncastable_card() {
 fn optimizer_respects_guards() {
     let db = db();
     let m = manifest(&db, &deck_text(), 60, 5);
-    let c = mtg_sim::optimize::Constraints { max_swaps: 2, cuts_considered: 3, adds_per_cut: 2, screen_games: 40, validate_games: 60, ..Default::default() };
+    let c = mtg_sim::optimize::Constraints {
+        max_swaps: 2,
+        cuts_considered: 3,
+        adds_per_cut: 2,
+        screen_games: 40,
+        validate_games: 60,
+        ..Default::default()
+    };
     let r = mtg_sim::optimize::optimize(&db, &m, &c).unwrap();
-    let interaction = ["Counterspell", "Negate", "Swan Song", "Pongify", "Rapid Hybridization", "Cyclonic Rift"];
+    let interaction = [
+        "Counterspell",
+        "Negate",
+        "Swan Song",
+        "Pongify",
+        "Rapid Hybridization",
+        "Cyclonic Rift",
+    ];
     for (cut, _) in &r.cuts_considered {
-        assert!(!interaction.contains(&cut.as_str()), "interaction card {cut} must not be cut");
+        assert!(
+            !interaction.contains(&cut.as_str()),
+            "interaction card {cut} must not be cut"
+        );
         let card = db.get(cut).unwrap();
-        assert!(mtg_engine::behavior::compile(&card).tier <= mtg_engine::Tier::B, "{cut} is a stub and must not be judged");
+        assert!(
+            mtg_engine::behavior::compile(&card).tier <= mtg_engine::Tier::B,
+            "{cut} is a stub and must not be judged"
+        );
         assert!(!card.is_land(), "mana base is locked by default");
     }
     for s in &r.suggestions {
         let add = db.get(&s.swap_in[0]).unwrap();
-        assert_eq!(mtg_engine::behavior::compile(&add).tier, mtg_engine::Tier::A, "{} added but not exact", add.name);
-        assert!(add.color_identity.is_subset_of(mtg_cards::Colors::from_letters(&["U"])));
+        assert_eq!(
+            mtg_engine::behavior::compile(&add).tier,
+            mtg_engine::Tier::A,
+            "{} added but not exact",
+            add.name
+        );
+        assert!(add
+            .color_identity
+            .is_subset_of(mtg_cards::Colors::from_letters(&["U"])));
     }
     if let Some(cb) = &r.combined {
         let mut ins = cb.swap_in.clone();
         ins.sort();
         ins.dedup();
-        assert_eq!(ins.len(), cb.swap_in.len(), "combined adds must be distinct");
+        assert_eq!(
+            ins.len(),
+            cb.swap_in.len(),
+            "combined adds must be distinct"
+        );
     }
 }

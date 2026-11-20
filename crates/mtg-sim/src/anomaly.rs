@@ -17,11 +17,27 @@ pub struct Anomaly {
 /// `lands`: names of land cards (never "cast"); `hold_up`: cards the plan holds back on purpose.
 /// `idle_ok`: targeted interaction (removal, counterspells) that has nothing to target against
 /// passive opponents; reported once as information instead of as anomalies.
-pub fn detect(r: &GoldfishResults, games: &[GameSummary], lands: &[String], hold_up: &[String], idle_ok: &[String], opponents_total_life: i32) -> Vec<Anomaly> {
+pub fn detect(
+    r: &GoldfishResults,
+    games: &[GameSummary],
+    lands: &[String],
+    hold_up: &[String],
+    idle_ok: &[String],
+    opponents_total_life: i32,
+) -> Vec<Anomaly> {
     let mut out = vec![];
     let mut idle = vec![];
     if !r.crashed.is_empty() {
-        out.push(Anomaly { kind: "crash".into(), message: format!("{} games crashed (seeds {:?}); the run continued without them", r.crashed.len(), &r.crashed[..r.crashed.len().min(5)]), games: vec![], card: None });
+        out.push(Anomaly {
+            kind: "crash".into(),
+            message: format!(
+                "{} games crashed (seeds {:?}); the run continued without them",
+                r.crashed.len(),
+                &r.crashed[..r.crashed.len().min(5)]
+            ),
+            games: vec![],
+            card: None,
+        });
     }
     for c in &r.cards {
         if lands.contains(&c.name) || hold_up.contains(&c.name) {
@@ -43,21 +59,61 @@ pub fn detect(r: &GoldfishResults, games: &[GameSummary], lands: &[String], hold
         }
     }
     if !idle.is_empty() {
-        out.push(Anomaly { kind: "info_idle_interaction".into(), message: format!("never cast, as expected against passive opponents (nothing to target): {}", idle.join(", ")), games: vec![], card: None });
+        out.push(Anomaly {
+            kind: "info_idle_interaction".into(),
+            message: format!(
+                "never cast, as expected against passive opponents (nothing to target): {}",
+                idle.join(", ")
+            ),
+            games: vec![],
+            card: None,
+        });
     }
     // Physically implausible speed: dealing the table's whole life total very early.
-    let fast: Vec<usize> = games.iter().filter(|g| g.kill_turn.map(|t| t <= 3).unwrap_or(false) && opponents_total_life >= 80).map(|g| g.index).collect();
+    let fast: Vec<usize> = games
+        .iter()
+        .filter(|g| g.kill_turn.map(|t| t <= 3).unwrap_or(false) && opponents_total_life >= 80)
+        .map(|g| g.index)
+        .collect();
     if !fast.is_empty() {
         out.push(Anomaly { kind: "implausible_kill".into(), message: format!("{} games killed {} total life by turn 3; check these replays for an engine or script error", fast.len(), opponents_total_life), games: fast.into_iter().take(5).collect(), card: None });
     }
-    let long: Vec<usize> = games.iter().filter(|g| g.actions > 20_000 || g.outcome == "cap").map(|g| g.index).collect();
+    let long: Vec<usize> = games
+        .iter()
+        .filter(|g| g.actions > 20_000 || g.outcome == "cap")
+        .map(|g| g.index)
+        .collect();
     if !long.is_empty() {
-        out.push(Anomaly { kind: "runaway_game".into(), message: format!("{} games took over 20,000 actions or hit a safety cap (possible loop)", long.len()), games: long.into_iter().take(5).collect(), card: None });
+        out.push(Anomaly {
+            kind: "runaway_game".into(),
+            message: format!(
+                "{} games took over 20,000 actions or hit a safety cap (possible loop)",
+                long.len()
+            ),
+            games: long.into_iter().take(5).collect(),
+            card: None,
+        });
     }
-    let warned: Vec<usize> = games.iter().filter(|g| !g.warnings.is_empty()).map(|g| g.index).collect();
+    let warned: Vec<usize> = games
+        .iter()
+        .filter(|g| !g.warnings.is_empty())
+        .map(|g| g.index)
+        .collect();
     if !warned.is_empty() {
-        let w = games.iter().find(|g| !g.warnings.is_empty()).map(|g| g.warnings[0].clone()).unwrap_or_default();
-        out.push(Anomaly { kind: "engine_warning".into(), message: format!("{} games logged engine warnings, e.g. \"{w}\"", warned.len()), games: warned.into_iter().take(5).collect(), card: None });
+        let w = games
+            .iter()
+            .find(|g| !g.warnings.is_empty())
+            .map(|g| g.warnings[0].clone())
+            .unwrap_or_default();
+        out.push(Anomaly {
+            kind: "engine_warning".into(),
+            message: format!(
+                "{} games logged engine warnings, e.g. \"{w}\"",
+                warned.len()
+            ),
+            games: warned.into_iter().take(5).collect(),
+            card: None,
+        });
     }
     if let Some(l1) = r.land_drop_by_turn.first() {
         if l1.n >= 100 && l1.value < 0.6 {
@@ -65,18 +121,46 @@ pub fn detect(r: &GoldfishResults, games: &[GameSummary], lands: &[String], hold
         }
     }
     if r.mulligan_rate.n >= 100 && r.mulligan_rate.value > 0.6 {
-        out.push(Anomaly { kind: "mulligan_rate".into(), message: format!("mulligan rate {:.0}% is unusually high; check the plan's mulligan rules", 100.0 * r.mulligan_rate.value), games: vec![], card: None });
+        out.push(Anomaly {
+            kind: "mulligan_rate".into(),
+            message: format!(
+                "mulligan rate {:.0}% is unusually high; check the plan's mulligan rules",
+                100.0 * r.mulligan_rate.value
+            ),
+            games: vec![],
+            card: None,
+        });
     }
     out
 }
 
 /// Re-simulate a few games and compare state hashes with the recorded ones.
-pub fn determinism_check(db: &mtg_cards::CardDb, m: &crate::manifest::Manifest, games: &[GameSummary], sample: usize) -> Vec<Anomaly> {
-    let Ok((defs, loaded)) = crate::manifest::prepare(db, m) else { return vec![] };
+pub fn determinism_check(
+    db: &mtg_cards::CardDb,
+    m: &crate::manifest::Manifest,
+    games: &[GameSummary],
+    sample: usize,
+) -> Vec<Anomaly> {
+    let Ok((defs, loaded)) = crate::manifest::prepare(db, m) else {
+        return vec![];
+    };
     let mut bad = vec![];
-    for g in games.iter().step_by((games.len() / sample.max(1)).max(1)).take(sample) {
+    for g in games
+        .iter()
+        .step_by((games.len() / sample.max(1)).max(1))
+        .take(sample)
+    {
         let mut pilot = crate::heuristic::HeuristicPilot::new(m.plan.clone());
-        let r = crate::goldfish::play_game(g.index, g.seed, defs.clone(), &loaded.commanders, &loaded.library, &m.scenario, &mut pilot, false);
+        let r = crate::goldfish::play_game(
+            g.index,
+            g.seed,
+            defs.clone(),
+            &loaded.commanders,
+            &loaded.library,
+            &m.scenario,
+            &mut pilot,
+            false,
+        );
         if r.final_hash != g.final_hash {
             bad.push(g.index);
         }
@@ -84,6 +168,14 @@ pub fn determinism_check(db: &mtg_cards::CardDb, m: &crate::manifest::Manifest, 
     if bad.is_empty() {
         vec![]
     } else {
-        vec![Anomaly { kind: "nondeterminism".into(), message: format!("{} re-simulated games did not reproduce their recorded state hash", bad.len()), games: bad, card: None }]
+        vec![Anomaly {
+            kind: "nondeterminism".into(),
+            message: format!(
+                "{} re-simulated games did not reproduce their recorded state hash",
+                bad.len()
+            ),
+            games: bad,
+            card: None,
+        }]
     }
 }

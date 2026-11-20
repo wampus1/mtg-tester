@@ -159,13 +159,28 @@ pub struct Filter {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum StaticDef {
     /// Bonus to the object this permanent is attached to (Equipment, Auras).
-    Attached { power: i32, toughness: i32, keywords: KeywordSet },
+    Attached {
+        power: i32,
+        toughness: i32,
+        keywords: KeywordSet,
+    },
     /// Bonus to every permanent matching a filter.
-    Anthem { filter: Filter, power: i32, toughness: i32, keywords: KeywordSet },
+    Anthem {
+        filter: Filter,
+        power: i32,
+        toughness: i32,
+        keywords: KeywordSet,
+    },
     /// A static that applies only while a condition holds ("as long as ...").
-    Conditional { condition: crate::script::Condition, inner: Box<StaticDef> },
+    Conditional {
+        condition: crate::script::Condition,
+        inner: Box<StaticDef>,
+    },
     /// Permanents you control matching the selector have an extra mana ability.
-    GrantMana { filter: crate::script::Selector, ability: ManaAbilityDef },
+    GrantMana {
+        filter: crate::script::Selector,
+        ability: ManaAbilityDef,
+    },
     /// You have no maximum hand size.
     NoMaxHandSize,
 }
@@ -275,21 +290,43 @@ impl CardDef {
 pub const COMPILER_VERSION: &str = "parser-v1";
 
 static REMINDER: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s*\([^)]*\)").unwrap());
-static SELF_REF: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bthis (creature|artifact|land|enchantment|equipment|aura|permanent|vehicle|planeswalker|card|spell|token)\b").unwrap());
-static MANA_LINE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^\{T\}(?:, pay (\d+) life)?: add (.+?)\.(\s*~ deals 1 damage to you\.)?$").unwrap());
+static SELF_REF: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\bthis (creature|artifact|land|enchantment|equipment|aura|permanent|vehicle|planeswalker|card|spell|token)\b").unwrap()
+});
+static MANA_LINE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^\{T\}(?:, pay (\d+) life)?: add (.+?)\.(\s*~ deals 1 damage to you\.)?$")
+        .unwrap()
+});
 static SYM: Lazy<Regex> = Lazy::new(|| Regex::new(r"\{([WUBRGC])\}").unwrap());
 static FIXED: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\{[WUBRGC]\})+$").unwrap());
-static ONE_OF: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\{[WUBRGC]\})(?:, (\{[WUBRGC]\}))*,? or (\{[WUBRGC]\})$").unwrap());
-static ETB_TAPPED: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^~ enters( the battlefield)? tapped\.$").unwrap());
-static ETB_TAPPED_UNLESS: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^~ enters( the battlefield)? tapped unless .*\.$|^as ~ enters, you may pay \d+ life\. if you don't, it enters tapped\.$").unwrap());
-static DOESNT_UNTAP: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^~ doesn't untap during your untap step\.$").unwrap());
-static ATTACHED_PT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(equipped|enchanted) creature gets ([+-]\d+)/([+-]\d+)(?: and has (.+))?\.$").unwrap());
-static ATTACHED_KW: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(equipped|enchanted) creature has (.+)\.$").unwrap());
-static ANTHEM: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(other )?((?:[a-z]+ )*?)creatures you control get ([+-]\d+)/([+-]\d+)(?: and have (.+))?\.$").unwrap());
-static ANTHEM_KW: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(other )?((?:[a-z]+ )*?)creatures you control have (.+)\.$").unwrap());
+static ONE_OF: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^(\{[WUBRGC]\})(?:, (\{[WUBRGC]\}))*,? or (\{[WUBRGC]\})$").unwrap());
+static ETB_TAPPED: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)^~ enters( the battlefield)? tapped\.$").unwrap());
+static ETB_TAPPED_UNLESS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^~ enters( the battlefield)? tapped unless .*\.$|^as ~ enters, you may pay \d+ life\. if you don't, it enters tapped\.$").unwrap()
+});
+static DOESNT_UNTAP: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)^~ doesn't untap during your untap step\.$").unwrap());
+static ATTACHED_PT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(equipped|enchanted) creature gets ([+-]\d+)/([+-]\d+)(?: and has (.+))?\.$")
+        .unwrap()
+});
+static ATTACHED_KW: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)^(equipped|enchanted) creature has (.+)\.$").unwrap());
+static ANTHEM: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(other )?((?:[a-z]+ )*?)creatures you control get ([+-]\d+)/([+-]\d+)(?: and have (.+))?\.$").unwrap()
+});
+static ANTHEM_KW: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(other )?((?:[a-z]+ )*?)creatures you control have (.+)\.$").unwrap()
+});
 static EQUIP: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^equip (\{[^}]+\})+$").unwrap());
-static ENCHANT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^enchant (creature|land|artifact|enchantment|permanent|planeswalker|creature you control|land you control|artifact or creature)$").unwrap());
-static DECKBUILD_KW: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)^(partner( with .+)?|partner—.+|friends forever|choose a background|doctor's companion)$").unwrap());
+static ENCHANT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^enchant (creature|land|artifact|enchantment|permanent|planeswalker|creature you control|land you control|artifact or creature)$").unwrap()
+});
+static DECKBUILD_KW: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(partner( with .+)?|partner—.+|friends forever|choose a background|doctor's companion)$").unwrap()
+});
 
 fn n_word(w: &str) -> Option<u32> {
     match w.to_ascii_lowercase().as_str() {
@@ -306,11 +343,17 @@ fn parse_mana_body(body: &str) -> Option<(ManaProd, Option<String>)> {
     let b = body.trim();
     let lower = b.to_ascii_lowercase();
     if FIXED.is_match(b) {
-        let v = SYM.captures_iter(b).map(|c| ManaType::from_letter(&c[1]).unwrap()).collect();
+        let v = SYM
+            .captures_iter(b)
+            .map(|c| ManaType::from_letter(&c[1]).unwrap())
+            .collect();
         return Some((ManaProd::Fixed(v), None));
     }
     if ONE_OF.is_match(b) {
-        let v: Vec<ManaType> = SYM.captures_iter(b).map(|c| ManaType::from_letter(&c[1]).unwrap()).collect();
+        let v: Vec<ManaType> = SYM
+            .captures_iter(b)
+            .map(|c| ManaType::from_letter(&c[1]).unwrap())
+            .collect();
         return Some((ManaProd::OneOf(ManaTypeSet::of(&v)), None));
     }
     if lower == "one mana of any color" {
@@ -319,11 +362,19 @@ fn parse_mana_body(body: &str) -> Option<(ManaProd, Option<String>)> {
     if lower == "one mana of any color in your commander's color identity" {
         return Some((ManaProd::CommanderIdentity, None));
     }
-    if lower == "one mana of any type that a land an opponent controls could produce" || lower == "one mana of any color that a land an opponent controls could produce" {
-        return Some((ManaProd::OneOf(ManaTypeSet::of(&ManaType::COLORS)), Some("assumes opponents' lands can produce every color".into())));
+    if lower == "one mana of any type that a land an opponent controls could produce"
+        || lower == "one mana of any color that a land an opponent controls could produce"
+    {
+        return Some((
+            ManaProd::OneOf(ManaTypeSet::of(&ManaType::COLORS)),
+            Some("assumes opponents' lands can produce every color".into()),
+        ));
     }
-    static ONE_COLOR: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(two|three|four|five) mana of any one color$").unwrap());
-    static COMBO: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(two|three|four|five) mana in any combination of colors$").unwrap());
+    static ONE_COLOR: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"^(two|three|four|five) mana of any one color$").unwrap());
+    static COMBO: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"^(two|three|four|five) mana in any combination of colors$").unwrap()
+    });
     if let Some(c) = ONE_COLOR.captures(&lower) {
         return Some((ManaProd::AnyOneColor(n_word(&c[1])?), None));
     }
@@ -352,17 +403,28 @@ fn parse_keyword_list(s: &str) -> Option<KeywordSet> {
 }
 
 fn parse_filter(words: &str, other: bool) -> Option<Filter> {
-    let mut f = Filter { you_control: true, other, ..Default::default() };
+    let mut f = Filter {
+        you_control: true,
+        other,
+        ..Default::default()
+    };
     f.types.push(CardType::Creature);
     for w in words.split_whitespace() {
         let wl = w.to_ascii_lowercase();
         match wl.as_str() {
             "artifact" => f.types.push(CardType::Artifact),
             "enchantment" => f.types.push(CardType::Enchantment),
-            "legendary" | "nontoken" | "token" | "attacking" | "blocking" | "tapped" | "untapped" | "white" | "blue" | "black" | "red" | "green" | "colorless" | "multicolored" | "commander" | "historic" | "modified" | "outlaw" | "snow" => return None,
+            "legendary" | "nontoken" | "token" | "attacking" | "blocking" | "tapped"
+            | "untapped" | "white" | "blue" | "black" | "red" | "green" | "colorless"
+            | "multicolored" | "commander" | "historic" | "modified" | "outlaw" | "snow" => {
+                return None
+            }
             _ => {
                 let mut c = w.chars();
-                let cap: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+                let cap: String = c
+                    .next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default();
                 f.subtypes.push(cap);
             }
         }
@@ -376,19 +438,35 @@ use crate::parser::Parsed;
 pub(crate) fn parse_line_v0(line: &str) -> Option<Vec<Parsed>> {
     let l = line.trim();
     if let Some(c) = MANA_LINE.captures(l) {
-        let life: u32 = c.get(1).map(|m| m.as_str().parse().unwrap_or(0)).unwrap_or(0);
+        let life: u32 = c
+            .get(1)
+            .map(|m| m.as_str().parse().unwrap_or(0))
+            .unwrap_or(0);
         let (prod, mut note) = parse_mana_body(&c[2])?;
         let pain = c.get(3).is_some();
         if pain && note.is_none() {
             note = Some("1 damage to you modeled as paying 1 life".into());
         }
-        return Some(vec![Parsed::Mana(ManaAbilityDef { tap: true, life: life + pain as u32, prod, sacrifice: false, tap_others: None, input_generic: 0, condition: None }, note)]);
+        return Some(vec![Parsed::Mana(
+            ManaAbilityDef {
+                tap: true,
+                life: life + pain as u32,
+                prod,
+                sacrifice: false,
+                tap_others: None,
+                input_generic: 0,
+                condition: None,
+            },
+            note,
+        )]);
     }
     if ETB_TAPPED.is_match(l) {
         return Some(vec![Parsed::EntersTapped(None)]);
     }
     if ETB_TAPPED_UNLESS.is_match(l) {
-        return Some(vec![Parsed::EntersTapped(Some("conditional 'enters tapped': always enters tapped".into()))]);
+        return Some(vec![Parsed::EntersTapped(Some(
+            "conditional 'enters tapped': always enters tapped".into(),
+        ))]);
     }
     if DOESNT_UNTAP.is_match(l) {
         let mut k = KeywordSet::default();
@@ -400,24 +478,48 @@ pub(crate) fn parse_line_v0(line: &str) -> Option<Vec<Parsed>> {
             Some(m) => parse_keyword_list(m.as_str())?,
             None => KeywordSet::default(),
         };
-        return Some(vec![Parsed::Static(StaticDef::Attached { power: c[2].parse().ok()?, toughness: c[3].parse().ok()?, keywords: kw })]);
+        return Some(vec![Parsed::Static(StaticDef::Attached {
+            power: c[2].parse().ok()?,
+            toughness: c[3].parse().ok()?,
+            keywords: kw,
+        })]);
     }
     if let Some(c) = ATTACHED_KW.captures(l) {
         let kw = parse_keyword_list(&c[2])?;
-        return Some(vec![Parsed::Static(StaticDef::Attached { power: 0, toughness: 0, keywords: kw })]);
+        return Some(vec![Parsed::Static(StaticDef::Attached {
+            power: 0,
+            toughness: 0,
+            keywords: kw,
+        })]);
     }
     if let Some(c) = ANTHEM.captures(l) {
-        let filter = parse_filter(c.get(2).map(|m| m.as_str()).unwrap_or(""), c.get(1).is_some())?;
+        let filter = parse_filter(
+            c.get(2).map(|m| m.as_str()).unwrap_or(""),
+            c.get(1).is_some(),
+        )?;
         let kw = match c.get(5) {
             Some(m) => parse_keyword_list(m.as_str())?,
             None => KeywordSet::default(),
         };
-        return Some(vec![Parsed::Static(StaticDef::Anthem { filter, power: c[3].parse().ok()?, toughness: c[4].parse().ok()?, keywords: kw })]);
+        return Some(vec![Parsed::Static(StaticDef::Anthem {
+            filter,
+            power: c[3].parse().ok()?,
+            toughness: c[4].parse().ok()?,
+            keywords: kw,
+        })]);
     }
     if let Some(c) = ANTHEM_KW.captures(l) {
-        let filter = parse_filter(c.get(2).map(|m| m.as_str()).unwrap_or(""), c.get(1).is_some())?;
+        let filter = parse_filter(
+            c.get(2).map(|m| m.as_str()).unwrap_or(""),
+            c.get(1).is_some(),
+        )?;
         let kw = parse_keyword_list(&c[3])?;
-        return Some(vec![Parsed::Static(StaticDef::Anthem { filter, power: 0, toughness: 0, keywords: kw })]);
+        return Some(vec![Parsed::Static(StaticDef::Anthem {
+            filter,
+            power: 0,
+            toughness: 0,
+            keywords: kw,
+        })]);
     }
     // Keyword lines: comma/semicolon-separated items, each a known keyword or parameterized keyword.
     let mut out = vec![];
@@ -518,8 +620,20 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
     fd.power = p;
     fd.toughness = t;
     if !(pok && tok) {
-        notes.push(format!("{}: characteristic-defining power/toughness ({}/{}) not implemented; treated as 0", f.name, f.power.clone().unwrap_or_default(), f.toughness.clone().unwrap_or_default()));
-        fd.lines.push(LineReport { text: format!("P/T {}/{}", f.power.clone().unwrap_or_default(), f.toughness.clone().unwrap_or_default()), status: LineStatus::Unparsed });
+        notes.push(format!(
+            "{}: characteristic-defining power/toughness ({}/{}) not implemented; treated as 0",
+            f.name,
+            f.power.clone().unwrap_or_default(),
+            f.toughness.clone().unwrap_or_default()
+        ));
+        fd.lines.push(LineReport {
+            text: format!(
+                "P/T {}/{}",
+                f.power.clone().unwrap_or_default(),
+                f.toughness.clone().unwrap_or_default()
+            ),
+            status: LineStatus::Unparsed,
+        });
     }
     // Intrinsic mana abilities from basic land types.
     if fd.type_line.has(CardType::Land) {
@@ -530,18 +644,38 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
             }
         }
         if !types.is_empty() {
-            let prod = if types.len() == 1 { ManaProd::Fixed(types) } else { ManaProd::OneOf(ManaTypeSet::of(&types)) };
-            fd.mana_abilities.push(ManaAbilityDef { tap: true, life: 0, prod, sacrifice: false, tap_others: None, input_generic: 0, condition: None });
+            let prod = if types.len() == 1 {
+                ManaProd::Fixed(types)
+            } else {
+                ManaProd::OneOf(ManaTypeSet::of(&types))
+            };
+            fd.mana_abilities.push(ManaAbilityDef {
+                tap: true,
+                life: 0,
+                prod,
+                sacrifice: false,
+                tap_others: None,
+                input_generic: 0,
+                condition: None,
+            });
         }
     }
     let is_spell_face = fd.type_line.has(CardType::Instant) || fd.type_line.has(CardType::Sorcery);
-    let lines: Vec<&str> = text.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i];
         let lower = line.to_lowercase();
         // Modal spells: "Choose one —" followed by "• mode" lines.
-        if is_spell_face && (lower == "choose one —" || lower == "choose one or both —" || lower == "choose two —") {
+        if is_spell_face
+            && (lower == "choose one —"
+                || lower == "choose one or both —"
+                || lower == "choose two —")
+        {
             let choose = if lower == "choose two —" { 2 } else { 1 };
             let mut j = i + 1;
             let mut modes = vec![];
@@ -557,13 +691,32 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
             }
             let block: Vec<String> = lines[i..j].iter().map(|s| s.to_string()).collect();
             if ok && !modes.is_empty() {
-                let sp = fd.spell.get_or_insert(crate::script::SpellDef { targets: vec![], effects: vec![], modes: vec![], choose: 0 });
+                let sp = fd.spell.get_or_insert(crate::script::SpellDef {
+                    targets: vec![],
+                    effects: vec![],
+                    modes: vec![],
+                    choose: 0,
+                });
                 sp.modes = modes;
-                sp.choose = if lower == "choose one or both —" { 1 } else { choose };
-                let st = if lower == "choose one or both —" || choose == 2 { LineStatus::Approximated("modal spell: exactly one mode is chosen".into()) } else { LineStatus::Implemented };
-                fd.lines.push(LineReport { text: block.join(" "), status: st });
+                sp.choose = if lower == "choose one or both —" {
+                    1
+                } else {
+                    choose
+                };
+                let st = if lower == "choose one or both —" || choose == 2 {
+                    LineStatus::Approximated("modal spell: exactly one mode is chosen".into())
+                } else {
+                    LineStatus::Implemented
+                };
+                fd.lines.push(LineReport {
+                    text: block.join(" "),
+                    status: st,
+                });
             } else {
-                fd.lines.push(LineReport { text: block.join(" "), status: LineStatus::Unparsed });
+                fd.lines.push(LineReport {
+                    text: block.join(" "),
+                    status: LineStatus::Unparsed,
+                });
             }
             i = j;
             continue;
@@ -594,7 +747,12 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
                         Parsed::DeckBuilding | Parsed::NoOp => {}
                         Parsed::Approx(n) => st = LineStatus::Approximated(n),
                         Parsed::Spell(sp) => {
-                            let cur = fd.spell.get_or_insert(crate::script::SpellDef { targets: vec![], effects: vec![], modes: vec![], choose: 0 });
+                            let cur = fd.spell.get_or_insert(crate::script::SpellDef {
+                                targets: vec![],
+                                effects: vec![],
+                                modes: vec![],
+                                choose: 0,
+                            });
                             let off = cur.targets.len() as u8;
                             let mut effs = sp.effects;
                             crate::script::offset_targets(&mut effs, off);
@@ -603,7 +761,9 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
                         }
                         Parsed::Trigger(t) => {
                             if contains_may(&t.effects) {
-                                st = LineStatus::Approximated("optional ('you may') effects are always performed".into());
+                                st = LineStatus::Approximated(
+                                    "optional ('you may') effects are always performed".into(),
+                                );
                             }
                             fd.triggers.push(t)
                         }
@@ -619,7 +779,10 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
                 st
             }
         };
-        fd.lines.push(LineReport { text: line.to_string(), status });
+        fd.lines.push(LineReport {
+            text: line.to_string(),
+            status,
+        });
         i += 1;
     }
     // A CDA line fixes the "*" P/T note.
@@ -631,7 +794,10 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
     }
     // Auras without a parsed enchant restriction cannot be cast correctly.
     if fd.type_line.has_sub("Aura") && fd.enchant.is_none() {
-        notes.push(format!("{}: Aura with an unsupported 'Enchant' restriction; cannot be cast", f.name));
+        notes.push(format!(
+            "{}: Aura with an unsupported 'Enchant' restriction; cannot be cast",
+            f.name
+        ));
     }
     fd
 }
@@ -656,14 +822,18 @@ pub(crate) fn compile_depth(card: &Card, depth: u32) -> CardDef {
         color_identity: card.color_identity,
         tier,
         notes,
-        tags: mtg_cards::tags::derive_tags(card).into_iter().map(String::from).collect(),
+        tags: mtg_cards::tags::derive_tags(card)
+            .into_iter()
+            .map(String::from)
+            .collect(),
         is_token: card.is_token,
         script: COMPILER_VERSION.into(),
     }
 }
 
 fn contains_may(effs: &[crate::script::Effect]) -> bool {
-    effs.iter().any(|e| matches!(e, crate::script::Effect::May { .. }))
+    effs.iter()
+        .any(|e| matches!(e, crate::script::Effect::May { .. }))
 }
 
 /// Fidelity tier from line statuses, layout, card types, Auras and created tokens; adds notes.
@@ -702,9 +872,15 @@ pub(crate) fn tier_of(faces: &[FaceDef], notes: &mut Vec<String>, card: &Card, d
         tier = tier.max(Tier::B);
     }
     if unparsed > 0 {
-        notes.push(format!("{unparsed} of {total} rules lines inert (not yet implemented)"));
+        notes.push(format!(
+            "{unparsed} of {total} rules lines inert (not yet implemented)"
+        ));
     }
-    if card.faces.iter().any(|f| f.type_line.types.contains(&CardType::Other)) {
+    if card
+        .faces
+        .iter()
+        .any(|f| f.type_line.types.contains(&CardType::Other))
+    {
         tier = Tier::X;
         notes.push("card type not representable (e.g. Plane, Scheme, Dungeon, Conspiracy)".into());
     }
@@ -721,7 +897,12 @@ pub(crate) fn tier_of(faces: &[FaceDef], notes: &mut Vec<String>, card: &Card, d
             let td = crate::effects::compile_token_depth(&sp, depth + 1);
             if td.tier > Tier::A {
                 tier = tier.max(td.tier);
-                notes.push(format!("creates {} token whose rules are tier {:?}: {}", sp.name, td.tier, td.notes.join("; ")));
+                notes.push(format!(
+                    "creates {} token whose rules are tier {:?}: {}",
+                    sp.name,
+                    td.tier,
+                    td.notes.join("; ")
+                ));
             }
         }
     }

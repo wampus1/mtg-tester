@@ -100,26 +100,70 @@ impl GameState {
                     hand_size: self.zones.hand[p.id as usize].len(),
                     library_size: self.zones.library[p.id as usize].len(),
                     lost: p.lost,
-                    commander_damage_taken: p.commander_damage.iter().map(|(k, v)| (*k, *v)).collect(),
+                    commander_damage_taken: p
+                        .commander_damage
+                        .iter()
+                        .map(|(k, v)| (*k, *v))
+                        .collect(),
                     commander_tax: p.commander_casts.iter().map(|c| 2 * c).collect(),
                     lands_played: p.lands_played,
                     land_plays_allowed: p.land_plays_allowed,
                     turns_taken: p.turns_taken,
                 })
                 .collect(),
-            my_hand: self.zones.hand[me as usize].iter().map(|&id| self.object_view(id)).collect(),
-            battlefield: self.zones.battlefield.iter().map(|&id| self.object_view(id)).collect(),
-            graveyards: self.zones.graveyard.iter().map(|g| g.iter().map(|&id| self.object_view(id)).collect()).collect(),
-            exile: self.zones.exile.iter().map(|&id| self.object_view(id)).collect(),
-            command: self.zones.command.iter().map(|&id| self.object_view(id)).collect(),
-            stack: self.stack_objects().map(|id| self.object_view(id)).collect(),
-            pending: if self.pending.player() == Some(me) { self.pending.clone() } else { Pending::None },
+            my_hand: self.zones.hand[me as usize]
+                .iter()
+                .map(|&id| self.object_view(id))
+                .collect(),
+            battlefield: self
+                .zones
+                .battlefield
+                .iter()
+                .map(|&id| self.object_view(id))
+                .collect(),
+            graveyards: self
+                .zones
+                .graveyard
+                .iter()
+                .map(|g| g.iter().map(|&id| self.object_view(id)).collect())
+                .collect(),
+            exile: self
+                .zones
+                .exile
+                .iter()
+                .map(|&id| self.object_view(id))
+                .collect(),
+            command: self
+                .zones
+                .command
+                .iter()
+                .map(|&id| self.object_view(id))
+                .collect(),
+            stack: self
+                .stack_objects()
+                .map(|id| self.object_view(id))
+                .collect(),
+            pending: if self.pending.player() == Some(me) {
+                self.pending.clone()
+            } else {
+                Pending::None
+            },
             combat: self.combat.clone(),
             choice_objects: match &self.pending {
-                Pending::Choose { player, options, .. } if *player == me => options.iter().filter(|&&id| self.try_obj(id).is_some()).map(|&id| self.object_view(id)).collect(),
+                Pending::Choose {
+                    player, options, ..
+                } if *player == me => options
+                    .iter()
+                    .filter(|&&id| self.try_obj(id).is_some())
+                    .map(|&id| self.object_view(id))
+                    .collect(),
                 _ => vec![],
             },
-            mana_available: if self.alive(me) { self.mana_available(me) } else { 0 },
+            mana_available: if self.alive(me) {
+                self.mana_available(me)
+            } else {
+                0
+            },
         }
     }
 
@@ -151,20 +195,39 @@ impl GameState {
 
     /// Plain-text explanation of an object's characteristics.
     pub fn explain(&self, id: ObjectId) -> String {
-        let Some(o) = self.try_obj(id) else { return format!("{id} does not exist (it may have changed zones)") };
+        let Some(o) = self.try_obj(id) else {
+            return format!("{id} does not exist (it may have changed zones)");
+        };
         let d = &self.defs[o.def as usize];
         let f = self.face_of(id);
         let c = self.chars(id);
-        let mut s = format!("{} {} in {:?}, owner {}, controller {}\n", d.name, id, o.zone, o.owner, o.controller);
-        s.push_str(&format!("  base {}/{} -> effective {}/{}\n", f.power.unwrap_or(0), f.toughness.unwrap_or(0), c.power, c.toughness));
+        let mut s = format!(
+            "{} {} in {:?}, owner {}, controller {}\n",
+            d.name, id, o.zone, o.owner, o.controller
+        );
+        s.push_str(&format!(
+            "  base {}/{} -> effective {}/{}\n",
+            f.power.unwrap_or(0),
+            f.toughness.unwrap_or(0),
+            c.power,
+            c.toughness
+        ));
         for (k, v) in &o.counters {
             s.push_str(&format!("  counters {k:?} x{v}\n"));
         }
         for &src in &self.zones.battlefield {
             for st in &self.face_of(src).statics {
-                if let crate::behavior::StaticDef::Attached { power, toughness, .. } = st {
+                if let crate::behavior::StaticDef::Attached {
+                    power, toughness, ..
+                } = st
+                {
                     if self.obj(src).attached_to == Some(id) {
-                        s.push_str(&format!("  {:+}/{:+} from {} (attached)\n", power, toughness, self.name(src)));
+                        s.push_str(&format!(
+                            "  {:+}/{:+} from {} (attached)\n",
+                            power,
+                            toughness,
+                            self.name(src)
+                        ));
                     }
                 }
             }

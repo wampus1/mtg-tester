@@ -39,23 +39,62 @@ fn base_cards() -> Vec<mtg_cards::Card> {
         basic("Forest"),
         card("Bear", "{1}{G}", "Creature — Bear", "", Some(("2", "2"))),
         card("Rock", "{2}", "Artifact", "", None),
-        card("Big Bear", "{4}{G}", "Creature — Bear", "", Some(("4", "4"))),
+        card(
+            "Big Bear",
+            "{4}{G}",
+            "Creature — Bear",
+            "",
+            Some(("4", "4")),
+        ),
     ]
 }
 
 fn run(case: &Case) {
     let mut cards = base_cards();
-    cards.push(card("Subject", "{G}", case.kind, case.text, if case.kind.contains("Creature") { Some(("1", "1")) } else { None }));
+    cards.push(card(
+        "Subject",
+        "{G}",
+        case.kind,
+        case.text,
+        if case.kind.contains("Creature") {
+            Some(("1", "1"))
+        } else {
+            None
+        },
+    ));
     let d = Defs::new(cards);
     let subject = &d.defs[d.idx("Subject") as usize];
-    assert_eq!(subject.tier, Tier::A, "'{}' should compile exactly: {:?}", case.text, subject.faces[0].lines);
+    assert_eq!(
+        subject.tier,
+        Tier::A,
+        "'{}' should compile exactly: {:?}",
+        case.text,
+        subject.faces[0].lines
+    );
     let mut lib = d.many("Forest", 40);
     lib.extend(d.many("Bear", 10));
     let setups = vec![
-        PlayerSetup { name: "A".into(), kind: PlayerKind::Active, commanders: vec![], library: lib.clone() },
-        PlayerSetup { name: "B".into(), kind: PlayerKind::Active, commanders: vec![], library: lib },
+        PlayerSetup {
+            name: "A".into(),
+            kind: PlayerKind::Active,
+            commanders: vec![],
+            library: lib.clone(),
+        },
+        PlayerSetup {
+            name: "B".into(),
+            kind: PlayerKind::Active,
+            commanders: vec![],
+            library: lib,
+        },
     ];
-    let mut st = GameState::new(GameConfig { seed: 5, ..Default::default() }, d.defs.clone(), setups);
+    let mut st = GameState::new(
+        GameConfig {
+            seed: 5,
+            ..Default::default()
+        },
+        d.defs.clone(),
+        setups,
+    );
     st.apply(Action::Keep).unwrap();
     st.apply(Action::Keep).unwrap();
     for (p, names) in [(0u8, case.mine), (1u8, case.theirs)] {
@@ -79,13 +118,20 @@ fn run(case: &Case) {
     pass_until(&mut st, Step::Main1, 1);
     let before = snapshot(&st);
     let acts = st.legal_actions();
-    let casts: Vec<&Action> = acts.iter().filter(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Subject")).collect();
+    let casts: Vec<&Action> = acts
+        .iter()
+        .filter(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Subject"))
+        .collect();
     assert!(!casts.is_empty(), "'{}' not castable", case.text);
     let pick = casts
         .iter()
         .find(|a| match a {
             Action::Cast { targets, .. } => match targets.first() {
-                Some(Target::Object(o)) => (st.obj(*o).controller == 1) == case.target_opponent && st.obj(*o).zone == Zone::Battlefield || matches!(st.obj(*o).zone, Zone::Graveyard(_)),
+                Some(Target::Object(o)) => {
+                    (st.obj(*o).controller == 1) == case.target_opponent
+                        && st.obj(*o).zone == Zone::Battlefield
+                        || matches!(st.obj(*o).zone, Zone::Graveyard(_))
+                }
                 Some(Target::Player(p)) => (*p == 1) == case.target_opponent,
                 _ => true,
             },
@@ -98,12 +144,18 @@ fn run(case: &Case) {
     // Resolve, answering choices with the first option (but finishing optional picks only when forced).
     for _ in 0..100 {
         match &st.pending {
-            Pending::Priority { .. } if !st.zones.stack.is_empty() => st.apply(Action::PassPriority).unwrap(),
+            Pending::Priority { .. } if !st.zones.stack.is_empty() => {
+                st.apply(Action::PassPriority).unwrap()
+            }
             Pending::Priority { .. } => break,
             Pending::YesNo { .. } => st.apply(Action::ChooseOption(1)).unwrap(),
             _ => {
                 let acts = st.legal_actions();
-                let a = acts.iter().find(|a| !matches!(a, Action::FinishDeclaration | Action::PassPriority)).cloned().unwrap_or(acts[0].clone());
+                let a = acts
+                    .iter()
+                    .find(|a| !matches!(a, Action::FinishDeclaration | Action::PassPriority))
+                    .cloned()
+                    .unwrap_or(acts[0].clone());
                 st.apply(a).unwrap();
             }
         }

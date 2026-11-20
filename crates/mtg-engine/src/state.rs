@@ -14,10 +14,20 @@ pub type PlayerId = u8;
 pub mod vecmap {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::collections::BTreeMap;
-    pub fn serialize<K: Serialize + Ord, V: Serialize, S: Serializer>(m: &BTreeMap<K, V>, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<K: Serialize + Ord, V: Serialize, S: Serializer>(
+        m: &BTreeMap<K, V>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
         s.collect_seq(m.iter())
     }
-    pub fn deserialize<'de, K: Deserialize<'de> + Ord, V: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<K, V>, D::Error> {
+    pub fn deserialize<
+        'de,
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    >(
+        d: D,
+    ) -> Result<BTreeMap<K, V>, D::Error> {
         let v: Vec<(K, V)> = Vec::deserialize(d)?;
         Ok(v.into_iter().collect())
     }
@@ -176,9 +186,17 @@ pub struct AbilityOnStack {
 pub enum AbilityKind {
     Equip,
     /// Triggered ability `index` of face `face` of definition `def`.
-    Triggered { def: DefIdx, face: u8, index: u16 },
+    Triggered {
+        def: DefIdx,
+        face: u8,
+        index: u16,
+    },
     /// Activated ability `index` (into `FaceDef::activated`).
-    Activated { def: DefIdx, face: u8, index: u16 },
+    Activated {
+        def: DefIdx,
+        face: u8,
+        index: u16,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,20 +284,58 @@ pub enum DamageTarget {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Pending {
     None,
-    Mulligan { player: PlayerId },
-    Bottom { player: PlayerId, remaining: u32 },
-    Priority { player: PlayerId },
-    DeclareAttackers { player: PlayerId },
-    DeclareBlockers { player: PlayerId },
-    AssignDamage { player: PlayerId, attacker: ObjectId, options: Vec<Vec<(DamageTarget, i32)>> },
-    CommanderToCommandZone { player: PlayerId, object: ObjectId },
+    Mulligan {
+        player: PlayerId,
+    },
+    Bottom {
+        player: PlayerId,
+        remaining: u32,
+    },
+    Priority {
+        player: PlayerId,
+    },
+    DeclareAttackers {
+        player: PlayerId,
+    },
+    DeclareBlockers {
+        player: PlayerId,
+    },
+    AssignDamage {
+        player: PlayerId,
+        attacker: ObjectId,
+        options: Vec<Vec<(DamageTarget, i32)>>,
+    },
+    CommanderToCommandZone {
+        player: PlayerId,
+        object: ObjectId,
+    },
     /// Pick objects one at a time (`Action::Pick`), then `FinishDeclaration` once `min` are picked.
-    Choose { player: PlayerId, purpose: String, options: Vec<ObjectId>, min: u32, max: u32, picked: Vec<ObjectId> },
+    Choose {
+        player: PlayerId,
+        purpose: String,
+        options: Vec<ObjectId>,
+        min: u32,
+        max: u32,
+        picked: Vec<ObjectId>,
+    },
     /// Choose targets for a triggered ability being put on the stack.
-    ChooseTargets { player: PlayerId, trigger: PendingTrigger, options: Vec<Vec<Target>> },
-    YesNo { player: PlayerId, prompt: String },
-    LegendRule { player: PlayerId, candidates: Vec<ObjectId> },
-    Discard { player: PlayerId, remaining: u32 },
+    ChooseTargets {
+        player: PlayerId,
+        trigger: PendingTrigger,
+        options: Vec<Vec<Target>>,
+    },
+    YesNo {
+        player: PlayerId,
+        prompt: String,
+    },
+    LegendRule {
+        player: PlayerId,
+        candidates: Vec<ObjectId>,
+    },
+    Discard {
+        player: PlayerId,
+        remaining: u32,
+    },
     GameOver,
 }
 
@@ -287,7 +343,18 @@ impl Pending {
     pub fn player(&self) -> Option<PlayerId> {
         use Pending::*;
         match self {
-            Mulligan { player } | Bottom { player, .. } | Priority { player } | DeclareAttackers { player } | DeclareBlockers { player } | AssignDamage { player, .. } | CommanderToCommandZone { player, .. } | LegendRule { player, .. } | Discard { player, .. } | Choose { player, .. } | ChooseTargets { player, .. } | YesNo { player, .. } => Some(*player),
+            Mulligan { player }
+            | Bottom { player, .. }
+            | Priority { player }
+            | DeclareAttackers { player }
+            | DeclareBlockers { player }
+            | AssignDamage { player, .. }
+            | CommanderToCommandZone { player, .. }
+            | LegendRule { player, .. }
+            | Discard { player, .. }
+            | Choose { player, .. }
+            | ChooseTargets { player, .. }
+            | YesNo { player, .. } => Some(*player),
             None | GameOver => Option::None,
         }
     }
@@ -308,17 +375,47 @@ pub struct PendingTrigger {
 /// What to do with the objects picked in a `Pending::Choose`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Awaiting {
-    Search { to: crate::script::SearchDest, player: PlayerId },
-    Discard { player: PlayerId },
-    Sacrifice { player: PlayerId },
-    PutOnTop { player: PlayerId },
-    Scry { player: PlayerId, cards: Vec<ObjectId> },
-    Surveil { player: PlayerId, cards: Vec<ObjectId> },
-    LandFromHand { player: PlayerId, tapped: bool },
-    Dig { player: PlayerId, cards: Vec<ObjectId>, rest_to_graveyard: bool },
-    ReturnToHand { player: PlayerId },
-    May { effects: Vec<crate::script::Effect> },
-    Unless { payer: PlayerId, cost: mtg_cards::ManaCost, effects: Vec<crate::script::Effect> },
+    Search {
+        to: crate::script::SearchDest,
+        player: PlayerId,
+    },
+    Discard {
+        player: PlayerId,
+    },
+    Sacrifice {
+        player: PlayerId,
+    },
+    PutOnTop {
+        player: PlayerId,
+    },
+    Scry {
+        player: PlayerId,
+        cards: Vec<ObjectId>,
+    },
+    Surveil {
+        player: PlayerId,
+        cards: Vec<ObjectId>,
+    },
+    LandFromHand {
+        player: PlayerId,
+        tapped: bool,
+    },
+    Dig {
+        player: PlayerId,
+        cards: Vec<ObjectId>,
+        rest_to_graveyard: bool,
+    },
+    ReturnToHand {
+        player: PlayerId,
+    },
+    May {
+        effects: Vec<crate::script::Effect>,
+    },
+    Unless {
+        payer: PlayerId,
+        cost: mtg_cards::ManaCost,
+        effects: Vec<crate::script::Effect>,
+    },
 }
 
 /// An ability or spell in the middle of resolving (resumable across decisions).
@@ -394,7 +491,14 @@ fn default_bf_cap() -> u32 {
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { actions_per_turn: 3000, total_actions: 200_000, sba_iterations: 1000, stack_depth: 500, solver_nodes: 200_000, battlefield_objects: 1000 }
+        Caps {
+            actions_per_turn: 3000,
+            total_actions: 200_000,
+            sba_iterations: 1000,
+            stack_depth: 500,
+            solver_nodes: 200_000,
+            battlefield_objects: 1000,
+        }
     }
 }
 
@@ -422,7 +526,17 @@ pub struct GameConfig {
 
 impl Default for GameConfig {
     fn default() -> Self {
-        GameConfig { seed: 0, starting_life: 40, max_turns: 60, free_first_mulligan: true, skip_first_draw: SkipFirstDraw::Auto, record_events: true, caps: Caps::default(), randomize_seats: false, max_mulligans: 6 }
+        GameConfig {
+            seed: 0,
+            starting_life: 40,
+            max_turns: 60,
+            free_first_mulligan: true,
+            skip_first_draw: SkipFirstDraw::Auto,
+            record_events: true,
+            caps: Caps::default(),
+            randomize_seats: false,
+            max_mulligans: 6,
+        }
     }
 }
 
@@ -499,16 +613,24 @@ pub struct GameState {
 
 impl std::fmt::Debug for GameState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "GameState(turn {}, step {:?}, pending {:?})", self.turn.number, self.turn.step, self.pending)
+        write!(
+            f,
+            "GameState(turn {}, step {:?}, pending {:?})",
+            self.turn.number, self.turn.step, self.pending
+        )
     }
 }
 
 impl GameState {
     pub fn obj(&self, id: ObjectId) -> &GameObject {
-        self.objects.get(&id).unwrap_or_else(|| panic!("no object {id}"))
+        self.objects
+            .get(&id)
+            .unwrap_or_else(|| panic!("no object {id}"))
     }
     pub fn obj_mut(&mut self, id: ObjectId) -> &mut GameObject {
-        self.objects.get_mut(&id).unwrap_or_else(|| panic!("no object {id}"))
+        self.objects
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("no object {id}"))
     }
     pub fn try_obj(&self, id: ObjectId) -> Option<&GameObject> {
         self.objects.get(&id)
@@ -522,7 +644,9 @@ impl GameState {
         &d.faces[(o.face as usize).min(d.faces.len() - 1)]
     }
     pub fn name(&self, id: ObjectId) -> String {
-        self.try_obj(id).map(|o| self.defs[o.def as usize].name.clone()).unwrap_or_else(|| format!("{id}"))
+        self.try_obj(id)
+            .map(|o| self.defs[o.def as usize].name.clone())
+            .unwrap_or_else(|| format!("{id}"))
     }
     pub fn player(&self, p: PlayerId) -> &Player {
         &self.players[p as usize]
@@ -537,13 +661,24 @@ impl GameState {
     pub fn apnap_from(&self, from: PlayerId) -> Vec<PlayerId> {
         let n = self.seats.len();
         let start = self.seats.iter().position(|&p| p == from).unwrap_or(0);
-        (0..n).map(|i| self.seats[(start + i) % n]).filter(|&p| self.alive(p) && self.players[p as usize].kind == PlayerKind::Active).collect()
+        (0..n)
+            .map(|i| self.seats[(start + i) % n])
+            .filter(|&p| self.alive(p) && self.players[p as usize].kind == PlayerKind::Active)
+            .collect()
     }
     pub fn opponents(&self, p: PlayerId) -> Vec<PlayerId> {
-        self.seats.iter().copied().filter(|&q| q != p && self.alive(q)).collect()
+        self.seats
+            .iter()
+            .copied()
+            .filter(|&q| q != p && self.alive(q))
+            .collect()
     }
     pub fn battlefield_of(&self, p: PlayerId) -> impl Iterator<Item = ObjectId> + '_ {
-        self.zones.battlefield.iter().copied().filter(move |&id| self.obj(id).controller == p)
+        self.zones
+            .battlefield
+            .iter()
+            .copied()
+            .filter(move |&id| self.obj(id).controller == p)
     }
     pub fn hand(&self, p: PlayerId) -> &[ObjectId] {
         &self.zones.hand[p as usize]

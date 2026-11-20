@@ -6,10 +6,22 @@ use mtg_engine::*;
 use std::sync::Arc;
 
 fn install_subtypes() {
-    let _ = mtg_engine::forge::KNOWN_SUBTYPES.set(["Bear", "Forest", "Island", "Human", "Goblin"].iter().map(|s| s.to_string()).collect());
+    let _ = mtg_engine::forge::KNOWN_SUBTYPES.set(
+        ["Bear", "Forest", "Island", "Human", "Goblin"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    );
 }
 
-fn fdef(name: &str, cost: &str, types: &str, pt: Option<(&str, &str)>, loyalty: Option<&str>, script: &str) -> CardDef {
+fn fdef(
+    name: &str,
+    cost: &str,
+    types: &str,
+    pt: Option<(&str, &str)>,
+    loyalty: Option<&str>,
+    script: &str,
+) -> CardDef {
     install_subtypes();
     let mut c = card(name, cost, types, "(see script)", pt);
     if let Some(l) = loyalty {
@@ -25,16 +37,45 @@ struct World {
 }
 
 fn world(extra: Vec<CardDef>, mine: &[&str], theirs: &[&str], hand: &[&str]) -> World {
-    let mut defs: Vec<CardDef> = vec![basic("Forest"), basic("Island"), card("Bear", "{1}{G}", "Creature — Bear", "", Some(("2", "2"))), card("Rock", "{2}", "Artifact", "", None)].iter().map(mtg_engine::behavior::compile).collect();
+    let mut defs: Vec<CardDef> = vec![
+        basic("Forest"),
+        basic("Island"),
+        card("Bear", "{1}{G}", "Creature — Bear", "", Some(("2", "2"))),
+        card("Rock", "{2}", "Artifact", "", None),
+    ]
+    .iter()
+    .map(mtg_engine::behavior::compile)
+    .collect();
     defs.extend(extra);
     let defs = Arc::new(defs);
-    let idx = |n: &str| defs.iter().position(|d| d.name == n).unwrap_or_else(|| panic!("{n}")) as u32;
+    let idx = |n: &str| {
+        defs.iter()
+            .position(|d| d.name == n)
+            .unwrap_or_else(|| panic!("{n}")) as u32
+    };
     let lib = vec![idx("Forest"); 40];
     let setups = vec![
-        PlayerSetup { name: "A".into(), kind: PlayerKind::Active, commanders: vec![], library: lib.clone() },
-        PlayerSetup { name: "B".into(), kind: PlayerKind::Active, commanders: vec![], library: lib },
+        PlayerSetup {
+            name: "A".into(),
+            kind: PlayerKind::Active,
+            commanders: vec![],
+            library: lib.clone(),
+        },
+        PlayerSetup {
+            name: "B".into(),
+            kind: PlayerKind::Active,
+            commanders: vec![],
+            library: lib,
+        },
     ];
-    let mut st = GameState::new(GameConfig { seed: 11, ..Default::default() }, defs.clone(), setups);
+    let mut st = GameState::new(
+        GameConfig {
+            seed: 11,
+            ..Default::default()
+        },
+        defs.clone(),
+        setups,
+    );
     st.apply(Action::Keep).unwrap();
     st.apply(Action::Keep).unwrap();
     for (p, names) in [(0u8, mine), (1u8, theirs)] {
@@ -60,11 +101,17 @@ fn world(extra: Vec<CardDef>, mine: &[&str], theirs: &[&str], hand: &[&str]) -> 
 fn resolve(st: &mut GameState) {
     for _ in 0..60 {
         match &st.pending {
-            Pending::Priority { .. } if !st.zones.stack.is_empty() => st.apply(Action::PassPriority).unwrap(),
+            Pending::Priority { .. } if !st.zones.stack.is_empty() => {
+                st.apply(Action::PassPriority).unwrap()
+            }
             Pending::Priority { .. } => return,
             Pending::YesNo { .. } => st.apply(Action::ChooseOption(1)).unwrap(),
             _ => {
-                let a = st.legal_actions().into_iter().find(|a| !matches!(a, Action::FinishDeclaration)).unwrap_or(Action::FinishDeclaration);
+                let a = st
+                    .legal_actions()
+                    .into_iter()
+                    .find(|a| !matches!(a, Action::FinishDeclaration))
+                    .unwrap_or(Action::FinishDeclaration);
                 st.apply(a).unwrap();
             }
         }
@@ -94,7 +141,10 @@ fn planeswalker_loyalty_abilities() {
     let walker = on_battlefield(st, "Test Walker")[0];
     assert_eq!(st.obj(walker).counters[&CounterKind::Loyalty], 4);
     assert_eq!(st.hand(0).len(), h + 1);
-    assert!(!activate(st, "Test Walker", 1, |_| true), "only one loyalty ability per turn");
+    assert!(
+        !activate(st, "Test Walker", 1, |_| true),
+        "only one loyalty ability per turn"
+    );
     pass_until(st, Step::Main1, 2);
     assert!(activate(st, "Test Walker", 1, |t| t == [Target::Player(1)]));
     assert_eq!(st.obj(walker).counters[&CounterKind::Loyalty], 1);
@@ -104,21 +154,53 @@ fn planeswalker_loyalty_abilities() {
 
 #[test]
 fn sacrifice_cost_and_dig() {
-    let altar = fdef("Altar", "{3}", "Artifact", None, None, "A:AB$ Draw | Cost$ Sac<1/Creature> | NumCards$ 1 | SpellDescription$ Draw a card.");
-    assert_eq!(altar.tier, Tier::B, "cost choice is a fixed rule: {:?}", altar.front().lines);
-    let dig = fdef("Peek Four", "{U}", "Instant", None, None, "A:SP$ Dig | DigNum$ 4 | ChangeNum$ 1 | SpellDescription$ Look at the top four, take one.");
+    let altar = fdef(
+        "Altar",
+        "{3}",
+        "Artifact",
+        None,
+        None,
+        "A:AB$ Draw | Cost$ Sac<1/Creature> | NumCards$ 1 | SpellDescription$ Draw a card.",
+    );
+    assert_eq!(
+        altar.tier,
+        Tier::B,
+        "cost choice is a fixed rule: {:?}",
+        altar.front().lines
+    );
+    let dig = fdef(
+        "Peek Four",
+        "{U}",
+        "Instant",
+        None,
+        None,
+        "A:SP$ Dig | DigNum$ 4 | ChangeNum$ 1 | SpellDescription$ Look at the top four, take one.",
+    );
     assert_eq!(dig.tier, Tier::A, "{:?}", dig.front().lines);
-    let mut w = world(vec![altar, dig], &["Altar", "Bear", "Island"], &[], &["Peek Four"]);
+    let mut w = world(
+        vec![altar, dig],
+        &["Altar", "Bear", "Island"],
+        &[],
+        &["Peek Four"],
+    );
     let st = &mut w.st;
     let (h, l) = (st.hand(0).len(), st.library(0).len());
     assert!(activate(st, "Altar", 0, |_| true));
     assert!(on_battlefield(st, "Bear").is_empty(), "bear sacrificed");
     assert_eq!(st.hand(0).len(), h + 1);
-    let a = st.legal_actions().into_iter().find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Peek Four")).unwrap();
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Peek Four"))
+        .unwrap();
     st.apply(a).unwrap();
     resolve(st);
     assert_eq!(st.hand(0).len(), h + 1, "cast one, took one");
-    assert_eq!(st.library(0).len(), l - 2, "one draw, one dig pick; the other three went to the bottom");
+    assert_eq!(
+        st.library(0).len(),
+        l - 2,
+        "one draw, one dig pick; the other three went to the bottom"
+    );
 }
 
 #[test]
@@ -129,15 +211,28 @@ fn conditional_static_and_granted_mana_and_hand_size() {
     for d in [&captain, &lantern, &tower] {
         assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.front().lines);
     }
-    let mut w = world(vec![captain, lantern, tower], &["Captain", "Bear", "Rock", "Forest", "Tower"], &[], &[]);
+    let mut w = world(
+        vec![captain, lantern, tower],
+        &["Captain", "Bear", "Rock", "Forest", "Tower"],
+        &[],
+        &[],
+    );
     let st = &mut w.st;
     let bear = on_battlefield(st, "Bear")[0];
     assert_eq!(st.chars(bear).power, 2, "only one artifact: no bonus");
-    let id = st.create_object_for_test(w.defs.iter().position(|d| d.name == "Lantern").unwrap() as u32, 0, Zone::Battlefield);
+    let id = st.create_object_for_test(
+        w.defs.iter().position(|d| d.name == "Lantern").unwrap() as u32,
+        0,
+        Zone::Battlefield,
+    );
     st.zones.battlefield.push(id);
     st.players[0].starting_cards += 1;
     assert_eq!(st.chars(bear).power, 3, "two artifacts: +1/+1");
-    assert!(st.find_payment(0, &mtg_cards::ManaCost::parse("{U}").unwrap()).is_some(), "Forest taps for U via the Lantern");
+    assert!(
+        st.find_payment(0, &mtg_cards::ManaCost::parse("{U}").unwrap())
+            .is_some(),
+        "Forest taps for U via the Lantern"
+    );
     // No maximum hand size: hand stays above 7 through cleanup.
     for _ in 0..5 {
         let f = st.create_object_for_test(0, 0, Zone::Hand(0));
@@ -159,8 +254,17 @@ fn triggers_self_or_other_condition_combat_and_karoo() {
     for d in [&artist, &sage, &warden, &karoo] {
         assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.front().lines);
     }
-    assert_eq!(artist.front().triggers.len(), 2, "split into self and other triggers");
-    let mut w = world(vec![artist, sage, warden, karoo], &["Artist", "Sage", "Bear", "Forest"], &["Bear"], &["Karoo"]);
+    assert_eq!(
+        artist.front().triggers.len(),
+        2,
+        "split into self and other triggers"
+    );
+    let mut w = world(
+        vec![artist, sage, warden, karoo],
+        &["Artist", "Sage", "Bear", "Forest"],
+        &["Bear"],
+        &["Karoo"],
+    );
     let st = &mut w.st;
     // A bear dies: opponent loses 1.
     let theirs = st.battlefield_of(1).next().unwrap();
@@ -176,11 +280,21 @@ fn triggers_self_or_other_condition_combat_and_karoo() {
     assert_eq!(st.player(1).life, 39);
     // Karoo: play it, a land returns to hand.
     pass_until(st, Step::Main1, 2);
-    let lands_before = st.battlefield_of(0).filter(|&i| st.face_of(i).type_line.has(mtg_cards::CardType::Land)).count();
-    let play = st.legal_actions().into_iter().find(|a| matches!(a, Action::PlayLand { card, .. } if st.name(*card) == "Karoo")).unwrap();
+    let lands_before = st
+        .battlefield_of(0)
+        .filter(|&i| st.face_of(i).type_line.has(mtg_cards::CardType::Land))
+        .count();
+    let play = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::PlayLand { card, .. } if st.name(*card) == "Karoo"))
+        .unwrap();
     st.apply(play).unwrap();
     resolve(st);
-    let lands_after = st.battlefield_of(0).filter(|&i| st.face_of(i).type_line.has(mtg_cards::CardType::Land)).count();
+    let lands_after = st
+        .battlefield_of(0)
+        .filter(|&i| st.face_of(i).type_line.has(mtg_cards::CardType::Land))
+        .count();
     assert_eq!(lands_after, lands_before, "one land entered, one returned");
     // Combat damage trigger: attack with the bear.
     pass_until(st, Step::BeginCombat, 2);
@@ -188,7 +302,11 @@ fn triggers_self_or_other_condition_combat_and_karoo() {
     while !matches!(st.pending, Pending::DeclareAttackers { .. }) {
         st.apply(Action::PassPriority).unwrap();
     }
-    let atk = st.legal_actions().into_iter().find(|a| matches!(a, Action::Attack { attacker, .. } if st.name(*attacker) == "Bear")).unwrap();
+    let atk = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Attack { attacker, .. } if st.name(*attacker) == "Bear"))
+        .unwrap();
     st.apply(atk).unwrap();
     st.apply(Action::FinishDeclaration).unwrap();
     for _ in 0..30 {
@@ -199,31 +317,65 @@ fn triggers_self_or_other_condition_combat_and_karoo() {
         st.apply(a).unwrap();
     }
     assert_eq!(st.hand(0).len(), h + 1, "combat damage trigger drew a card");
-    assert!(st.check_invariants().is_empty(), "{:?}", st.check_invariants());
+    assert!(
+        st.check_invariants().is_empty(),
+        "{:?}",
+        st.check_invariants()
+    );
 }
 
 #[test]
 fn flashback_charm_pairs_and_top_tutor() {
-    let think = fdef("Think Again", "{1}{U}", "Instant", None, None, "A:SP$ Draw | NumCards$ 1 | SpellDescription$ Draw a card.\nK:Flashback:2 U");
+    let think = fdef(
+        "Think Again",
+        "{1}{U}",
+        "Instant",
+        None,
+        None,
+        "A:SP$ Draw | NumCards$ 1 | SpellDescription$ Draw a card.\nK:Flashback:2 U",
+    );
     let charm = fdef("Pair Charm", "{G}", "Instant", None, None, "A:SP$ Charm | Choices$ DBA,DBB,DBC | CharmNum$ 2\nSVar:DBA:DB$ GainLife | LifeAmount$ 2 | Defined$ You | SpellDescription$ gain 2\nSVar:DBB:DB$ Draw | NumCards$ 1 | Defined$ You | SpellDescription$ draw\nSVar:DBC:DB$ LoseLife | LifeAmount$ 1 | Defined$ Player.Opponent | SpellDescription$ drain");
     let tutor = fdef("Top Tutor", "{W}", "Instant", None, None, "A:SP$ ChangeZone | Origin$ Library | Destination$ Library | LibraryPosition$ 0 | ChangeType$ Creature | ChangeNum$ 1 | SpellDescription$ Put a creature on top.");
     for d in [&think, &charm, &tutor] {
         assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.front().lines);
     }
-    assert_eq!(charm.front().spell.as_ref().unwrap().modes.len(), 3, "three pairs from three choices");
-    let mut w = world(vec![think, charm, tutor], &["Island", "Island", "Island", "Island", "Island", "Forest", "Forest"], &[], &["Think Again", "Pair Charm", "Top Tutor"]);
+    assert_eq!(
+        charm.front().spell.as_ref().unwrap().modes.len(),
+        3,
+        "three pairs from three choices"
+    );
+    let mut w = world(
+        vec![think, charm, tutor],
+        &[
+            "Island", "Island", "Island", "Island", "Island", "Forest", "Forest",
+        ],
+        &[],
+        &["Think Again", "Pair Charm", "Top Tutor"],
+    );
     let st = &mut w.st;
     let cast = |st: &mut GameState, n: &str| {
-        let a = st.legal_actions().into_iter().find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == n)).unwrap_or_else(|| panic!("cannot cast {n}"));
+        let a = st
+            .legal_actions()
+            .into_iter()
+            .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == n))
+            .unwrap_or_else(|| panic!("cannot cast {n}"));
         st.apply(a).unwrap();
         resolve(st);
     };
     cast(st, "Think Again");
-    assert!(st.zones.graveyard[0].iter().any(|&c| st.name(c) == "Think Again"));
+    assert!(st.zones.graveyard[0]
+        .iter()
+        .any(|&c| st.name(c) == "Think Again"));
     cast(st, "Think Again"); // flashback from the graveyard
-    assert!(st.zones.exile.iter().any(|&c| st.name(c) == "Think Again"), "flashback spell is exiled");
+    assert!(
+        st.zones.exile.iter().any(|&c| st.name(c) == "Think Again"),
+        "flashback spell is exiled"
+    );
     cast(st, "Pair Charm");
-    assert!(st.player(0).life == 42 || st.player(1).life == 39, "two modes applied");
+    assert!(
+        st.player(0).life == 42 || st.player(1).life == 39,
+        "two modes applied"
+    );
     // Put a creature on top: library has only Forests in this world, so add a Bear.
     let bear = st.create_object_for_test(2, 0, Zone::Library(0));
     st.zones.library[0].push(bear);
@@ -231,20 +383,34 @@ fn flashback_charm_pairs_and_top_tutor() {
     for id in on_battlefield(st, "Forest") {
         st.obj_mut(id).tapped = false;
     }
-    let a = st.legal_actions().into_iter().find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Top Tutor"));
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Top Tutor"));
     if let Some(a) = a {
         st.apply(a).unwrap();
         resolve(st);
         assert_eq!(st.name(st.library(0)[0]), "Bear");
     }
-    assert!(st.check_invariants().is_empty(), "{:?}", st.check_invariants());
+    assert!(
+        st.check_invariants().is_empty(),
+        "{:?}",
+        st.check_invariants()
+    );
 }
 
 /// Regression: a mana ability with a cost the solver cannot pay must stay inert, not become free
 /// (found by the fuzzer: "Sacrifice a creature: Add {R}" produced unlimited mana).
 #[test]
 fn unsupported_mana_costs_are_inert() {
-    let pod = fdef("Pod Thing", "{1}{R}", "Creature — Goblin", Some(("1", "1")), None, "A:AB$ Mana | Cost$ Sac<1/Creature> | Produced$ R | SpellDescription$ Add {R}.");
+    let pod = fdef(
+        "Pod Thing",
+        "{1}{R}",
+        "Creature — Goblin",
+        Some(("1", "1")),
+        None,
+        "A:AB$ Mana | Cost$ Sac<1/Creature> | Produced$ R | SpellDescription$ Add {R}.",
+    );
     assert!(pod.front().mana_abilities.is_empty());
     assert!(pod.tier >= Tier::C);
 }
@@ -261,10 +427,21 @@ fn graveyard_effects_multitarget_cda_counters_unless() {
         assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.front().lines);
     }
     assert_eq!(twin.front().spell.as_ref().unwrap().targets.len(), 2);
-    let mut w = world(vec![hate, ruins, twin, cathar, ballista, leak], &["Cathar", "Bear", "Ruins", "Forest", "Forest", "Island", "Island"], &["Bear", "Bear"], &["Twin Bolt", "Wipe Yard"]);
+    let mut w = world(
+        vec![hate, ruins, twin, cathar, ballista, leak],
+        &[
+            "Cathar", "Bear", "Ruins", "Forest", "Forest", "Island", "Island",
+        ],
+        &["Bear", "Bear"],
+        &["Twin Bolt", "Wipe Yard"],
+    );
     let st = &mut w.st;
     let cathar_id = on_battlefield(st, "Cathar")[0];
-    assert_eq!((st.chars(cathar_id).power, st.chars(cathar_id).toughness), (2, 4), "power = 2 creatures, toughness printed");
+    assert_eq!(
+        (st.chars(cathar_id).power, st.chars(cathar_id).toughness),
+        (2, 4),
+        "power = 2 creatures, toughness printed"
+    );
     // Mountains are not in this world: give the bolt's {R} via a granted payment is not possible; add R to the pool.
     st.players[0].pool.add(mtg_engine::mana::ManaType::R, false);
     let theirs: Vec<ObjectId> = st.battlefield_of(1).collect();
@@ -279,7 +456,12 @@ fn graveyard_effects_multitarget_cda_counters_unless() {
     resolve(st);
     pass_until(st, Step::Main1, 2);
     let my_gy: Vec<ObjectId> = st.zones.graveyard[0].clone();
-    assert!(activate(st, "Ruins", 0, |t| matches!(t.first(), Some(Target::Object(o)) if my_gy.contains(o))));
+    assert!(activate(
+        st,
+        "Ruins",
+        0,
+        |t| matches!(t.first(), Some(Target::Object(o)) if my_gy.contains(o))
+    ));
     assert_eq!(st.name(st.library(0)[0]), "Bear");
     // Exile the opponent's graveyard.
     st.players[0].pool.add(mtg_engine::mana::ManaType::B, false);
@@ -290,49 +472,96 @@ fn graveyard_effects_multitarget_cda_counters_unless() {
     resolve(st);
     assert_eq!(st.zones.graveyard[1].len(), 0);
     // Ballista: remove a counter to ping.
-    let b = st.create_object_for_test(w.defs.iter().position(|d| d.name == "Ballista").unwrap() as u32, 0, Zone::Battlefield);
+    let b = st.create_object_for_test(
+        w.defs.iter().position(|d| d.name == "Ballista").unwrap() as u32,
+        0,
+        Zone::Battlefield,
+    );
     st.zones.battlefield.push(b);
     st.obj_mut(b).counters.insert(CounterKind::PlusOne, 2);
     st.players[0].starting_cards += 1;
     assert!(activate(st, "Ballista", 0, |t| t == [Target::Player(1)]));
     assert_eq!(st.player(1).life, 39);
     assert_eq!(st.obj(b).counters[&CounterKind::PlusOne], 1);
-    assert!(st.check_invariants().is_empty(), "{:?}", st.check_invariants());
+    assert!(
+        st.check_invariants().is_empty(),
+        "{:?}",
+        st.check_invariants()
+    );
 }
 
 #[test]
 fn staples_signet_lki_overload_altcost_triggers() {
-    let signet = fdef("Test Signet", "{2}", "Artifact", None, None, "A:AB$ Mana | Cost$ 1 T | Produced$ U B | SpellDescription$ Add {U}{B}.");
+    let signet = fdef(
+        "Test Signet",
+        "{2}",
+        "Artifact",
+        None,
+        None,
+        "A:AB$ Mana | Cost$ 1 T | Produced$ U B | SpellDescription$ Add {U}{B}.",
+    );
     let swords = fdef("Plow", "{W}", "Instant", None, None, "A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Exile | SubAbility$ DBGainLife | SpellDescription$ Exile target creature. Its controller gains life equal to its power.\nSVar:DBGainLife:DB$ GainLife | Defined$ TargetedController | LifeAmount$ X\nSVar:X:Targeted$CardPower");
     let rift = fdef("Rift", "{1}{U}", "Instant", None, None, "A:SP$ ChangeZone | ValidTgts$ Permanent.nonLand+YouDontCtrl | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return target nonland permanent you don't control to its owner's hand.\nK:Overload:6 U");
     let free = fdef("Guardian", "{2}{U}", "Instant", None, None, "S:Mode$ AlternativeCost | ValidSA$ Spell | ValidCard$ Card.Self | ValidPlayer$ You | Cost$ 0 | EffectZone$ All | IsPresent$ Card.IsCommander+YouCtrl | Description$ Free if you control a commander.\nA:SP$ Draw | NumCards$ 1 | SpellDescription$ Draw a card.");
     let study = fdef("Study", "{2}{U}", "Enchantment", None, None, "T:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ Opponent | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ Whenever an opponent casts a spell, draw unless that player pays {1}.\nSVar:TrigDraw:DB$ Draw | Defined$ You | UnlessCost$ 1 | UnlessPayer$ TriggeredActivator | NumCards$ 1");
     let clamp = fdef("Clamp", "{1}", "Artifact — Equipment", None, None, "K:Equip:1\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.EquippedBy | Execute$ TrigDraw | TriggerDescription$ Whenever equipped creature dies, draw two cards.\nSVar:TrigDraw:DB$ Draw | NumCards$ 2");
     for d in [&signet, &swords, &rift, &free, &study, &clamp] {
-        assert_eq!(d.tier, Tier::A, "{}: {:?} {:?}", d.name, d.front().lines, d.notes);
+        assert_eq!(
+            d.tier,
+            Tier::A,
+            "{}: {:?} {:?}",
+            d.name,
+            d.front().lines,
+            d.notes
+        );
     }
-    let mut w = world(vec![signet, swords, rift, free, study, clamp], &["Test Signet", "Island", "Study", "Clamp", "Bear"], &["Bear", "Island", "Island"], &["Plow", "Rift", "Guardian"]);
+    let mut w = world(
+        vec![signet, swords, rift, free, study, clamp],
+        &["Test Signet", "Island", "Study", "Clamp", "Bear"],
+        &["Bear", "Island", "Island"],
+        &["Plow", "Rift", "Guardian"],
+    );
     let st = &mut w.st;
     // Signet: Island pays {1}, Signet makes {U}{B}.
-    assert!(st.find_payment(0, &mtg_cards::ManaCost::parse("{U}{B}").unwrap()).is_some());
-    assert!(st.find_payment(0, &mtg_cards::ManaCost::parse("{U}{B}{U}").unwrap()).is_none(), "the island is consumed by the signet's input");
+    assert!(st
+        .find_payment(0, &mtg_cards::ManaCost::parse("{U}{B}").unwrap())
+        .is_some());
+    assert!(
+        st.find_payment(0, &mtg_cards::ManaCost::parse("{U}{B}{U}").unwrap())
+            .is_none(),
+        "the island is consumed by the signet's input"
+    );
     // Plow: opponent's bear exiled, its controller gains 2.
     st.players[0].pool.add(mtg_engine::mana::ManaType::W, false);
     let theirs = st.battlefield_of(1).find(|&i| st.is_creature(i)).unwrap();
     let a = st.legal_actions().into_iter().find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Plow" && targets == &vec![Target::Object(theirs)])).unwrap();
     st.apply(a).unwrap();
     resolve(st);
-    assert_eq!(st.player(1).life, 42, "controller gains life equal to the exiled creature's power");
+    assert_eq!(
+        st.player(1).life,
+        42,
+        "controller gains life equal to the exiled creature's power"
+    );
     // Guardian is free only with a commander out: none here, so it costs {2}{U}.
     let g = in_hand(st, 0, "Guardian").unwrap();
-    assert!(!st.legal_actions().iter().any(|a| matches!(a, Action::Cast { card, alt: 1, .. } if *card == g)));
+    assert!(!st
+        .legal_actions()
+        .iter()
+        .any(|a| matches!(a, Action::Cast { card, alt: 1, .. } if *card == g)));
     // Skullclamp: equip the bear, kill it, draw two.
     pass_until(st, Step::Main1, 2);
     let h = st.hand(0).len();
-    let eq = st.legal_actions().into_iter().find(|a| matches!(a, Action::Activate { source, .. } if st.name(*source) == "Clamp")).unwrap();
+    let eq = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Activate { source, .. } if st.name(*source) == "Clamp"))
+        .unwrap();
     st.apply(eq).unwrap();
     resolve(st);
-    let bear = on_battlefield(st, "Bear").into_iter().find(|&b| st.obj(b).controller == 0).unwrap();
+    let bear = on_battlefield(st, "Bear")
+        .into_iter()
+        .find(|&b| st.obj(b).controller == 0)
+        .unwrap();
     st.obj_mut(bear).damage = 5;
     st.apply(Action::PassPriority).unwrap();
     resolve(st);
@@ -344,17 +573,34 @@ fn staples_signet_lki_overload_altcost_triggers() {
     let opp_perm = st.create_object_for_test(3, 1, Zone::Battlefield); // Rock
     st.zones.battlefield.push(opp_perm);
     st.players[1].starting_cards += 1;
-    let a = st.legal_actions().into_iter().find(|a| matches!(a, Action::Cast { card, alt: 1, .. } if st.name(*card) == "Rift")).expect("overload cast");
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, alt: 1, .. } if st.name(*card) == "Rift"))
+        .expect("overload cast");
     st.apply(a).unwrap();
     resolve(st);
-    assert!(st.battlefield_of(1).all(|i| st.face_of(i).type_line.has(mtg_cards::CardType::Land)), "overloaded: all nonland permanents bounced");
-    assert!(st.check_invariants().is_empty(), "{:?}", st.check_invariants());
+    assert!(
+        st.battlefield_of(1)
+            .all(|i| st.face_of(i).type_line.has(mtg_cards::CardType::Land)),
+        "overloaded: all nonland permanents bounced"
+    );
+    assert!(
+        st.check_invariants().is_empty(),
+        "{:?}",
+        st.check_invariants()
+    );
 }
 
 #[test]
 fn opponent_cast_trigger_unless_pays() {
     let study = fdef("Study", "{2}{U}", "Enchantment", None, None, "T:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ Opponent | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ draw unless pays 1.\nSVar:TrigDraw:DB$ Draw | Defined$ You | UnlessCost$ 1 | UnlessPayer$ TriggeredActivator | NumCards$ 1");
-    let mut w = world(vec![study], &["Study"], &["Island", "Island", "Island"], &[]);
+    let mut w = world(
+        vec![study],
+        &["Study"],
+        &["Island", "Island", "Island"],
+        &[],
+    );
     let st = &mut w.st;
     // Give player 1 a bear in hand and pass to their turn.
     let bear = st.create_object_for_test(2, 1, Zone::Hand(1));
@@ -364,14 +610,21 @@ fn opponent_cast_trigger_unless_pays() {
     st.zones.battlefield.push(island_g);
     st.players[1].starting_cards += 1;
     for _ in 0..200 {
-        if st.turn.active == 1 && st.turn.step == Step::Main1 && matches!(st.pending, Pending::Priority { player: 1 }) {
+        if st.turn.active == 1
+            && st.turn.step == Step::Main1
+            && matches!(st.pending, Pending::Priority { player: 1 })
+        {
             break;
         }
         let a = default_action(st);
         st.apply(a).unwrap();
     }
     let h0 = st.hand(0).len();
-    let a = st.legal_actions().into_iter().find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Bear")).expect("bear castable");
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Bear"))
+        .expect("bear castable");
     st.apply(a).unwrap();
     // Trigger: player 1 is asked whether to pay {1}.
     for _ in 0..10 {
@@ -380,8 +633,16 @@ fn opponent_cast_trigger_unless_pays() {
         }
         st.apply(Action::PassPriority).unwrap();
     }
-    assert!(matches!(&st.pending, Pending::YesNo { player: 1, prompt } if prompt.starts_with("pay {1}")), "{:?}", st.pending);
+    assert!(
+        matches!(&st.pending, Pending::YesNo { player: 1, prompt } if prompt.starts_with("pay {1}")),
+        "{:?}",
+        st.pending
+    );
     st.apply(Action::ChooseOption(0)).unwrap(); // decline
     resolve(st);
-    assert_eq!(st.hand(0).len(), h0 + 1, "opponent declined to pay: we draw");
+    assert_eq!(
+        st.hand(0).len(),
+        h0 + 1,
+        "opponent declined to pay: we draw"
+    );
 }

@@ -50,14 +50,18 @@ pub struct ForgeCard {
 }
 
 pub fn parse_script(text: &str) -> ForgeCard {
-    let mut card = ForgeCard { faces: vec![ForgeFace::default()] };
+    let mut card = ForgeCard {
+        faces: vec![ForgeFace::default()],
+    };
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
         if line == "ALTERNATE" {
             card.faces.push(ForgeFace::default());
             continue;
         }
-        let Some((k, v)) = line.split_once(':') else { continue };
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
         let f = card.faces.last_mut().unwrap();
         match k {
             "Name" => f.name = v.to_string(),
@@ -86,9 +90,38 @@ fn params(s: &str) -> BTreeMap<String, String> {
 
 /// Parameters that never change game behavior.
 const IGNORED: &[&str] = &[
-    "SpellDescription", "StackDescription", "TriggerDescription", "Description", "AILogic", "AITgts", "TgtPrompt", "SelectPrompt", "PrecostDesc", "CostDesc", "IsCurse", "ChangeTypeDesc", "Reveal",
-    "NoLooking", "AIPreference", "AITgtOwnCards", "AIManaPref", "ShowCurrentCard", "Secondary", "TriggerZones", "SpellDescriptionPrefix", "AITargetCheck", "AnnounceType", "ReplacementResult", "Mandatory",
-    "Planeswalker", "Ultimate", "AmountDesc", "DamageDesc", "TokenOwner", "SVars", "PlayerTurnLimit",
+    "SpellDescription",
+    "StackDescription",
+    "TriggerDescription",
+    "Description",
+    "AILogic",
+    "AITgts",
+    "TgtPrompt",
+    "SelectPrompt",
+    "PrecostDesc",
+    "CostDesc",
+    "IsCurse",
+    "ChangeTypeDesc",
+    "Reveal",
+    "NoLooking",
+    "AIPreference",
+    "AITgtOwnCards",
+    "AIManaPref",
+    "ShowCurrentCard",
+    "Secondary",
+    "TriggerZones",
+    "SpellDescriptionPrefix",
+    "AITargetCheck",
+    "AnnounceType",
+    "ReplacementResult",
+    "Mandatory",
+    "Planeswalker",
+    "Ultimate",
+    "AmountDesc",
+    "DamageDesc",
+    "TokenOwner",
+    "SVars",
+    "PlayerTurnLimit",
 ];
 
 struct Tx<'a> {
@@ -104,7 +137,14 @@ struct Tx<'a> {
 
 fn known_or_fail(p: &BTreeMap<String, String>, allowed: &[&str]) -> Option<()> {
     for k in p.keys() {
-        if !allowed.contains(&k.as_str()) && !IGNORED.contains(&k.as_str()) && k != "AB" && k != "SP" && k != "DB" && k != "SubAbility" && k != "Cost" {
+        if !allowed.contains(&k.as_str())
+            && !IGNORED.contains(&k.as_str())
+            && k != "AB"
+            && k != "SP"
+            && k != "DB"
+            && k != "SubAbility"
+            && k != "Cost"
+        {
             fail(format!("param {k}"));
             return None;
         }
@@ -129,7 +169,8 @@ fn ctype(w: &str) -> Option<Option<CardType>> {
 
 /// Subtypes that exist in the card data (set once by the loader). A capitalized word in a Forge
 /// expression counts as a subtype only if it is in this set; anything else is rejected.
-pub static KNOWN_SUBTYPES: std::sync::OnceLock<std::collections::BTreeSet<String>> = std::sync::OnceLock::new();
+pub static KNOWN_SUBTYPES: std::sync::OnceLock<std::collections::BTreeSet<String>> =
+    std::sync::OnceLock::new();
 
 fn is_subtype(w: &str) -> bool {
     KNOWN_SUBTYPES.get().map(|s| s.contains(w)).unwrap_or(false)
@@ -139,7 +180,31 @@ fn is_subtype(w: &str) -> bool {
 pub fn valid(expr: &str) -> Option<Selector> {
     let r = valid_inner(expr);
     if r.is_none() {
-        let prop = expr.split(['.', '+', ',']).find(|p| !p.is_empty() && ctype(p).is_none() && !is_subtype(p) && !["YouCtrl", "OppCtrl", "Other", "StrictlyOther", "Basic", "token", "nonToken", "untapped", "tapped", "YouOwn", "OppOwn", "YouDontCtrl", "IsCommander"].contains(p) && !(p.starts_with("non") && ctype(&p[3..]).flatten().is_some())).unwrap_or(expr);
+        let prop = expr
+            .split(['.', '+', ','])
+            .find(|p| {
+                !p.is_empty()
+                    && ctype(p).is_none()
+                    && !is_subtype(p)
+                    && ![
+                        "YouCtrl",
+                        "OppCtrl",
+                        "Other",
+                        "StrictlyOther",
+                        "Basic",
+                        "token",
+                        "nonToken",
+                        "untapped",
+                        "tapped",
+                        "YouOwn",
+                        "OppOwn",
+                        "YouDontCtrl",
+                        "IsCommander",
+                    ]
+                    .contains(p)
+                    && !(p.starts_with("non") && ctype(&p[3..]).flatten().is_some())
+            })
+            .unwrap_or(expr);
         fail(format!("valid {prop}"));
     }
     r
@@ -169,7 +234,11 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             }
         }
     }
-    for p in props_seen.unwrap_or_default().split('+').filter(|p| !p.is_empty()) {
+    for p in props_seen
+        .unwrap_or_default()
+        .split('+')
+        .filter(|p| !p.is_empty())
+    {
         let p = match p.strip_prefix('!') {
             Some("token") => "nonToken",
             Some("Token") => "nonToken",
@@ -217,7 +286,9 @@ fn mana_cost(s: &str) -> Option<ManaCost> {
 
 impl<'a> Tx<'a> {
     fn amount(&self, s: Option<&String>, default: i32) -> Option<Amount> {
-        let Some(s) = s else { return Some(Amount::N(default)) };
+        let Some(s) = s else {
+            return Some(Amount::N(default));
+        };
         if let Ok(n) = s.parse() {
             return Some(Amount::N(n));
         }
@@ -231,7 +302,9 @@ impl<'a> Tx<'a> {
         let last = self.targets.len().checked_sub(1).map(|x| x as u8);
         match sv.as_str() {
             "Targeted$CardPower" | "TargetedLKI$CardPower" => return last.map(Amount::TargetPower),
-            "Targeted$CardManaCost" | "TargetedLKI$CardManaCost" => return last.map(Amount::TargetManaValue),
+            "Targeted$CardManaCost" | "TargetedLKI$CardManaCost" => {
+                return last.map(Amount::TargetManaValue)
+            }
             _ => {}
         }
         if let Some(v) = sv.strip_prefix("Count$Valid ") {
@@ -240,12 +313,17 @@ impl<'a> Tx<'a> {
         if let Some(n) = sv.strip_prefix("Number$") {
             return n.parse().ok().map(Amount::N);
         }
-        fail(format!("amount {}", sv.split([' ', '/']).next().unwrap_or(sv)));
+        fail(format!(
+            "amount {}",
+            sv.split([' ', '/']).next().unwrap_or(sv)
+        ));
         None
     }
 
     fn add_target(&mut self, p: &BTreeMap<String, String>) -> Option<Option<u8>> {
-        let Some(vt) = p.get("ValidTgts") else { return Some(None) };
+        let Some(vt) = p.get("ValidTgts") else {
+            return Some(None);
+        };
         let min: usize = match p.get("TargetMin").map(|s| s.parse::<usize>()) {
             None => 1,
             Some(Ok(n)) => n,
@@ -268,26 +346,60 @@ impl<'a> Tx<'a> {
             self.multi_min = min;
         }
         let spec = if p.get("TargetType").map(|s| s == "Spell").unwrap_or(false) {
-            TargetSpec { kind: TargetKind::Spell, filter: valid(vt)?, optional }
+            TargetSpec {
+                kind: TargetKind::Spell,
+                filter: valid(vt)?,
+                optional,
+            }
         } else if p.get("TgtZone").map(|s| s == "Graveyard").unwrap_or(false) {
-            TargetSpec { kind: TargetKind::GraveyardCard, filter: valid(vt)?, optional }
+            TargetSpec {
+                kind: TargetKind::GraveyardCard,
+                filter: valid(vt)?,
+                optional,
+            }
         } else if p.contains_key("TgtZone") || p.contains_key("TargetType") {
             return None;
         } else {
             match vt.as_str() {
-                "Any" => TargetSpec { kind: TargetKind::AnyTarget, filter: Selector::default(), optional },
-                "Player" => TargetSpec { kind: TargetKind::Player, filter: Selector::default(), optional },
-                "Opponent" => TargetSpec { kind: TargetKind::Opponent, filter: Selector::default(), optional },
+                "Any" => TargetSpec {
+                    kind: TargetKind::AnyTarget,
+                    filter: Selector::default(),
+                    optional,
+                },
+                "Player" => TargetSpec {
+                    kind: TargetKind::Player,
+                    filter: Selector::default(),
+                    optional,
+                },
+                "Opponent" => TargetSpec {
+                    kind: TargetKind::Opponent,
+                    filter: Selector::default(),
+                    optional,
+                },
                 v if v.contains("Player") || v.contains("Opponent") => {
                     // "Creature,Player": damage-style mixed targets.
-                    let objs: Vec<&str> = v.split(',').filter(|x| !x.starts_with("Player") && !x.starts_with("Opponent")).collect();
-                    if objs.iter().all(|o| matches!(*o, "Creature" | "Planeswalker" | "Battle")) {
-                        TargetSpec { kind: TargetKind::AnyTarget, filter: Selector::default(), optional }
+                    let objs: Vec<&str> = v
+                        .split(',')
+                        .filter(|x| !x.starts_with("Player") && !x.starts_with("Opponent"))
+                        .collect();
+                    if objs
+                        .iter()
+                        .all(|o| matches!(*o, "Creature" | "Planeswalker" | "Battle"))
+                    {
+                        TargetSpec {
+                            kind: TargetKind::AnyTarget,
+                            filter: Selector::default(),
+                            optional,
+                        }
                     } else {
                         return None;
                     }
                 }
-                v => TargetSpec { kind: TargetKind::Permanent, filter: valid(v)?, optional },
+                v => TargetSpec {
+                    kind: TargetKind::Permanent,
+                    filter: valid(v)?,
+                    optional,
+                },
             }
         };
         let first = self.targets.len() as u8;
@@ -305,29 +417,37 @@ impl<'a> Tx<'a> {
         if let Some(t) = tgt {
             return Some(PlayerRef::Target(t));
         }
-        Some(match p.get("Defined").map(|s| s.as_str()).unwrap_or("You") {
-            "You" => PlayerRef::You,
-            "Player.Opponent" | "Opponent" => PlayerRef::EachOpponent,
-            "Player" => PlayerRef::EachPlayer,
-            "TargetedPlayer" | "TargetedController" | "Targeted" => PlayerRef::Target(self.targets.len().checked_sub(1)? as u8),
-            "TriggeredPlayer" | "TriggeredActivator" | "TriggeredCardController" => PlayerRef::EventPlayer,
-            d => {
-                fail(format!("Defined player {d}"));
-                return None;
-            }
-        })
+        Some(
+            match p.get("Defined").map(|s| s.as_str()).unwrap_or("You") {
+                "You" => PlayerRef::You,
+                "Player.Opponent" | "Opponent" => PlayerRef::EachOpponent,
+                "Player" => PlayerRef::EachPlayer,
+                "TargetedPlayer" | "TargetedController" | "Targeted" => {
+                    PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
+                }
+                "TriggeredPlayer" | "TriggeredActivator" | "TriggeredCardController" => {
+                    PlayerRef::EventPlayer
+                }
+                d => {
+                    fail(format!("Defined player {d}"));
+                    return None;
+                }
+            },
+        )
     }
 
     fn obj(&self, p: &BTreeMap<String, String>, tgt: Option<u8>) -> Option<ObjRef> {
         if let Some(t) = tgt {
             return Some(ObjRef::Target(t));
         }
-        Some(match p.get("Defined").map(|s| s.as_str()).unwrap_or("Self") {
-            "Self" => ObjRef::This,
-            "Enchanted" | "Equipped" => ObjRef::Attached,
-            "Targeted" => ObjRef::Target(self.targets.len().checked_sub(1)? as u8),
-            _ => return None,
-        })
+        Some(
+            match p.get("Defined").map(|s| s.as_str()).unwrap_or("Self") {
+                "Self" => ObjRef::This,
+                "Enchanted" | "Equipped" => ObjRef::Attached,
+                "Targeted" => ObjRef::Target(self.targets.len().checked_sub(1)? as u8),
+                _ => return None,
+            },
+        )
     }
 
     /// Translate an API call and its SubAbility chain.
@@ -346,17 +466,26 @@ impl<'a> Tx<'a> {
             "Draw" => {
                 allow!("NumCards");
                 tgt = self.add_target(&p)?;
-                out.push(Effect::Draw { who: self.player(&p, tgt)?, n: self.amount(p.get("NumCards"), 1)? });
+                out.push(Effect::Draw {
+                    who: self.player(&p, tgt)?,
+                    n: self.amount(p.get("NumCards"), 1)?,
+                });
             }
             "GainLife" => {
                 allow!("LifeAmount");
                 tgt = self.add_target(&p)?;
-                out.push(Effect::GainLife { who: self.player(&p, tgt)?, n: self.amount(p.get("LifeAmount"), 1)? });
+                out.push(Effect::GainLife {
+                    who: self.player(&p, tgt)?,
+                    n: self.amount(p.get("LifeAmount"), 1)?,
+                });
             }
             "LoseLife" => {
                 allow!("LifeAmount");
                 tgt = self.add_target(&p)?;
-                out.push(Effect::LoseLife { who: self.player(&p, tgt)?, n: self.amount(p.get("LifeAmount"), 1)? });
+                out.push(Effect::LoseLife {
+                    who: self.player(&p, tgt)?,
+                    n: self.amount(p.get("LifeAmount"), 1)?,
+                });
             }
             "DealDamage" => {
                 allow!("NumDmg");
@@ -364,14 +493,20 @@ impl<'a> Tx<'a> {
                 let n = self.amount(p.get("NumDmg"), 1)?;
                 match tgt {
                     Some(t) => out.push(Effect::DamageTarget { target: t, n }),
-                    None => out.push(Effect::DamagePlayers { who: self.player(&p, None)?, n }),
+                    None => out.push(Effect::DamagePlayers {
+                        who: self.player(&p, None)?,
+                        n,
+                    }),
                 }
             }
             "DamageAll" => {
                 allow!("NumDmg", "ValidCards", "ValidPlayers");
                 let n = self.amount(p.get("NumDmg"), 1)?;
                 if let Some(vc) = p.get("ValidCards") {
-                    out.push(Effect::DamageEach { filter: valid(vc)?, n: n.clone() });
+                    out.push(Effect::DamageEach {
+                        filter: valid(vc)?,
+                        n: n.clone(),
+                    });
                 }
                 if let Some(vp) = p.get("ValidPlayers") {
                     let who = match vp.as_str() {
@@ -385,28 +520,45 @@ impl<'a> Tx<'a> {
             "Destroy" => {
                 allow!("NoRegen");
                 tgt = self.add_target(&p)?;
-                out.push(Effect::Destroy { what: self.obj(&p, tgt)? });
+                out.push(Effect::Destroy {
+                    what: self.obj(&p, tgt)?,
+                });
             }
             "DestroyAll" => {
                 allow!("ValidCards", "NoRegen");
-                out.push(Effect::Destroy { what: ObjRef::Each(valid(p.get("ValidCards")?)?) });
+                out.push(Effect::Destroy {
+                    what: ObjRef::Each(valid(p.get("ValidCards")?)?),
+                });
             }
             "Tap" | "Untap" => {
                 allow!();
                 tgt = self.add_target(&p)?;
                 let what = self.obj(&p, tgt)?;
-                out.push(if api == "Tap" { Effect::Tap { what } } else { Effect::Untap { what } });
+                out.push(if api == "Tap" {
+                    Effect::Tap { what }
+                } else {
+                    Effect::Untap { what }
+                });
             }
             "UntapAll" | "TapAll" => {
                 allow!("ValidCards");
                 let what = ObjRef::Each(valid(p.get("ValidCards")?)?);
-                out.push(if api == "TapAll" { Effect::Tap { what } } else { Effect::Untap { what } });
+                out.push(if api == "TapAll" {
+                    Effect::Tap { what }
+                } else {
+                    Effect::Untap { what }
+                });
             }
             "Counter" => {
                 allow!("UnlessCost");
                 let unless = match p.get("UnlessCost") {
                     Some(u) => {
-                        let c = mana_cost(u).filter(|_| u.split_whitespace().all(|t| t.chars().all(|ch| ch.is_ascii_digit() || "WUBRGC".contains(ch))));
+                        let c = mana_cost(u).filter(|_| {
+                            u.split_whitespace().all(|t| {
+                                t.chars()
+                                    .all(|ch| ch.is_ascii_digit() || "WUBRGC".contains(ch))
+                            })
+                        });
                         match c {
                             Some(c) => Some(c),
                             None => {
@@ -419,22 +571,33 @@ impl<'a> Tx<'a> {
                 };
                 let t = self.add_target(&p)?.or_else(|| None)?;
                 if unless.is_some() {
-                    self.notes.push("'unless its controller pays': the controller pays whenever able".into());
+                    self.notes.push(
+                        "'unless its controller pays': the controller pays whenever able".into(),
+                    );
                 }
                 out.push(Effect::CounterSpell { target: t, unless });
             }
             "Mill" => {
                 allow!("NumCards");
                 tgt = self.add_target(&p)?;
-                out.push(Effect::Mill { who: self.player(&p, tgt)?, n: self.amount(p.get("NumCards"), 1)? });
+                out.push(Effect::Mill {
+                    who: self.player(&p, tgt)?,
+                    n: self.amount(p.get("NumCards"), 1)?,
+                });
             }
             "Scry" => {
                 allow!("ScryNum");
-                out.push(Effect::Scry { n: p.get("ScryNum").map(|s| s.parse().ok()).unwrap_or(Some(1))? });
+                out.push(Effect::Scry {
+                    n: p.get("ScryNum")
+                        .map(|s| s.parse().ok())
+                        .unwrap_or(Some(1))?,
+                });
             }
             "Surveil" => {
                 allow!("Amount");
-                out.push(Effect::Surveil { n: p.get("Amount").map(|s| s.parse().ok()).unwrap_or(Some(1))? });
+                out.push(Effect::Surveil {
+                    n: p.get("Amount").map(|s| s.parse().ok()).unwrap_or(Some(1))?,
+                });
             }
             "Discard" => {
                 allow!("NumCards", "Mode");
@@ -442,7 +605,10 @@ impl<'a> Tx<'a> {
                     return None;
                 }
                 tgt = self.add_target(&p)?;
-                out.push(Effect::Discard { who: self.player(&p, tgt)?, n: self.amount(p.get("NumCards"), 1)? });
+                out.push(Effect::Discard {
+                    who: self.player(&p, tgt)?,
+                    n: self.amount(p.get("NumCards"), 1)?,
+                });
             }
             "Sacrifice" => {
                 allow!("SacValid", "Amount");
@@ -451,32 +617,59 @@ impl<'a> Tx<'a> {
                 if sv == "Card.Self" || sv == "Self" {
                     return None; // self-sacrifice as an effect is not a DSL primitive yet
                 }
-                out.push(Effect::Sacrifice { who: self.player(&p, tgt)?, filter: valid(sv)?, n: self.amount(p.get("Amount"), 1)? });
+                out.push(Effect::Sacrifice {
+                    who: self.player(&p, tgt)?,
+                    filter: valid(sv)?,
+                    n: self.amount(p.get("Amount"), 1)?,
+                });
             }
-            "PutCounter" if p.get("CounterType").map(|s| s != "P1P1" && s != "M1M1" && s != "LOYALTY").unwrap_or(false) => {
+            "PutCounter"
+                if p.get("CounterType")
+                    .map(|s| s != "P1P1" && s != "M1M1" && s != "LOYALTY")
+                    .unwrap_or(false) =>
+            {
                 allow!("CounterType", "CounterNum");
                 tgt = self.add_target(&p)?;
-                out.push(Effect::AddNamedCounters { what: self.obj(&p, tgt)?, counter: p.get("CounterType")?.to_lowercase(), n: self.amount(p.get("CounterNum"), 1)? });
+                out.push(Effect::AddNamedCounters {
+                    what: self.obj(&p, tgt)?,
+                    counter: p.get("CounterType")?.to_lowercase(),
+                    n: self.amount(p.get("CounterNum"), 1)?,
+                });
             }
             "PutCounter" => {
                 allow!("CounterType", "CounterNum");
                 if p.get("CounterType").map(|s| s.as_str()) != Some("P1P1") {
-                    fail(format!("counter type {}", p.get("CounterType").cloned().unwrap_or_default()));
+                    fail(format!(
+                        "counter type {}",
+                        p.get("CounterType").cloned().unwrap_or_default()
+                    ));
                     return None;
                 }
                 tgt = self.add_target(&p)?;
-                out.push(Effect::AddCounters { what: self.obj(&p, tgt)?, kind: CounterKind::PlusOne, n: self.amount(p.get("CounterNum"), 1)? });
+                out.push(Effect::AddCounters {
+                    what: self.obj(&p, tgt)?,
+                    kind: CounterKind::PlusOne,
+                    n: self.amount(p.get("CounterNum"), 1)?,
+                });
             }
             "PutCounterAll" => {
                 allow!("CounterType", "CounterNum", "ValidCards");
                 if p.get("CounterType").map(|s| s.as_str()) != Some("P1P1") {
                     return None;
                 }
-                out.push(Effect::AddCounters { what: ObjRef::Each(valid(p.get("ValidCards")?)?), kind: CounterKind::PlusOne, n: self.amount(p.get("CounterNum"), 1)? });
+                out.push(Effect::AddCounters {
+                    what: ObjRef::Each(valid(p.get("ValidCards")?)?),
+                    kind: CounterKind::PlusOne,
+                    n: self.amount(p.get("CounterNum"), 1)?,
+                });
             }
             "Pump" | "PumpAll" => {
                 allow!("NumAtt", "NumDef", "KW", "ValidCards");
-                let num = |k: &str| -> Option<i32> { p.get(k).map(|s| s.trim_start_matches('+').parse().ok()).unwrap_or(Some(0)) };
+                let num = |k: &str| -> Option<i32> {
+                    p.get(k)
+                        .map(|s| s.trim_start_matches('+').parse().ok())
+                        .unwrap_or(Some(0))
+                };
                 let mut kws = vec![];
                 if let Some(k) = p.get("KW") {
                     for w in k.split(" & ") {
@@ -489,34 +682,69 @@ impl<'a> Tx<'a> {
                     tgt = self.add_target(&p)?;
                     self.obj(&p, tgt)?
                 };
-                out.push(Effect::Pump { what, power: num("NumAtt")?, toughness: num("NumDef")?, keywords: kws });
+                out.push(Effect::Pump {
+                    what,
+                    power: num("NumAtt")?,
+                    toughness: num("NumDef")?,
+                    keywords: kws,
+                });
             }
             "Token" => {
                 allow!("TokenScript", "TokenAmount", "TokenTapped");
                 let n = self.amount(p.get("TokenAmount"), 1)?;
                 for script in p.get("TokenScript")?.split(',') {
                     let spec = token_spec(script)?;
-                    out.push(Effect::CreateToken { token: spec, n: n.clone(), tapped: p.get("TokenTapped").map(|s| s == "True").unwrap_or(false) });
+                    out.push(Effect::CreateToken {
+                        token: spec,
+                        n: n.clone(),
+                        tapped: p.get("TokenTapped").map(|s| s == "True").unwrap_or(false),
+                    });
                 }
             }
             "ChangeZone" => {
-                allow!("Origin", "Destination", "ChangeType", "ChangeNum", "Tapped", "Shuffle", "Hidden", "Reorder", "LibraryPosition", "DefinedPlayer", "ShuffleNonMandatory");
+                allow!(
+                    "Origin",
+                    "Destination",
+                    "ChangeType",
+                    "ChangeNum",
+                    "Tapped",
+                    "Shuffle",
+                    "Hidden",
+                    "Reorder",
+                    "LibraryPosition",
+                    "DefinedPlayer",
+                    "ShuffleNonMandatory"
+                );
                 let origin = p.get("Origin")?.as_str();
                 let dest = p.get("Destination")?.as_str();
-                if origin == "Battlefield" && dest == "Hand" && p.contains_key("ChangeType") && !p.contains_key("ValidTgts") {
+                if origin == "Battlefield"
+                    && dest == "Hand"
+                    && p.contains_key("ChangeType")
+                    && !p.contains_key("ValidTgts")
+                {
                     // "Return a land you control to its owner's hand" (you choose).
                     let filter = valid(p.get("ChangeType")?)?;
                     if filter.controller != Some(Who::You) {
                         fail("ChangeZone hidden bounce of non-own permanents");
                         return None;
                     }
-                    out.push(Effect::ReturnChosen { filter, n: p.get("ChangeNum").map(|s| s.parse().ok()).unwrap_or(Some(1))? });
+                    out.push(Effect::ReturnChosen {
+                        filter,
+                        n: p.get("ChangeNum")
+                            .map(|s| s.parse().ok())
+                            .unwrap_or(Some(1))?,
+                    });
                 } else if origin == "Library" && p.contains_key("ChangeType") {
                     let filter = valid(p.get("ChangeType")?)?;
-                    let n: u32 = p.get("ChangeNum").map(|s| s.parse().ok()).unwrap_or(Some(1))?;
+                    let n: u32 = p
+                        .get("ChangeNum")
+                        .map(|s| s.parse().ok())
+                        .unwrap_or(Some(1))?;
                     let to = match (dest, p.get("LibraryPosition").map(|s| s.as_str())) {
                         ("Hand", None) => SearchDest::Hand,
-                        ("Battlefield", None) => SearchDest::Battlefield { tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false) },
+                        ("Battlefield", None) => SearchDest::Battlefield {
+                            tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false),
+                        },
                         ("Library", Some("0")) if n == 1 => SearchDest::LibraryTop,
                         _ => {
                             fail(format!("search destination {dest}"));
@@ -525,28 +753,41 @@ impl<'a> Tx<'a> {
                     };
                     let who = match p.get("DefinedPlayer").map(|s| s.as_str()) {
                         None | Some("You") => PlayerRef::You,
-                        Some("TargetedController") | Some("TargetedPlayer") => PlayerRef::Target(self.targets.len().checked_sub(1)? as u8),
+                        Some("TargetedController") | Some("TargetedPlayer") => {
+                            PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
+                        }
                         Some(d) => {
                             fail(format!("search DefinedPlayer {d}"));
                             return None;
                         }
                     };
                     if who != PlayerRef::You {
-                        self.notes.push("'its controller may search': the search is always performed".into());
+                        self.notes.push(
+                            "'its controller may search': the search is always performed".into(),
+                        );
                     }
                     out.push(Effect::Search { filter, n, to, who });
                 } else if p.contains_key("ValidTgts") && !p.contains_key("ChangeType") {
                     match (origin, dest) {
                         ("Battlefield", "Exile") => {
                             tgt = self.add_target(&p)?;
-                            out.push(Effect::Exile { what: self.obj(&p, tgt)? });
+                            out.push(Effect::Exile {
+                                what: self.obj(&p, tgt)?,
+                            });
                         }
                         ("Battlefield", "Hand") => {
                             tgt = self.add_target(&p)?;
-                            out.push(Effect::Bounce { what: self.obj(&p, tgt)? });
+                            out.push(Effect::Bounce {
+                                what: self.obj(&p, tgt)?,
+                            });
                         }
-                        ("Graveyard", "Hand") | ("Graveyard", "Battlefield") | ("Graveyard", "Library") => {
-                            if dest == "Library" && p.get("LibraryPosition").map(|s| s.as_str()).unwrap_or("0") != "0" {
+                        ("Graveyard", "Hand")
+                        | ("Graveyard", "Battlefield")
+                        | ("Graveyard", "Library") => {
+                            if dest == "Library"
+                                && p.get("LibraryPosition").map(|s| s.as_str()).unwrap_or("0")
+                                    != "0"
+                            {
                                 fail("graveyard to library position");
                                 return None;
                             }
@@ -564,23 +805,43 @@ impl<'a> Tx<'a> {
                             let mut q = p.clone();
                             q.insert("TgtZone".into(), "Graveyard".into());
                             let t = self.add_target(&q)??;
-                            out.push(Effect::Exile { what: ObjRef::Target(t) });
+                            out.push(Effect::Exile {
+                                what: ObjRef::Target(t),
+                            });
                         }
                         (o, d) => {
                             fail(format!("ChangeZone targeted {o}->{d}"));
                             return None;
                         }
                     }
-                } else if origin == "Hand" && dest == "Library" && !p.contains_key("ValidTgts") && !p.contains_key("ChangeType") && p.get("Defined").is_none() {
+                } else if origin == "Hand"
+                    && dest == "Library"
+                    && !p.contains_key("ValidTgts")
+                    && !p.contains_key("ChangeType")
+                    && p.get("Defined").is_none()
+                {
                     // Brainstorm-style: put N cards from your hand on top.
-                    out.push(Effect::PutFromHandOnTop { n: p.get("ChangeNum").map(|s| s.parse().ok()).unwrap_or(Some(1))? });
-                } else if origin == "Hand" && dest == "Battlefield" && p.get("ChangeType").map(|s| s == "Land").unwrap_or(false) {
-                    out.push(Effect::PutLandFromHand { tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false) });
+                    out.push(Effect::PutFromHandOnTop {
+                        n: p.get("ChangeNum")
+                            .map(|s| s.parse().ok())
+                            .unwrap_or(Some(1))?,
+                    });
+                } else if origin == "Hand"
+                    && dest == "Battlefield"
+                    && p.get("ChangeType").map(|s| s == "Land").unwrap_or(false)
+                {
+                    out.push(Effect::PutLandFromHand {
+                        tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false),
+                    });
                 } else {
                     return None;
                 }
             }
-            "ChangeZoneAll" if p.get("Origin").map(|s| s == "Graveyard").unwrap_or(false) && p.get("Destination").map(|s| s == "Exile").unwrap_or(false) && p.get("ChangeType").map(|s| s == "Card").unwrap_or(false) => {
+            "ChangeZoneAll"
+                if p.get("Origin").map(|s| s == "Graveyard").unwrap_or(false)
+                    && p.get("Destination").map(|s| s == "Exile").unwrap_or(false)
+                    && p.get("ChangeType").map(|s| s == "Card").unwrap_or(false) =>
+            {
                 allow!("Origin", "Destination", "ChangeType");
                 tgt = self.add_target(&p)?;
                 let who = match tgt {
@@ -589,7 +850,9 @@ impl<'a> Tx<'a> {
                         None | Some("Player") => PlayerRef::EachPlayer,
                         Some("Player.Opponent") => PlayerRef::EachOpponent,
                         Some("You") => PlayerRef::You,
-                        Some("TargetedPlayer") => PlayerRef::Target(self.targets.len().checked_sub(1)? as u8),
+                        Some("TargetedPlayer") => {
+                            PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
+                        }
                         Some(d) => {
                             fail(format!("ExileGraveyard defined {d}"));
                             return None;
@@ -601,7 +864,10 @@ impl<'a> Tx<'a> {
             "ChangeZoneAll" => {
                 allow!("Origin", "Destination", "ChangeType");
                 if p.get("Origin")? != "Battlefield" {
-                    fail(format!("ChangeZoneAll from {}", p.get("Origin").cloned().unwrap_or_default()));
+                    fail(format!(
+                        "ChangeZoneAll from {}",
+                        p.get("Origin").cloned().unwrap_or_default()
+                    ));
                     return None;
                 }
                 let what = ObjRef::Each(valid(p.get("ChangeType")?)?);
@@ -617,7 +883,10 @@ impl<'a> Tx<'a> {
                 let n: u32 = p.get("Amount").map(|s| s.parse().ok()).unwrap_or(Some(1))?;
                 let prod = p.get("Produced")?;
                 if prod == "Any" {
-                    out.push(Effect::AddMana { produce: vec![], any_color: n });
+                    out.push(Effect::AddMana {
+                        produce: vec![],
+                        any_color: n,
+                    });
                 } else {
                     let mut v = vec![];
                     for t in prod.split_whitespace() {
@@ -627,23 +896,49 @@ impl<'a> Tx<'a> {
                     for _ in 0..n {
                         all.extend(v.iter().copied());
                     }
-                    out.push(Effect::AddMana { produce: all, any_color: 0 });
+                    out.push(Effect::AddMana {
+                        produce: all,
+                        any_color: 0,
+                    });
                 }
             }
             "RearrangeTopOfLibrary" => {
                 allow!("NumCards", "MayShuffle");
                 let n: u32 = p.get("NumCards")?.parse().ok()?;
-                self.notes.push("rearranging the top cards (and the optional shuffle) is modeled as scry".into());
+                self.notes.push(
+                    "rearranging the top cards (and the optional shuffle) is modeled as scry"
+                        .into(),
+                );
                 self.approx = true;
                 out.push(Effect::Scry { n });
             }
             "Dig" => {
-                allow!("DigNum", "ChangeNum", "ChangeValid", "DestinationZone", "DestinationZone2", "LibraryPosition2", "Optional", "RestRandomOrder", "ForceRevealToController", "Reveal", "NoMove");
-                if p.get("DestinationZone").map(|s| s.as_str()).unwrap_or("Hand") != "Hand" || p.contains_key("NoMove") {
+                allow!(
+                    "DigNum",
+                    "ChangeNum",
+                    "ChangeValid",
+                    "DestinationZone",
+                    "DestinationZone2",
+                    "LibraryPosition2",
+                    "Optional",
+                    "RestRandomOrder",
+                    "ForceRevealToController",
+                    "Reveal",
+                    "NoMove"
+                );
+                if p.get("DestinationZone")
+                    .map(|s| s.as_str())
+                    .unwrap_or("Hand")
+                    != "Hand"
+                    || p.contains_key("NoMove")
+                {
                     fail("Dig destination");
                     return None;
                 }
-                let rest_gy = match (p.get("DestinationZone2").map(|s| s.as_str()), p.get("LibraryPosition2").map(|s| s.as_str())) {
+                let rest_gy = match (
+                    p.get("DestinationZone2").map(|s| s.as_str()),
+                    p.get("LibraryPosition2").map(|s| s.as_str()),
+                ) {
                     (None, _) | (Some("Library"), Some("-1")) | (Some("Library"), None) => false,
                     (Some("Graveyard"), _) => true,
                     _ => {
@@ -660,7 +955,12 @@ impl<'a> Tx<'a> {
                     Some(v) => valid(v)?,
                     None => Selector::default(),
                 };
-                out.push(Effect::Dig { n, take, filter, rest_to_graveyard: rest_gy });
+                out.push(Effect::Dig {
+                    n,
+                    take,
+                    filter,
+                    rest_to_graveyard: rest_gy,
+                });
             }
             "Charm" => {
                 fail("api Charm (in ability/trigger)");
@@ -674,18 +974,31 @@ impl<'a> Tx<'a> {
         }
         if let (Some(uc), false) = (p.get("UnlessCost"), api == "Counter") {
             let payer = match p.get("UnlessPayer").map(|s| s.as_str()) {
-                Some("TriggeredActivator") | Some("TriggeredCardController") | Some("TriggeredPlayer") => PlayerRef::EventPlayer,
-                Some("TargetedController") | Some("Targeted") => PlayerRef::Target(self.targets.len().checked_sub(1)? as u8),
+                Some("TriggeredActivator")
+                | Some("TriggeredCardController")
+                | Some("TriggeredPlayer") => PlayerRef::EventPlayer,
+                Some("TargetedController") | Some("Targeted") => {
+                    PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
+                }
                 other => {
                     fail(format!("UnlessPayer {}", other.unwrap_or("none")));
                     return None;
                 }
             };
-            let Some(cost) = mana_cost(uc).filter(|_| uc.split_whitespace().all(|t| t.chars().all(|ch| ch.is_ascii_digit() || "WUBRGC".contains(ch)))) else {
+            let Some(cost) = mana_cost(uc).filter(|_| {
+                uc.split_whitespace().all(|t| {
+                    t.chars()
+                        .all(|ch| ch.is_ascii_digit() || "WUBRGC".contains(ch))
+                })
+            }) else {
                 fail("UnlessCost (non-mana or variable)");
                 return None;
             };
-            out = vec![Effect::Unless { payer, cost, effects: out }];
+            out = vec![Effect::Unless {
+                payer,
+                cost,
+                effects: out,
+            }];
         }
         if self.multi > 1 {
             // Apply the same effect to each additional target.
@@ -697,7 +1010,10 @@ impl<'a> Tx<'a> {
             }
             self.multi = 0;
         }
-        if p.get("OptionalDecider").map(|s| s == "You").unwrap_or(false) {
+        if p.get("OptionalDecider")
+            .map(|s| s == "You")
+            .unwrap_or(false)
+        {
             out = vec![Effect::May { effects: out }];
         }
         if let Some(sub) = p.get("SubAbility") {
@@ -716,7 +1032,15 @@ fn event_player_is_you(effs: &mut [Effect]) {
     }
     for e in effs.iter_mut() {
         match e {
-            Effect::Draw { who, .. } | Effect::Discard { who, .. } | Effect::GainLife { who, .. } | Effect::LoseLife { who, .. } | Effect::DamagePlayers { who, .. } | Effect::Sacrifice { who, .. } | Effect::Mill { who, .. } | Effect::Search { who, .. } | Effect::ExileGraveyard { who } => fix(who),
+            Effect::Draw { who, .. }
+            | Effect::Discard { who, .. }
+            | Effect::GainLife { who, .. }
+            | Effect::LoseLife { who, .. }
+            | Effect::DamagePlayers { who, .. }
+            | Effect::Sacrifice { who, .. }
+            | Effect::Mill { who, .. }
+            | Effect::Search { who, .. }
+            | Effect::ExileGraveyard { who } => fix(who),
             Effect::May { effects } => event_player_is_you(effects),
             Effect::Unless { payer, effects, .. } => {
                 fix(payer);
@@ -730,7 +1054,14 @@ fn event_player_is_you(effs: &mut [Effect]) {
 /// Map a Forge token script name like "c_1_1_a_thopter_flying" to a token spec.
 /// Uses the bundled token table for named artifacts, otherwise decodes the name.
 pub fn token_spec(script: &str) -> Option<TokenSpec> {
-    let named = [("c_a_treasure_sac", "Treasure"), ("c_a_food_sac", "Food"), ("c_a_clue_draw", "Clue"), ("c_a_blood_draw", "Blood"), ("c_a_gold_sac", "Gold"), ("c_a_map_sac_explore", "Map")];
+    let named = [
+        ("c_a_treasure_sac", "Treasure"),
+        ("c_a_food_sac", "Food"),
+        ("c_a_clue_draw", "Clue"),
+        ("c_a_blood_draw", "Blood"),
+        ("c_a_gold_sac", "Gold"),
+        ("c_a_map_sac_explore", "Map"),
+    ];
     if let Some((_, n)) = named.iter().find(|(k, _)| *k == script) {
         return crate::parser::predefined_token(n);
     }
@@ -741,7 +1072,8 @@ pub fn token_spec(script: &str) -> Option<TokenSpec> {
 }
 
 /// Token scripts loaded from Forge's `tokenscripts` folder (set once by the loader).
-pub static TOKEN_SCRIPTS: std::sync::OnceLock<BTreeMap<String, TokenSpec>> = std::sync::OnceLock::new();
+pub static TOKEN_SCRIPTS: std::sync::OnceLock<BTreeMap<String, TokenSpec>> =
+    std::sync::OnceLock::new();
 
 /// Convert a Forge token script into a token spec (rules text from its Oracle line or keywords).
 pub fn token_from_script(text: &str) -> Option<TokenSpec> {
@@ -753,13 +1085,25 @@ pub fn token_from_script(text: &str) -> Option<TokenSpec> {
     let mut oracle = String::new();
     let mut other_abilities = false;
     for l in text.lines() {
-        let Some((k, v)) = l.split_once(':') else { continue };
+        let Some((k, v)) = l.split_once(':') else {
+            continue;
+        };
         match k {
             "Name" => name = v.trim_end_matches(" Token").to_string(),
             "Types" => types = v.to_string(),
-            "PT" => pt = v.split_once('/').map(|(a, b)| (a.parse::<i32>().ok(), b.parse::<i32>().ok())),
+            "PT" => {
+                pt = v
+                    .split_once('/')
+                    .map(|(a, b)| (a.parse::<i32>().ok(), b.parse::<i32>().ok()))
+            }
             "Colors" => {
-                for (w, c) in [("white", 'W'), ("blue", 'U'), ("black", 'B'), ("red", 'R'), ("green", 'G')] {
+                for (w, c) in [
+                    ("white", 'W'),
+                    ("blue", 'U'),
+                    ("black", 'B'),
+                    ("red", 'R'),
+                    ("green", 'G'),
+                ] {
                     if v.contains(w) {
                         colors.push(c);
                     }
@@ -775,10 +1119,27 @@ pub fn token_from_script(text: &str) -> Option<TokenSpec> {
         }
     }
     let words: Vec<&str> = types.split_whitespace().collect();
-    let (main, subs): (Vec<&str>, Vec<&str>) = words.iter().partition(|w| ctype(w).flatten().is_some() || **w == "Legendary" || **w == "Snow");
+    let (main, subs): (Vec<&str>, Vec<&str>) = words
+        .iter()
+        .partition(|w| ctype(w).flatten().is_some() || **w == "Legendary" || **w == "Snow");
     let type_line = format!("Token {} — {}", main.join(" "), subs.join(" "));
-    let text = if other_abilities { oracle.replace("this token", "~").replace("This token", "~").replace(&name, "~") } else { String::new() };
-    Some(TokenSpec { name, power: pt.and_then(|p| p.0), toughness: pt.and_then(|p| p.1), type_line: type_line.trim_end_matches(" — ").to_string(), colors, keywords, text })
+    let text = if other_abilities {
+        oracle
+            .replace("this token", "~")
+            .replace("This token", "~")
+            .replace(&name, "~")
+    } else {
+        String::new()
+    };
+    Some(TokenSpec {
+        name,
+        power: pt.and_then(|p| p.0),
+        toughness: pt.and_then(|p| p.1),
+        type_line: type_line.trim_end_matches(" — ").to_string(),
+        colors,
+        keywords,
+        text,
+    })
 }
 
 fn cost_def(s: &str) -> Option<CostDef> {
@@ -793,17 +1154,35 @@ fn cost_def(s: &str) -> Option<CostDef> {
             c.discard_self = true;
         } else if let Some(n) = t.strip_prefix("PayLife<").and_then(|x| x.strip_suffix('>')) {
             c.pay_life = n.parse().ok()?;
-        } else if let Some(x) = t.strip_prefix("AddCounter<").and_then(|x| x.strip_suffix('>')).filter(|x| x.ends_with("/LOYALTY")) {
+        } else if let Some(x) = t
+            .strip_prefix("AddCounter<")
+            .and_then(|x| x.strip_suffix('>'))
+            .filter(|x| x.ends_with("/LOYALTY"))
+        {
             c.loyalty = Some(x.trim_end_matches("/LOYALTY").parse().ok()?);
-        } else if let Some(x) = t.strip_prefix("SubCounter<").and_then(|x| x.strip_suffix('>')).filter(|x| x.ends_with("/LOYALTY")) {
+        } else if let Some(x) = t
+            .strip_prefix("SubCounter<")
+            .and_then(|x| x.strip_suffix('>'))
+            .filter(|x| x.ends_with("/LOYALTY"))
+        {
             c.loyalty = Some(-x.trim_end_matches("/LOYALTY").parse::<i32>().ok()?);
-        } else if let Some(x) = t.strip_prefix("SubCounter<").and_then(|x| x.strip_suffix('>')).filter(|x| x.ends_with("/P1P1")) {
+        } else if let Some(x) = t
+            .strip_prefix("SubCounter<")
+            .and_then(|x| x.strip_suffix('>'))
+            .filter(|x| x.ends_with("/P1P1"))
+        {
             c.remove_plus_counters = x.trim_end_matches("/P1P1").parse().ok()?;
         } else if let Some(x) = t.strip_prefix("Sac<").and_then(|x| x.strip_suffix('>')) {
             let mut it = x.split('/');
             let n: u32 = it.next()?.parse().ok()?;
             let ty = it.next()?;
-            c.sacrifice_other = Some((n, Selector { controller: Some(Who::You), ..valid(ty)? }));
+            c.sacrifice_other = Some((
+                n,
+                Selector {
+                    controller: Some(Who::You),
+                    ..valid(ty)?
+                },
+            ));
         } else if let Some(x) = t.strip_prefix("Discard<").and_then(|x| x.strip_suffix('>')) {
             let mut it = x.split('/');
             let n: u32 = it.next()?.parse().ok()?;
@@ -812,11 +1191,23 @@ fn cost_def(s: &str) -> Option<CostDef> {
                 return None;
             }
             c.discard_cards = n;
-        } else if let Some(x) = t.strip_prefix("tapXType<").and_then(|x| x.strip_suffix('>')) {
+        } else if let Some(x) = t
+            .strip_prefix("tapXType<")
+            .and_then(|x| x.strip_suffix('>'))
+        {
             let (n, ty) = x.split_once('/')?;
             let ty = ty.split('/').next()?;
-            c.tap_others = Some((n.parse().ok()?, Selector { controller: Some(Who::You), ..valid(ty)? }));
-        } else if t.chars().all(|ch| ch.is_ascii_digit()) || ["W", "U", "B", "R", "G", "C", "X", "S"].contains(&t) || t.contains('/') && !t.contains('<') {
+            c.tap_others = Some((
+                n.parse().ok()?,
+                Selector {
+                    controller: Some(Who::You),
+                    ..valid(ty)?
+                },
+            ));
+        } else if t.chars().all(|ch| ch.is_ascii_digit())
+            || ["W", "U", "B", "R", "G", "C", "X", "S"].contains(&t)
+            || t.contains('/') && !t.contains('<')
+        {
             mana.push(t);
         } else {
             fail(format!("cost {}", t.split('<').next().unwrap_or(t)));
@@ -829,13 +1220,33 @@ fn cost_def(s: &str) -> Option<CostDef> {
     Some(c)
 }
 
-fn mana_ability(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<(ManaAbilityDef, Option<String>)> {
-    known_or_fail(p, &["Produced", "Amount", "IsPresent", "PresentCompare", "Activation"])?;
+fn mana_ability(
+    p: &BTreeMap<String, String>,
+    face: &ForgeFace,
+) -> Option<(ManaAbilityDef, Option<String>)> {
+    known_or_fail(
+        p,
+        &[
+            "Produced",
+            "Amount",
+            "IsPresent",
+            "PresentCompare",
+            "Activation",
+        ],
+    )?;
     let c = cost_def(p.get("Cost")?)?;
     let mut cond = condition(p, face)?;
     if let Some(a) = p.get("Activation") {
         if a == "Metalcraft" {
-            cond = Some(Condition::Present { filter: Selector { any_type: vec![CardType::Artifact], controller: Some(Who::You), ..Default::default() }, min: 3, max: None });
+            cond = Some(Condition::Present {
+                filter: Selector {
+                    any_type: vec![CardType::Artifact],
+                    controller: Some(Who::You),
+                    ..Default::default()
+                },
+                min: 3,
+                max: None,
+            });
         } else {
             fail(format!("mana activation {a}"));
             return None;
@@ -843,13 +1254,26 @@ fn mana_ability(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<(ManaA
     }
     let input = match &c.mana {
         None => 0,
-        Some(m) if c.tap && m.symbols.iter().all(|s| matches!(s, mtg_cards::ManaSymbol::Generic(_))) => m.mana_value(),
+        Some(m)
+            if c.tap
+                && m.symbols
+                    .iter()
+                    .all(|s| matches!(s, mtg_cards::ManaSymbol::Generic(_))) =>
+        {
+            m.mana_value()
+        }
         Some(_) => {
             fail("mana ability with colored input cost");
             return None;
         }
     };
-    if c.discard_self || c.sacrifice_other.is_some() || c.loyalty.is_some() || c.discard_cards > 0 || c.remove_plus_counters > 0 || (c.tap_others.as_ref().map(|t| t.0 != 1).unwrap_or(false)) {
+    if c.discard_self
+        || c.sacrifice_other.is_some()
+        || c.loyalty.is_some()
+        || c.discard_cards > 0
+        || c.remove_plus_counters > 0
+        || (c.tap_others.as_ref().map(|t| t.0 != 1).unwrap_or(false))
+    {
         // The mana solver can only pay tap, life, self-sacrifice and tap-another costs.
         fail("mana ability with unsupported cost");
         return None;
@@ -859,9 +1283,17 @@ fn mana_ability(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<(ManaA
     if let Some(sub) = p.get("SubAbility") {
         let sp = params(face.svars.get(sub)?);
         let dmg: Option<u32> = sp.get("NumDmg").and_then(|s| s.parse().ok());
-        if sp.get("DB").map(|s| s.as_str()) == Some("DealDamage") && sp.get("Defined").map(|s| s.as_str()) == Some("You") && dmg.is_some() && sp.get("SubAbility").is_none() {
+        if sp.get("DB").map(|s| s.as_str()) == Some("DealDamage")
+            && sp.get("Defined").map(|s| s.as_str()) == Some("You")
+            && dmg.is_some()
+            && sp.get("SubAbility").is_none()
+        {
             life += dmg.unwrap();
-            note = Some(format!("{} damage to you modeled as paying {} life", dmg.unwrap(), dmg.unwrap()));
+            note = Some(format!(
+                "{} damage to you modeled as paying {} life",
+                dmg.unwrap(),
+                dmg.unwrap()
+            ));
         } else {
             return None;
         }
@@ -890,7 +1322,10 @@ fn mana_ability(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<(ManaA
         let v: Option<Vec<ManaType>> = cs.split_whitespace().map(ManaType::from_letter).collect();
         ManaProd::OneOf(ManaTypeSet::of(&v?))
     } else {
-        let v: Option<Vec<ManaType>> = produced.split_whitespace().map(ManaType::from_letter).collect();
+        let v: Option<Vec<ManaType>> = produced
+            .split_whitespace()
+            .map(ManaType::from_letter)
+            .collect();
         let v = v?;
         let mut all = vec![];
         for _ in 0..amount {
@@ -898,7 +1333,18 @@ fn mana_ability(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<(ManaA
         }
         ManaProd::Fixed(all)
     };
-    Some((ManaAbilityDef { tap: c.tap, life, prod, sacrifice: c.sacrifice_self, tap_others: c.tap_others, input_generic: input, condition: cond }, note))
+    Some((
+        ManaAbilityDef {
+            tap: c.tap,
+            life,
+            prod,
+            sacrifice: c.sacrifice_self,
+            tap_others: c.tap_others,
+            input_generic: input,
+            condition: cond,
+        },
+        note,
+    ))
 }
 
 fn keyword_line(v: &str, fd: &mut FaceDef) -> Option<LineStatus> {
@@ -909,43 +1355,79 @@ fn keyword_line(v: &str, fd: &mut FaceDef) -> Option<LineStatus> {
     let (head, arg) = v.split_once(':').unwrap_or((v, ""));
     match head {
         "Equip" => {
-            fd.activated.push(ActivatedDef::Equip { cost: mana_cost(arg)? });
+            fd.activated.push(ActivatedDef::Equip {
+                cost: mana_cost(arg)?,
+            });
         }
         "TypeCycling" => {
             let mut it = arg.splitn(2, ':');
             let ty = it.next()?;
             let cost = mana_cost(it.next()?)?;
             let filter = match ty {
-                "Basic" => Selector { any_type: vec![CardType::Land], basic: true, ..Default::default() },
-                "Land" => Selector { any_type: vec![CardType::Land], ..Default::default() },
-                t if is_subtype(t) => Selector { subtypes: vec![t.to_string()], ..Default::default() },
+                "Basic" => Selector {
+                    any_type: vec![CardType::Land],
+                    basic: true,
+                    ..Default::default()
+                },
+                "Land" => Selector {
+                    any_type: vec![CardType::Land],
+                    ..Default::default()
+                },
+                t if is_subtype(t) => Selector {
+                    subtypes: vec![t.to_string()],
+                    ..Default::default()
+                },
                 _ => {
                     fail(format!("typecycling {ty}"));
                     return None;
                 }
             };
             fd.activated.push(ActivatedDef::Ability(AbilityDef {
-                cost: CostDef { mana: Some(cost), discard_self: true, ..Default::default() },
+                cost: CostDef {
+                    mana: Some(cost),
+                    discard_self: true,
+                    ..Default::default()
+                },
                 sorcery_speed: false,
                 zone: AbilityZone::Hand,
                 targets: vec![],
-                effects: vec![Effect::Search { filter, n: 1, to: SearchDest::Hand, who: PlayerRef::You }],
+                effects: vec![Effect::Search {
+                    filter,
+                    n: 1,
+                    to: SearchDest::Hand,
+                    who: PlayerRef::You,
+                }],
                 text: format!("{ty}cycling"),
             }));
         }
         "Cycling" => {
             fd.activated.push(ActivatedDef::Ability(AbilityDef {
-                cost: CostDef { mana: Some(mana_cost(arg)?), discard_self: true, ..Default::default() },
+                cost: CostDef {
+                    mana: Some(mana_cost(arg)?),
+                    discard_self: true,
+                    ..Default::default()
+                },
                 sorcery_speed: false,
                 zone: AbilityZone::Hand,
                 targets: vec![],
-                effects: vec![Effect::Draw { who: PlayerRef::You, n: Amount::N(1) }],
+                effects: vec![Effect::Draw {
+                    who: PlayerRef::You,
+                    n: Amount::N(1),
+                }],
                 text: format!("Cycling {arg}"),
             }));
         }
         "Affinity" => {
-            let per = Selector { controller: Some(Who::You), ..valid(arg)? };
-            fd.cost_reductions.push(CostReduction { filter: Selector::default(), generic: 1, per: Some(per), self_only: true });
+            let per = Selector {
+                controller: Some(Who::You),
+                ..valid(arg)?
+            };
+            fd.cost_reductions.push(CostReduction {
+                filter: Selector::default(),
+                generic: 1,
+                per: Some(per),
+                self_only: true,
+            });
         }
         "etbCounter" => {
             let mut it = arg.split(':');
@@ -959,7 +1441,10 @@ fn keyword_line(v: &str, fd: &mut FaceDef) -> Option<LineStatus> {
         }
         "Enchant" => {
             let mut f = Filter::default();
-            let arg = arg.trim().replace(".YouCtrl", " you control").to_lowercase();
+            let arg = arg
+                .trim()
+                .replace(".YouCtrl", " you control")
+                .to_lowercase();
             match arg.as_str() {
                 "creature" => f.types.push(CardType::Creature),
                 "land" => f.types.push(CardType::Land),
@@ -976,15 +1461,28 @@ fn keyword_line(v: &str, fd: &mut FaceDef) -> Option<LineStatus> {
         }
         "Prowess" => fd.triggers.push(TriggerDef {
             condition: None,
-            event: TriggerEvent::YouCast(Selector { not_types: vec![CardType::Creature], ..Default::default() }),
+            event: TriggerEvent::YouCast(Selector {
+                not_types: vec![CardType::Creature],
+                ..Default::default()
+            }),
             targets: vec![],
-            effects: vec![Effect::Pump { what: ObjRef::This, power: 1, toughness: 1, keywords: vec![] }],
+            effects: vec![Effect::Pump {
+                what: ObjRef::This,
+                power: 1,
+                toughness: 1,
+                keywords: vec![],
+            }],
             text: "Prowess".into(),
         }),
         "Ward" => return Some(LineStatus::Approximated("ward is not enforced".into())),
         "Overload" => {
             let c = mana_cost(arg)?;
-            fd.alt_costs.push(AltCost { cost: c, condition: None, spell: None, label: "overload".into() });
+            fd.alt_costs.push(AltCost {
+                cost: c,
+                condition: None,
+                spell: None,
+                label: "overload".into(),
+            });
             return Some(LineStatus::Implemented);
         }
         "Flashback" => {
@@ -997,12 +1495,22 @@ fn keyword_line(v: &str, fd: &mut FaceDef) -> Option<LineStatus> {
                 }
             }
         }
-        "Partner" | "Partner with" | "Choose a Background" | "Friends forever" | "Doctor's companion" | "Devoid" | "Companion" => {}
+        "Partner"
+        | "Partner with"
+        | "Choose a Background"
+        | "Friends forever"
+        | "Doctor's companion"
+        | "Devoid"
+        | "Companion" => {}
         "CARDNAME can't block." => fd.keywords.insert(Keyword::CantBlock),
         "CARDNAME can't be blocked." => fd.keywords.insert(Keyword::CantBeBlocked),
         "CARDNAME attacks each combat if able." => fd.must_attack = true,
-        "CARDNAME doesn't untap during your untap step." => fd.keywords.insert(Keyword::DoesntUntap),
-        "CARDNAME enters tapped." | "CARDNAME enters the battlefield tapped." => fd.enters_tapped = true,
+        "CARDNAME doesn't untap during your untap step." => {
+            fd.keywords.insert(Keyword::DoesntUntap)
+        }
+        "CARDNAME enters tapped." | "CARDNAME enters the battlefield tapped." => {
+            fd.enters_tapped = true
+        }
         _ => {
             fail(format!("keyword {head}"));
             return None;
@@ -1041,16 +1549,27 @@ fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Co
         }
         sel.other = sel.other || ip.contains("Other");
         let (min, max) = cmp(p.get("PresentCompare"))?;
-        return Some(Some(Condition::Present { filter: sel, min, max }));
+        return Some(Some(Condition::Present {
+            filter: sel,
+            min,
+            max,
+        }));
     }
     if let Some(sv) = p.get("CheckSVar") {
         let body = face.svars.get(sv)?;
         let Some(v) = body.strip_prefix("Count$Valid ") else {
-            fail(format!("condition svar {}", body.split([' ', '/']).next().unwrap_or("")));
+            fail(format!(
+                "condition svar {}",
+                body.split([' ', '/']).next().unwrap_or("")
+            ));
             return None;
         };
         let (min, max) = cmp(p.get("SVarCompare"))?;
-        return Some(Some(Condition::Present { filter: valid(v)?, min, max }));
+        return Some(Some(Condition::Present {
+            filter: valid(v)?,
+            min,
+            max,
+        }));
     }
     if let Some(c) = p.get("Condition") {
         if c == "PlayerTurn" {
@@ -1070,50 +1589,113 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             let o = p.get("Origin").map(|s| s.as_str()).unwrap_or("Any");
             let d = p.get("Destination")?.as_str();
             match (o, d, vc?) {
-                ("Battlefield", "Graveyard", "Card.EquippedBy" | "Card.AttachedBy" | "Creature.EquippedBy" | "Creature.EnchantedBy" | "Card.EnchantedBy") => TriggerEvent::AttachedDies,
+                (
+                    "Battlefield",
+                    "Graveyard",
+                    "Card.EquippedBy"
+                    | "Card.AttachedBy"
+                    | "Creature.EquippedBy"
+                    | "Creature.EnchantedBy"
+                    | "Card.EnchantedBy",
+                ) => TriggerEvent::AttachedDies,
                 (_, "Battlefield", "Card.Self") => TriggerEvent::EntersSelf,
                 ("Battlefield", "Graveyard", "Card.Self") => TriggerEvent::DiesSelf,
                 ("Battlefield", "Graveyard", v) => TriggerEvent::Dies(valid(v)?),
                 (_, "Battlefield", v) => {
                     let s = valid(v)?;
-                    if s.any_type == vec![CardType::Land] && s.controller == Some(Who::You) && !s.other && s.subtypes.is_empty() {
+                    if s.any_type == vec![CardType::Land]
+                        && s.controller == Some(Who::You)
+                        && !s.other
+                        && s.subtypes.is_empty()
+                    {
                         TriggerEvent::LandfallYours
                     } else {
                         TriggerEvent::Enters(s)
                     }
                 }
                 (o, d, v) => {
-                    fail(format!("trigger ChangesZone {o}->{d} {}", v.split('.').next().unwrap_or(v)));
+                    fail(format!(
+                        "trigger ChangesZone {o}->{d} {}",
+                        v.split('.').next().unwrap_or(v)
+                    ));
                     return None;
                 }
             }
         }
         "SpellCast" => match p.get("ValidActivatingPlayer").map(|s| s.as_str()) {
             Some("You") => TriggerEvent::YouCast(valid(vc.unwrap_or("Card"))?),
-            Some("Opponent") | Some("Player.Opponent") => TriggerEvent::OpponentCasts(valid(vc.unwrap_or("Card"))?),
+            Some("Opponent") | Some("Player.Opponent") => {
+                TriggerEvent::OpponentCasts(valid(vc.unwrap_or("Card"))?)
+            }
             other => {
                 fail(format!("SpellCast by {}", other.unwrap_or("anyone")));
                 return None;
             }
         },
         "Drawn" if vc == Some("Card.OppOwn") => TriggerEvent::OpponentDraws,
-        "Attacks" if matches!(vc, Some("Card.EquippedBy") | Some("Card.AttachedBy") | Some("Creature.EquippedBy") | Some("Creature.EnchantedBy") | Some("Card.EnchantedBy")) => TriggerEvent::AttachedAttacks,
-        "DamageDone" if matches!(p.get("ValidSource").map(|s| s.as_str()), Some("Creature.EquippedBy") | Some("Card.EquippedBy") | Some("Creature.EnchantedBy") | Some("Card.AttachedBy")) && p.get("ValidTarget").map(|s| s.as_str()) == Some("Player") && p.get("CombatDamage").map(|s| s.as_str()) == Some("True") => TriggerEvent::AttachedCombatDamageToPlayer,
+        "Attacks"
+            if matches!(
+                vc,
+                Some("Card.EquippedBy")
+                    | Some("Card.AttachedBy")
+                    | Some("Creature.EquippedBy")
+                    | Some("Creature.EnchantedBy")
+                    | Some("Card.EnchantedBy")
+            ) =>
+        {
+            TriggerEvent::AttachedAttacks
+        }
+        "DamageDone"
+            if matches!(
+                p.get("ValidSource").map(|s| s.as_str()),
+                Some("Creature.EquippedBy")
+                    | Some("Card.EquippedBy")
+                    | Some("Creature.EnchantedBy")
+                    | Some("Card.AttachedBy")
+            ) && p.get("ValidTarget").map(|s| s.as_str()) == Some("Player")
+                && p.get("CombatDamage").map(|s| s.as_str()) == Some("True") =>
+        {
+            TriggerEvent::AttachedCombatDamageToPlayer
+        }
         "Attacks" if vc == Some("Card.Self") => TriggerEvent::AttacksSelf,
-        "DamageDone" if p.get("ValidSource").map(|s| s.as_str()) == Some("Card.Self") && p.get("ValidTarget").map(|s| s.as_str()) == Some("Player") && p.get("CombatDamage").map(|s| s.as_str()) == Some("True") => TriggerEvent::CombatDamageToPlayerSelf,
-        "DamageDone" if p.get("ValidTarget").map(|s| s.as_str()) == Some("Player") && p.get("CombatDamage").map(|s| s.as_str()) == Some("True") && p.get("ValidSource").map(|v| v.ends_with("YouCtrl")).unwrap_or(false) => {
+        "DamageDone"
+            if p.get("ValidSource").map(|s| s.as_str()) == Some("Card.Self")
+                && p.get("ValidTarget").map(|s| s.as_str()) == Some("Player")
+                && p.get("CombatDamage").map(|s| s.as_str()) == Some("True") =>
+        {
+            TriggerEvent::CombatDamageToPlayerSelf
+        }
+        "DamageDone"
+            if p.get("ValidTarget").map(|s| s.as_str()) == Some("Player")
+                && p.get("CombatDamage").map(|s| s.as_str()) == Some("True")
+                && p.get("ValidSource")
+                    .map(|v| v.ends_with("YouCtrl"))
+                    .unwrap_or(false) =>
+        {
             TriggerEvent::CombatDamageToPlayer(valid(p.get("ValidSource")?)?)
         }
-        "Phase" if p.get("Phase").map(|s| s.as_str()) == Some("Upkeep") && p.get("ValidPlayer").map(|s| s == "Player").unwrap_or(true) => TriggerEvent::UpkeepEach,
-        "Phase" if p.get("Phase").map(|s| s.as_str()) == Some("BeginCombat") && p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") => TriggerEvent::BeginCombatYours,
-        "Phase" if p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") => match p.get("Phase")?.as_str() {
-            "Upkeep" => TriggerEvent::UpkeepYours,
-            "End of Turn" => TriggerEvent::EndStepYours,
-            other => {
-                fail(format!("trigger phase {other}"));
-                return None;
+        "Phase"
+            if p.get("Phase").map(|s| s.as_str()) == Some("Upkeep")
+                && p.get("ValidPlayer").map(|s| s == "Player").unwrap_or(true) =>
+        {
+            TriggerEvent::UpkeepEach
+        }
+        "Phase"
+            if p.get("Phase").map(|s| s.as_str()) == Some("BeginCombat")
+                && p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") =>
+        {
+            TriggerEvent::BeginCombatYours
+        }
+        "Phase" if p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") => {
+            match p.get("Phase")?.as_str() {
+                "Upkeep" => TriggerEvent::UpkeepYours,
+                "End of Turn" => TriggerEvent::EndStepYours,
+                other => {
+                    fail(format!("trigger phase {other}"));
+                    return None;
+                }
             }
-        },
+        }
         other => {
             fail(format!("trigger {other} {}", vc.unwrap_or("")));
             return None;
@@ -1124,8 +1706,23 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
 fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef) -> Option<()> {
     match p.get("Mode")?.as_str() {
         "AlternativeCost" => {
-            known_or_fail(p, &["Mode", "ValidSA", "ValidCard", "ValidPlayer", "Cost", "EffectZone", "IsPresent", "PresentCompare"])?;
-            let self_spell = p.get("ValidSA").map(|s| s == "Spell.Self").unwrap_or(false) || p.get("ValidCard").map(|s| s == "Card.Self").unwrap_or(false);
+            known_or_fail(
+                p,
+                &[
+                    "Mode",
+                    "ValidSA",
+                    "ValidCard",
+                    "ValidPlayer",
+                    "Cost",
+                    "EffectZone",
+                    "IsPresent",
+                    "PresentCompare",
+                ],
+            )?;
+            let self_spell = p.get("ValidSA").map(|s| s == "Spell.Self").unwrap_or(false)
+                || p.get("ValidCard")
+                    .map(|s| s == "Card.Self")
+                    .unwrap_or(false);
             if !self_spell {
                 fail("AlternativeCost for other spells");
                 return None;
@@ -1136,13 +1733,23 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 return None;
             };
             let cond = condition(p, face)?;
-            fd.alt_costs.push(AltCost { cost, condition: cond, spell: None, label: "alternative cost".into() });
+            fd.alt_costs.push(AltCost {
+                cost,
+                condition: cond,
+                spell: None,
+                label: "alternative cost".into(),
+            });
         }
         m if m != "Continuous" && m != "ReduceCost" => {
             fail(format!("static {m}"));
             return None;
         }
-        "Continuous" if p.get("SetMaxHandSize").map(|s| s == "Unlimited").unwrap_or(false) && p.get("Affected").map(|s| s == "You").unwrap_or(false) => {
+        "Continuous"
+            if p.get("SetMaxHandSize")
+                .map(|s| s == "Unlimited")
+                .unwrap_or(false)
+                && p.get("Affected").map(|s| s == "You").unwrap_or(false) =>
+        {
             known_or_fail(p, &["Mode", "Affected", "SetMaxHandSize"])?;
             fd.statics.push(StaticDef::NoMaxHandSize);
         }
@@ -1158,10 +1765,20 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             let filter = valid(p.get("Affected")?)?;
             fd.statics.push(StaticDef::GrantMana { filter, ability: m });
         }
-        "Continuous" if p.contains_key("IsPresent") || p.contains_key("CheckSVar") || p.contains_key("Condition") => {
+        "Continuous"
+            if p.contains_key("IsPresent")
+                || p.contains_key("CheckSVar")
+                || p.contains_key("Condition") =>
+        {
             let cond = condition(p, face)?.unwrap();
             let mut q = p.clone();
-            for k in ["IsPresent", "PresentCompare", "CheckSVar", "SVarCompare", "Condition"] {
+            for k in [
+                "IsPresent",
+                "PresentCompare",
+                "CheckSVar",
+                "SVarCompare",
+                "Condition",
+            ] {
                 q.remove(k);
             }
             let mut tmp = fd.clone();
@@ -1173,12 +1790,35 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 return None;
             }
             let inner = tmp.statics.pop().unwrap();
-            fd.statics.push(StaticDef::Conditional { condition: cond, inner: Box::new(inner) });
+            fd.statics.push(StaticDef::Conditional {
+                condition: cond,
+                inner: Box::new(inner),
+            });
         }
         "Continuous" => {
-            known_or_fail(p, &["Mode", "Affected", "AffectedDefined", "AddPower", "AddToughness", "AddKeyword", "CharacteristicDefining", "SetPower", "SetToughness"])?;
-            let num = |k: &str| -> Option<i32> { p.get(k).map(|s| s.trim_start_matches('+').parse().ok()).unwrap_or(Some(0)) };
-            if p.get("CharacteristicDefining").map(|s| s == "True").unwrap_or(false) {
+            known_or_fail(
+                p,
+                &[
+                    "Mode",
+                    "Affected",
+                    "AffectedDefined",
+                    "AddPower",
+                    "AddToughness",
+                    "AddKeyword",
+                    "CharacteristicDefining",
+                    "SetPower",
+                    "SetToughness",
+                ],
+            )?;
+            let num = |k: &str| -> Option<i32> {
+                p.get(k)
+                    .map(|s| s.trim_start_matches('+').parse().ok())
+                    .unwrap_or(Some(0))
+            };
+            if p.get("CharacteristicDefining")
+                .map(|s| s == "True")
+                .unwrap_or(false)
+            {
                 let sp = p.get("SetPower")?;
                 let power_only = !p.contains_key("SetToughness");
                 if !power_only && p.get("SetToughness") != Some(sp) {
@@ -1187,7 +1827,10 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 }
                 let sv = face.svars.get(sp)?;
                 let Some(v) = sv.strip_prefix("Count$Valid ") else {
-                    fail(format!("CDA amount {}", sv.split([' ', '/']).next().unwrap_or("")));
+                    fail(format!(
+                        "CDA amount {}",
+                        sv.split([' ', '/']).next().unwrap_or("")
+                    ));
                     return None;
                 };
                 fd.cda_count = Some(valid(v)?);
@@ -1206,7 +1849,11 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 return None;
             }
             match p.get("AffectedDefined").map(|s| s.as_str()) {
-                Some("Equipped") | Some("Enchanted") => fd.statics.push(StaticDef::Attached { power: pw, toughness: tg, keywords: kw }),
+                Some("Equipped") | Some("Enchanted") => fd.statics.push(StaticDef::Attached {
+                    power: pw,
+                    toughness: tg,
+                    keywords: kw,
+                }),
                 Some(x) => {
                     fail(format!("static AffectedDefined {x}"));
                     return None;
@@ -1216,8 +1863,16 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                         fail("static without Affected");
                         return None;
                     };
-                    if a == "Creature.EquippedBy" || a == "Creature.EnchantedBy" || a == "Card.EquippedBy" || a == "Card.EnchantedBy" {
-                        fd.statics.push(StaticDef::Attached { power: pw, toughness: tg, keywords: kw });
+                    if a == "Creature.EquippedBy"
+                        || a == "Creature.EnchantedBy"
+                        || a == "Card.EquippedBy"
+                        || a == "Card.EnchantedBy"
+                    {
+                        fd.statics.push(StaticDef::Attached {
+                            power: pw,
+                            toughness: tg,
+                            keywords: kw,
+                        });
                     } else if a == "Card.Self" {
                         // Self-static keywords/bonuses.
                         fd.keywords = fd.keywords.union(kw);
@@ -1227,46 +1882,98 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                         }
                     } else {
                         let s = valid(a)?;
-                        let mut f = Filter { you_control: s.controller == Some(Who::You), other: s.other, types: s.any_type.iter().chain(s.all_types.iter()).copied().collect(), subtypes: s.subtypes.clone() };
-                        if s.controller != Some(Who::You) || !s.not_types.is_empty() || s.token.is_some() || s.tapped.is_some() || s.any_type.len() > 1 {
+                        let mut f = Filter {
+                            you_control: s.controller == Some(Who::You),
+                            other: s.other,
+                            types: s
+                                .any_type
+                                .iter()
+                                .chain(s.all_types.iter())
+                                .copied()
+                                .collect(),
+                            subtypes: s.subtypes.clone(),
+                        };
+                        if s.controller != Some(Who::You)
+                            || !s.not_types.is_empty()
+                            || s.token.is_some()
+                            || s.tapped.is_some()
+                            || s.any_type.len() > 1
+                        {
                             fail(format!("static anthem scope {a}"));
                             return None;
                         }
                         f.types.dedup();
-                        fd.statics.push(StaticDef::Anthem { filter: f, power: pw, toughness: tg, keywords: kw });
+                        fd.statics.push(StaticDef::Anthem {
+                            filter: f,
+                            power: pw,
+                            toughness: tg,
+                            keywords: kw,
+                        });
                     }
                 }
             }
         }
         "ReduceCost" => {
             known_or_fail(p, &["Mode", "ValidCard", "Type", "Activator", "Amount"])?;
-            if p.get("Type").map(|s| s.as_str()) != Some("Spell") || p.get("Activator").map(|s| s.as_str()) != Some("You") {
+            if p.get("Type").map(|s| s.as_str()) != Some("Spell")
+                || p.get("Activator").map(|s| s.as_str()) != Some("You")
+            {
                 return None;
             }
-            fd.cost_reductions.push(CostReduction { filter: valid(p.get("ValidCard").map(|s| s.as_str()).unwrap_or("Card"))?, generic: p.get("Amount")?.parse().ok()?, per: None, self_only: false });
+            fd.cost_reductions.push(CostReduction {
+                filter: valid(p.get("ValidCard").map(|s| s.as_str()).unwrap_or("Card"))?,
+                generic: p.get("Amount")?.parse().ok()?,
+                per: None,
+                self_only: false,
+            });
         }
         _ => return None,
     }
     Some(())
 }
 
-fn replacement_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef) -> Option<LineStatus> {
-    if p.get("Event")? != "Moved" || p.get("ValidCard")? != "Card.Self" || p.get("Destination")? != "Battlefield" {
-        fail(format!("replacement {}", p.get("Event").cloned().unwrap_or_default()));
+fn replacement_line(
+    p: &BTreeMap<String, String>,
+    face: &ForgeFace,
+    fd: &mut FaceDef,
+) -> Option<LineStatus> {
+    if p.get("Event")? != "Moved"
+        || p.get("ValidCard")? != "Card.Self"
+        || p.get("Destination")? != "Battlefield"
+    {
+        fail(format!(
+            "replacement {}",
+            p.get("Event").cloned().unwrap_or_default()
+        ));
         return None;
     }
     let sv = params(face.svars.get(p.get("ReplaceWith")?)?);
     if sv.get("DB")? != "Tap" || sv.get("ETB")? != "True" || sv.get("Defined")? != "Self" {
-        fail(format!("replacement ETB {}", sv.get("DB").cloned().unwrap_or_default()));
+        fail(format!(
+            "replacement ETB {}",
+            sv.get("DB").cloned().unwrap_or_default()
+        ));
         return None;
     }
     fd.enters_tapped = true;
-    let conditional = sv.keys().any(|k| k.starts_with("Condition") || k == "UnlessCost") || p.keys().any(|k| k.starts_with("Condition") || k == "UnlessCost" || k == "CheckSVar");
-    Some(if conditional { LineStatus::Approximated("conditional 'enters tapped': always enters tapped".into()) } else { LineStatus::Implemented })
+    let conditional = sv
+        .keys()
+        .any(|k| k.starts_with("Condition") || k == "UnlessCost")
+        || p.keys()
+            .any(|k| k.starts_with("Condition") || k == "UnlessCost" || k == "CheckSVar");
+    Some(if conditional {
+        LineStatus::Approximated("conditional 'enters tapped': always enters tapped".into())
+    } else {
+        LineStatus::Implemented
+    })
 }
 
 fn desc(p: &BTreeMap<String, String>, raw: &str) -> String {
-    p.get("SpellDescription").or(p.get("TriggerDescription")).or(p.get("Description")).cloned().unwrap_or_else(|| raw.chars().take(100).collect())
+    p.get("SpellDescription")
+        .or(p.get("TriggerDescription"))
+        .or(p.get("Description"))
+        .cloned()
+        .unwrap_or_else(|| raw.chars().take(100).collect())
 }
 
 thread_local! {
@@ -1291,7 +1998,10 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();
-    let had_cda_note = fd.lines.iter().any(|l| l.text.starts_with("P/T ") && l.status == LineStatus::Unparsed);
+    let had_cda_note = fd
+        .lines
+        .iter()
+        .any(|l| l.text.starts_with("P/T ") && l.status == LineStatus::Unparsed);
     fd.cda_count = None;
     fd.cda_power_only = false;
     fd.lines.clear();
@@ -1299,18 +2009,47 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     for (li, (k, v)) in ff.lines.iter().enumerate() {
         let _ = take_fail();
         let p = params(v);
-        let mut tx = Tx { face: ff, targets: vec![], notes: vec![], multi: 0, multi_min: 0, approx: false };
+        let mut tx = Tx {
+            face: ff,
+            targets: vec![],
+            notes: vec![],
+            multi: 0,
+            multi_min: 0,
+            approx: false,
+        };
         let status: Option<LineStatus> = match k.as_str() {
             "K" => keyword_line(v, &mut fd),
             "R" => replacement_line(&p, ff, &mut fd),
             "S" => static_line(&p, ff, &mut fd).map(|_| LineStatus::Implemented),
             "T" => (|| {
-                known_or_fail(&p, &["Mode", "Origin", "Destination", "ValidCard", "Execute", "ValidActivatingPlayer", "ValidSource", "ValidTarget", "CombatDamage", "Phase", "ValidPlayer", "OptionalDecider", "IsPresent", "PresentCompare", "CheckSVar", "SVarCompare"])?;
+                known_or_fail(
+                    &p,
+                    &[
+                        "Mode",
+                        "Origin",
+                        "Destination",
+                        "ValidCard",
+                        "Execute",
+                        "ValidActivatingPlayer",
+                        "ValidSource",
+                        "ValidTarget",
+                        "CombatDamage",
+                        "Phase",
+                        "ValidPlayer",
+                        "OptionalDecider",
+                        "IsPresent",
+                        "PresentCompare",
+                        "CheckSVar",
+                        "SVarCompare",
+                    ],
+                )?;
                 let cond = condition(&p, ff)?;
                 // "Whenever CARDNAME or another creature ...": split into a self trigger and an other trigger.
                 let mut events = vec![];
                 match p.get("ValidCard") {
-                    Some(vc) if vc.split(',').count() > 1 && vc.split(',').any(|x| x == "Card.Self") => {
+                    Some(vc)
+                        if vc.split(',').count() > 1 && vc.split(',').any(|x| x == "Card.Self") =>
+                    {
                         let rest: Vec<&str> = vc.split(',').filter(|x| *x != "Card.Self").collect();
                         let mut p1 = p.clone();
                         p1.insert("ValidCard".into(), "Card.Self".into());
@@ -1325,8 +2064,20 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 let mut effs = tx.effects(ff.svars.get(p.get("Execute")?)?, 0)?;
                 // For triggers about this card or your own permanents, "that player" is you.
                 let mine = match &ev {
-                    TriggerEvent::EntersSelf | TriggerEvent::DiesSelf | TriggerEvent::AttacksSelf | TriggerEvent::CombatDamageToPlayerSelf | TriggerEvent::UpkeepYours | TriggerEvent::EndStepYours | TriggerEvent::BeginCombatYours | TriggerEvent::LandfallYours | TriggerEvent::AttachedDies | TriggerEvent::AttachedAttacks | TriggerEvent::AttachedCombatDamageToPlayer => true,
-                    TriggerEvent::Enters(s) | TriggerEvent::Dies(s) | TriggerEvent::CombatDamageToPlayer(s) => s.controller == Some(Who::You),
+                    TriggerEvent::EntersSelf
+                    | TriggerEvent::DiesSelf
+                    | TriggerEvent::AttacksSelf
+                    | TriggerEvent::CombatDamageToPlayerSelf
+                    | TriggerEvent::UpkeepYours
+                    | TriggerEvent::EndStepYours
+                    | TriggerEvent::BeginCombatYours
+                    | TriggerEvent::LandfallYours
+                    | TriggerEvent::AttachedDies
+                    | TriggerEvent::AttachedAttacks
+                    | TriggerEvent::AttachedCombatDamageToPlayer => true,
+                    TriggerEvent::Enters(s)
+                    | TriggerEvent::Dies(s)
+                    | TriggerEvent::CombatDamageToPlayer(s) => s.controller == Some(Who::You),
                     _ => false,
                 };
                 if mine {
@@ -1334,42 +2085,90 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 }
                 for extra in events {
                     let mut e2 = effs.clone();
-                    if p.get("OptionalDecider").map(|s| s == "You").unwrap_or(false) {
+                    if p.get("OptionalDecider")
+                        .map(|s| s == "You")
+                        .unwrap_or(false)
+                    {
                         e2 = vec![Effect::May { effects: e2 }];
                     }
-                    fd.triggers.push(TriggerDef { condition: cond.clone(), event: extra, targets: tx.targets.clone(), effects: e2, text: desc(&p, v) });
+                    fd.triggers.push(TriggerDef {
+                        condition: cond.clone(),
+                        event: extra,
+                        targets: tx.targets.clone(),
+                        effects: e2,
+                        text: desc(&p, v),
+                    });
                 }
                 let mut st = LineStatus::Implemented;
-                if p.get("OptionalDecider").map(|s| s == "You").unwrap_or(false) {
+                if p.get("OptionalDecider")
+                    .map(|s| s == "You")
+                    .unwrap_or(false)
+                {
                     effs = vec![Effect::May { effects: effs }];
                 }
                 if effs.iter().any(|e| matches!(e, Effect::May { .. })) {
-                    st = LineStatus::Approximated("optional ('you may') effects are always performed".into());
+                    st = LineStatus::Approximated(
+                        "optional ('you may') effects are always performed".into(),
+                    );
                 }
-                fd.triggers.push(TriggerDef { condition: cond, event: ev, targets: tx.targets.clone(), effects: effs, text: desc(&p, v) });
+                fd.triggers.push(TriggerDef {
+                    condition: cond,
+                    event: ev,
+                    targets: tx.targets.clone(),
+                    effects: effs,
+                    text: desc(&p, v),
+                });
                 Some(st)
             })(),
             "A" => (|| {
                 if p.contains_key("SP") {
-                    if !is_spell && p.get("SP").map(|s| s.as_str()) == Some("Attach") && fd.type_line.has_sub("Aura") {
+                    if !is_spell
+                        && p.get("SP").map(|s| s.as_str()) == Some("Attach")
+                        && fd.type_line.has_sub("Aura")
+                    {
                         // How Forge casts an Aura; our engine casts Auras from the Enchant keyword.
-                        return if fd.enchant.is_some() || ff.lines.iter().any(|(k, v)| k == "K" && v.starts_with("Enchant")) { Some(LineStatus::Implemented) } else { None };
+                        return if fd.enchant.is_some()
+                            || ff
+                                .lines
+                                .iter()
+                                .any(|(k, v)| k == "K" && v.starts_with("Enchant"))
+                        {
+                            Some(LineStatus::Implemented)
+                        } else {
+                            None
+                        };
                     }
                     if !is_spell {
-                        fail(format!("permanent spell ability SP {}", p.get("SP").cloned().unwrap_or_default()));
+                        fail(format!(
+                            "permanent spell ability SP {}",
+                            p.get("SP").cloned().unwrap_or_default()
+                        ));
                         return None; // permanent spells' A:SP lines (auras etc.) handled elsewhere
                     }
                     if p.get("SP").map(|s| s.as_str()) == Some("Charm") {
                         known_or_fail(&p, &["Choices", "CharmNum", "MinCharmNum"])?;
-                        let num: usize = p.get("CharmNum").map(|s| s.parse().ok()).unwrap_or(Some(1))?;
-                        let min: usize = p.get("MinCharmNum").map(|s| s.parse().ok()).unwrap_or(Some(num))?;
+                        let num: usize = p
+                            .get("CharmNum")
+                            .map(|s| s.parse().ok())
+                            .unwrap_or(Some(1))?;
+                        let min: usize = p
+                            .get("MinCharmNum")
+                            .map(|s| s.parse().ok())
+                            .unwrap_or(Some(num))?;
                         if num > 2 {
                             fail("charm choose 3+");
                             return None;
                         }
                         let mut single = vec![];
                         for c in p.get("Choices")?.split(',') {
-                            let mut t2 = Tx { face: ff, targets: vec![], notes: vec![], multi: 0, multi_min: 0, approx: false };
+                            let mut t2 = Tx {
+                                face: ff,
+                                targets: vec![],
+                                notes: vec![],
+                                multi: 0,
+                                multi_min: 0,
+                                approx: false,
+                            };
                             let e = t2.effects(ff.svars.get(c)?, 0)?;
                             single.push((t2.targets, e));
                         }
@@ -1391,12 +2190,22 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 }
                             }
                         }
-                        fd.spell = Some(SpellDef { targets: vec![], effects: vec![], modes, choose: num as u32 });
+                        fd.spell = Some(SpellDef {
+                            targets: vec![],
+                            effects: vec![],
+                            modes,
+                            choose: num as u32,
+                        });
                         return Some(LineStatus::Implemented);
                     }
                     // Parameters are validated per API inside `effects`.
                     let effs = tx.effects(v, 0)?;
-                    let sp = fd.spell.get_or_insert(SpellDef { targets: vec![], effects: vec![], modes: vec![], choose: 0 });
+                    let sp = fd.spell.get_or_insert(SpellDef {
+                        targets: vec![],
+                        effects: vec![],
+                        modes: vec![],
+                        choose: 0,
+                    });
                     let off = sp.targets.len() as u8;
                     let mut effs = effs;
                     offset_targets(&mut effs, off);
@@ -1407,9 +2216,17 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 if p.get("AB").map(|s| s.as_str()) == Some("Mana") {
                     let (m, note) = mana_ability(&p, ff)?;
                     fd.mana_abilities.push(m);
-                    return Some(note.map(LineStatus::Approximated).unwrap_or(LineStatus::Implemented));
+                    return Some(
+                        note.map(LineStatus::Approximated)
+                            .unwrap_or(LineStatus::Implemented),
+                    );
                 }
-                if p.contains_key("Planeswalker") && !p.get("Cost").map(|c| c.contains("/LOYALTY>")).unwrap_or(false) {
+                if p.contains_key("Planeswalker")
+                    && !p
+                        .get("Cost")
+                        .map(|c| c.contains("/LOYALTY>"))
+                        .unwrap_or(false)
+                {
                     fail("planeswalker ability without loyalty cost");
                     return None;
                 }
@@ -1424,14 +2241,28 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 };
                 let effs = tx.effects(v, 0)?;
                 let approx = cost.sacrifice_other.is_some() || cost.discard_cards > 0;
-                let sorcery = p.get("SorcerySpeed").map(|s| s == "True").unwrap_or(false) || cost.loyalty.is_some();
-                fd.activated.push(ActivatedDef::Ability(AbilityDef { cost, sorcery_speed: sorcery, zone, targets: tx.targets.clone(), effects: effs, text: desc(&p, v) }));
-                Some(if approx { LineStatus::Approximated("which permanents/cards pay the cost is chosen by a fixed rule (least valuable first)".into()) } else { LineStatus::Implemented })
+                let sorcery = p.get("SorcerySpeed").map(|s| s == "True").unwrap_or(false)
+                    || cost.loyalty.is_some();
+                fd.activated.push(ActivatedDef::Ability(AbilityDef {
+                    cost,
+                    sorcery_speed: sorcery,
+                    zone,
+                    targets: tx.targets.clone(),
+                    effects: effs,
+                    text: desc(&p, v),
+                }));
+                Some(if approx {
+                    LineStatus::Approximated("which permanents/cards pay the cost is chosen by a fixed rule (least valuable first)".into())
+                } else {
+                    LineStatus::Implemented
+                })
             })(),
             _ => None,
         };
         let status = match status {
-            Some(LineStatus::Implemented) if tx.approx || !tx.notes.is_empty() => Some(LineStatus::Approximated(tx.notes.join("; "))),
+            Some(LineStatus::Implemented) if tx.approx || !tx.notes.is_empty() => {
+                Some(LineStatus::Approximated(tx.notes.join("; ")))
+            }
             other => other,
         };
         notes.extend(tx.notes);
@@ -1441,7 +2272,10 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             LINE_REASONS.with(|r| r.borrow_mut().push((fi, li, why)));
         }
         let text = if k == "K" { v.clone() } else { desc(&p, v) };
-        fd.lines.push(LineReport { text, status: status.unwrap_or(LineStatus::Unparsed) });
+        fd.lines.push(LineReport {
+            text,
+            status: status.unwrap_or(LineStatus::Unparsed),
+        });
     }
     // "Whenever this becomes tapped, it deals N damage to you" on lands: modeled as a life cost.
     for (li, (k, v)) in ff.lines.iter().enumerate() {
@@ -1449,16 +2283,28 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             continue;
         }
         let p = params(v);
-        if p.get("Mode").map(|s| s.as_str()) == Some("Taps") && p.get("ValidCard").map(|s| s.as_str()) == Some("Card.Self") {
-            let sv = p.get("Execute").and_then(|e| ff.svars.get(e)).map(|b| params(b));
+        if p.get("Mode").map(|s| s.as_str()) == Some("Taps")
+            && p.get("ValidCard").map(|s| s.as_str()) == Some("Card.Self")
+        {
+            let sv = p
+                .get("Execute")
+                .and_then(|e| ff.svars.get(e))
+                .map(|b| params(b));
             if let Some(sv) = sv {
                 let dmg: Option<u32> = sv.get("NumDmg").and_then(|n| n.parse().ok());
-                if sv.get("DB").map(|s| s.as_str()) == Some("DealDamage") && sv.get("Defined").map(|s| s.as_str()) == Some("You") && dmg.is_some() && sv.len() <= 3 {
+                if sv.get("DB").map(|s| s.as_str()) == Some("DealDamage")
+                    && sv.get("Defined").map(|s| s.as_str()) == Some("You")
+                    && dmg.is_some()
+                    && sv.len() <= 3
+                {
                     for m in fd.mana_abilities.iter_mut().filter(|m| m.tap) {
                         m.life += dmg.unwrap();
                     }
                     if let Some(l) = fd.lines.get_mut(li) {
-                        l.status = LineStatus::Approximated("damage when tapped modeled as a life cost of its mana abilities".into());
+                        l.status = LineStatus::Approximated(
+                            "damage when tapped modeled as a life cost of its mana abilities"
+                                .into(),
+                        );
                     }
                     LINE_REASONS.with(|r| r.borrow_mut().retain(|x| x.1 != li));
                 }
@@ -1478,9 +2324,13 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             }
         }
     }
-    fd.alt_costs.retain(|a| a.label != "overload" || a.spell.is_some());
+    fd.alt_costs
+        .retain(|a| a.label != "overload" || a.spell.is_some());
     if had_cda_note && fd.cda_count.is_none() {
-        fd.lines.push(LineReport { text: "P/T characteristic-defining ability".into(), status: LineStatus::Unparsed });
+        fd.lines.push(LineReport {
+            text: "P/T characteristic-defining ability".into(),
+            status: LineStatus::Unparsed,
+        });
     }
     fd
 }
@@ -1489,7 +2339,12 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
 pub fn translate(card: &Card, script: &str) -> Option<CardDef> {
     LINE_REASONS.with(|r| r.borrow_mut().clear());
     let fc = parse_script(script);
-    if fc.faces.first().map(|f| f.name != card.faces[0].name && f.name != card.name).unwrap_or(true) {
+    if fc
+        .faces
+        .first()
+        .map(|f| f.name != card.faces[0].name && f.name != card.name)
+        .unwrap_or(true)
+    {
         return None;
     }
     // Characteristics and intrinsic mana from basic land types come from the parser's def.
@@ -1497,7 +2352,15 @@ pub fn translate(card: &Card, script: &str) -> Option<CardDef> {
     let mut notes: Vec<String> = vec![];
     let mut faces = vec![];
     for (i, bf) in base.faces.iter().enumerate() {
-        let intrinsic: Vec<ManaAbilityDef> = if bf.type_line.has(CardType::Land) && mtg_cards::Color::ALL.iter().any(|c| bf.type_line.has_sub(c.basic_land_type())) { bf.mana_abilities.first().cloned().into_iter().collect() } else { vec![] };
+        let intrinsic: Vec<ManaAbilityDef> = if bf.type_line.has(CardType::Land)
+            && mtg_cards::Color::ALL
+                .iter()
+                .any(|c| bf.type_line.has_sub(c.basic_land_type()))
+        {
+            bf.mana_abilities.first().cloned().into_iter().collect()
+        } else {
+            vec![]
+        };
         FACE_INDEX.with(|f| *f.borrow_mut() = i);
         let mut fd = match fc.faces.get(i) {
             Some(ff) => translate_face(ff, bf.clone(), &mut notes),
@@ -1511,7 +2374,12 @@ pub fn translate(card: &Card, script: &str) -> Option<CardDef> {
         }
         faces.push(fd);
     }
-    let mut d = CardDef { faces, notes, script: FORGE_TRANSLATOR_VERSION.into(), ..base };
+    let mut d = CardDef {
+        faces,
+        notes,
+        script: FORGE_TRANSLATOR_VERSION.into(),
+        ..base
+    };
     d.tier = crate::behavior::tier_of(&d.faces, &mut d.notes, card, 0);
     Some(d)
 }

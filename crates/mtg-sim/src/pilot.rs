@@ -31,7 +31,9 @@ pub struct RandomPilot {
 
 impl RandomPilot {
     pub fn new(seed: u64) -> Self {
-        RandomPilot { rng: ChaCha8Rng::seed_from_u64(seed) }
+        RandomPilot {
+            rng: ChaCha8Rng::seed_from_u64(seed),
+        }
     }
 }
 
@@ -43,6 +45,9 @@ impl Pilot for RandomPilot {
         "random-1"
     }
     fn choose(&mut self, ctx: &PilotContext) -> Choice {
-        Choice { index: self.rng.gen_range(0..ctx.actions.len()), reason: None }
+        Choice {
+            index: self.rng.gen_range(0..ctx.actions.len()),
+            reason: None,
+        }
     }
 }
