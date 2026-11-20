@@ -270,6 +270,11 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Prevent the next N damage that would be dealt to target `target` this turn.
+    PreventNext {
+        target: u8,
+        n: u32,
+    },
     /// For each of these players (in turn order), do the effects with that player as
     /// `PlayerRef::Iterated`.
     ForEachPlayer {
@@ -710,6 +715,9 @@ pub struct CostDef {
     /// "Activate only if ..." condition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activate_if: Option<Condition>,
+    /// The discarded cards must match this filter ("discard a creature card").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard_filter: Option<Selector>,
     /// Crew N: tap any number of other untapped creatures you control with total power N or more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew: Option<u32>,
@@ -929,6 +937,7 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        PreventNext { target, n } => format!("prevent the next {n} damage to target {target}"),
         ForEachPlayer { who, effects } => format!(
             "for each of {who:?}: {}",
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")
@@ -1045,6 +1054,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Mill { who, .. }
             | Search { who, .. } => pl(who, k),
             DamageTarget { target, .. }
+            | PreventNext { target, .. }
             | CounterSpell { target, .. }
             | ReturnFromGraveyard { target, .. } => *target += k,
             ExileGraveyard { who } | MoveAllFromGraveyard { who, .. } => pl(who, k),

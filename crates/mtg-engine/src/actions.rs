@@ -880,8 +880,19 @@ impl GameState {
             plan.sacs = cands[..*n as usize].to_vec();
         }
         if a.cost.discard_cards > 0 {
-            let mut cands: Vec<ObjectId> =
-                self.hand(p).iter().copied().filter(|&c| c != src).collect();
+            let mut cands: Vec<ObjectId> = self
+                .hand(p)
+                .iter()
+                .copied()
+                .filter(|&c| {
+                    c != src
+                        && a.cost
+                            .discard_filter
+                            .as_ref()
+                            .map(|f| self.matches_base(f, p, Some(src), c))
+                            .unwrap_or(true)
+                })
+                .collect();
             // Discard the most expensive card first (least likely to be cast soon).
             cands.sort_by_key(|&c| (std::cmp::Reverse(self.face_of(c).mana_cost.mana_value()), c));
             if cands.len() < a.cost.discard_cards as usize {

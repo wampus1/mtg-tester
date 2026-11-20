@@ -1297,6 +1297,31 @@ impl<'a> Tx<'a> {
                     effects: effects?,
                 });
             }
+            "Investigate" => {
+                allow!("Num");
+                out.push(Effect::CreateToken {
+                    token: token_spec("c_a_clue_draw")?,
+                    n: self.amount(p.get("Num"), 1)?,
+                    tapped: false,
+                });
+            }
+            "PreventDamage" => {
+                allow!("Amount");
+                tgt = self.add_target(&p)?;
+                let Some(t) = tgt else {
+                    fail("PreventDamage without a target");
+                    return None;
+                };
+                let n: u32 = match p.get("Amount").map(|s| s.parse()) {
+                    None => 1,
+                    Some(Ok(n)) => n,
+                    Some(Err(_)) => {
+                        fail("PreventDamage variable amount");
+                        return None;
+                    }
+                };
+                out.push(Effect::PreventNext { target: t, n });
+            }
             "TargetOnly" => {
                 // Only chooses targets; the sub-abilities act on them ("Defined$ Targeted").
                 allow!();
@@ -1438,6 +1463,21 @@ impl<'a> Tx<'a> {
                 let mut kws = vec![];
                 if let Some(k) = p.get("KW") {
                     for w in k.split(" & ") {
+                        let w = match w.trim() {
+                            "HIDDEN CARDNAME can't block." => "cantblock_marker",
+                            "HIDDEN Unblockable" | "HIDDEN CARDNAME can't be blocked." => {
+                                "cantbeblocked_marker"
+                            }
+                            x => x,
+                        };
+                        if w == "cantblock_marker" {
+                            kws.push(Keyword::CantBlock);
+                            continue;
+                        }
+                        if w == "cantbeblocked_marker" {
+                            kws.push(Keyword::CantBeBlocked);
+                            continue;
+                        }
                         match Keyword::parse(w) {
                             Some(kw) => kws.push(kw),
                             None => {
@@ -2431,9 +2471,9 @@ fn cost_def(s: &str) -> Option<CostDef> {
         } else if let Some(x) = t.strip_prefix("Discard<").and_then(|x| x.strip_suffix('>')) {
             let mut it = x.split('/');
             let n: u32 = it.next()?.parse().ok()?;
-            if it.next()? != "Card" {
-                fail("cost Discard (typed)");
-                return None;
+            let ty = it.next()?;
+            if ty != "Card" {
+                c.discard_filter = Some(valid(ty)?);
             }
             c.discard_cards = n;
         } else if let Some(x) = t
@@ -3470,6 +3510,18 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             tmp.statics.clear();
             let kw_before = tmp.keywords;
             static_line(&q, face, &mut tmp)?;
+            if tmp.keywords != kw_before && tmp.statics.is_empty() && tmp.cda_count.is_none() {
+                // "As long as ..., this has flying": a conditional self keyword grant.
+                let added = KeywordSet(tmp.keywords.0 & !kw_before.0);
+                tmp.statics.push(StaticDef::Buff {
+                    scope: crate::behavior::BuffScope::SelfOnly,
+                    power: Amount::N(0),
+                    toughness: Amount::N(0),
+                    negate: (false, false),
+                    keywords: added,
+                });
+                tmp.keywords = kw_before;
+            }
             if tmp.keywords != kw_before || tmp.statics.len() != 1 || tmp.cda_count.is_some() {
                 fail("conditional self keyword");
                 return None;

@@ -1784,6 +1784,17 @@ impl GameState {
                     }
                 }
             }
+            Effect::PreventNext { target, n } => {
+                let t = match r.targets.get(target as usize) {
+                    Some(Target::Player(p)) => Some(DamageTarget::Player(*p)),
+                    Some(Target::Object(o)) => Some(DamageTarget::Object(*o)),
+                    _ => None,
+                };
+                if let Some(t) = t {
+                    let turn = self.turn.number;
+                    self.prevention.push((t, n as i32, turn));
+                }
+            }
             Effect::Proliferate => {
                 let me = r.controller;
                 for id in self.zones.battlefield.clone() {

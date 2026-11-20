@@ -330,7 +330,17 @@ impl GameState {
         if n <= 0 {
             return;
         }
-        let n = self.modified_damage(src, t, n, combat);
+        let mut n = self.modified_damage(src, t, n, combat);
+        // Prevention shields ("prevent the next N damage ... this turn").
+        if !self.prevention.is_empty() {
+            let turn = self.turn.number;
+            self.prevention.retain(|x| x.2 == turn && x.1 > 0);
+            for sh in self.prevention.iter_mut().filter(|x| x.0 == t) {
+                let k = sh.1.min(n);
+                sh.1 -= k;
+                n -= k;
+            }
+        }
         if n <= 0 {
             return;
         }

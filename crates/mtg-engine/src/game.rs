@@ -54,6 +54,7 @@ impl GameState {
             control_until_eot: vec![],
             delayed: vec![],
             trigger_uses: vec![],
+            prevention: vec![],
             delayed_fired: vec![],
             next_previous: vec![],
             playable_exile: vec![],
