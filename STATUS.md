@@ -86,6 +86,28 @@ changes of -0.04 to +0.14 turns; noise on 3 decks, slightly slower on Krenko (+0
 Talrand (+0.14). The cause: the brain gets stub cards cast at sensible times, but the engine
 cannot execute stub effects, so goldfish runs cannot reward those plays.
 
+**Game phase and learning (round 2).** The pilot rates the game as early, mid or late (from
+turn, mana, life lost and its own clock, plus "closing" and "under pressure" flags) and scales
+each card type's value by phase (`data/phase-weights.json`): ramp early, finishers late. The
+knowledge base (143 rules) uses phases instead of turn numbers. `mtg learn` now learns per-phase
+tag values, situation rules (closing, pressure, behind, ahead, empty hand, flooded) and board
+synergy rules, all scored as differences from a tag's usual effect with shrinkage; it ran on 60
+decks (goldfish and mid-power disruption). Measured on 5 held-out decks (600 paired games
+each): phase on vs off and learned on vs off are both within noise (all differences under
+0.1 turns). The benchmark is 11/11 with the tag brain.
+
+**Card coverage (round 3).** Tier A rose from 20.3% to 27.0% of commander-legal cards (28.9% to
+33.5% popularity-weighted; tier A or B 44.5% weighted). Added in this round: card filters by
+color, keyword, power/toughness/mana value, attacking, legendary, counters, chosen type/color;
+fear, intimidate, shadow, horsemanship, skulk, landwalk, protection from colors, exalted;
+enter with any counters; per-turn activation limits; graveyard abilities; exile, counter and
+untap costs; flicker; Cultivate-style searches; optional effects; variable pumps; scaled
+mana; animation (manlands) and crew; general static buffs; sagas; regeneration; modal
+activated abilities; chosen creature type/color; playing from the graveyard or top of the
+library; more triggers. `explain` example shows why a card is not fully translated; the gap
+report ranks missing features by how many cards each one blocks (16,700 cards are blocked by
+exactly one missing feature).
+
 **Web UI.** `mtg serve` (local only, default 127.0.0.1:8080): runs list, rendered reports
 with sortable tables, a replay viewer (turn list, events with the pilot's reasons, board panel,
 search, j/k/n/p keys, markdown export, state-hash verification), and deck import with a
@@ -123,8 +145,9 @@ fuzz with Forge scripts: 1,500 games, 1.56 million actions, 0 invariant violatio
 1. Coverage: extend the Forge translator for the biggest gaps (conditional statics, counters-based
    properties, mana abilities with mana costs, modal triggers, planeswalker abilities,
    kicker/flashback), and add generated scenario tests from rulings.
-2. Optional tag-approximated effects for stub cards (opt-in, reported as tier C*), so the tag
-   brain's choices for stubs have a measurable effect.
+2. Coverage, in gap-report order: temporary effects and emblems ("Effect" API), impulse draw
+   (exile and play), copy effects, delayed triggers, triggers for damage dealt, combat
+   restrictions (can't block/attack), modal triggers, replacement effects, kicker, convoke.
 3. Phase 6: search-based pilot with determinization; combo and loop handling.
 4. Differential testing against Forge; more benchmark positions.
 
