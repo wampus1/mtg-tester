@@ -602,7 +602,14 @@ impl<'a> Tx<'a> {
                 "Targeted" | "ParentTarget" => {
                     ObjRef::Target(self.targets.len().checked_sub(1)? as u8)
                 }
-                "Remembered" if self.remembered => ObjRef::Previous,
+                "Remembered"
+                | "DelayTriggerRemembered"
+                | "DelayTriggerRememberedLKI"
+                | "RememberedLKI"
+                    if self.remembered =>
+                {
+                    ObjRef::Previous
+                }
                 d => {
                     fail(format!("Defined {d}"));
                     return None;
@@ -1013,6 +1020,83 @@ impl<'a> Tx<'a> {
                     until_eot,
                     untap: p.get("Untap").map(|s| s == "True").unwrap_or(false),
                     haste,
+                });
+            }
+            "DelayedTrigger" => {
+                allow!(
+                    "Mode",
+                    "Phase",
+                    "ValidPlayer",
+                    "ThisTurn",
+                    "NextTurn",
+                    "Execute",
+                    "RememberObjects",
+                    "TriggerDescription"
+                );
+                if p.get("Mode").map(|s| s != "Phase").unwrap_or(true) {
+                    fail(format!(
+                        "delayed trigger mode {}",
+                        p.get("Mode").cloned().unwrap_or_default()
+                    ));
+                    return None;
+                }
+                let step = match p.get("Phase").map(|s| s.as_str()) {
+                    Some("End of Turn") => "end",
+                    Some("EndCombat") => "end_combat",
+                    Some("Upkeep") => "upkeep",
+                    other => {
+                        fail(format!("delayed trigger phase {}", other.unwrap_or("")));
+                        return None;
+                    }
+                };
+                let controller_turn = match p.get("ValidPlayer").map(|s| s.as_str()) {
+                    None | Some("Player") => false,
+                    Some("You") => true,
+                    Some(v) => {
+                        fail(format!("delayed trigger player {v}"));
+                        return None;
+                    }
+                };
+                let this_turn = p.get("ThisTurn").map(|s| s == "True").unwrap_or(false);
+                // "Next upkeep" is always a later turn; end steps default to this turn.
+                let next_turn = p.get("NextTurn").map(|s| s == "True").unwrap_or(false)
+                    || (step == "upkeep" && !this_turn);
+                let remember = match p.get("RememberObjects").map(|s| s.as_str()) {
+                    None => None,
+                    Some("Targeted") => {
+                        Some(ObjRef::Target(self.targets.len().checked_sub(1)? as u8))
+                    }
+                    Some("Remembered") | Some("RememberedLKI") if self.remembered => {
+                        Some(ObjRef::Previous)
+                    }
+                    Some("Self") => Some(ObjRef::This),
+                    Some(r) => {
+                        fail(format!("delayed trigger remembers {r}"));
+                        return None;
+                    }
+                };
+                let body = self.face.svars.get(p.get("Execute")?)?.clone();
+                let mut t2 = Tx {
+                    face: self.face,
+                    targets: vec![],
+                    notes: vec![],
+                    multi: 0,
+                    multi_min: 0,
+                    approx: false,
+                    remembered: remember.is_some(),
+                };
+                let effects = t2.effects(&body, depth + 1)?;
+                if !t2.targets.is_empty() {
+                    fail("delayed trigger with its own targets");
+                    return None;
+                }
+                self.notes.extend(t2.notes);
+                out.push(Effect::Delayed {
+                    step: step.to_string(),
+                    next_turn,
+                    controller_turn,
+                    remember,
+                    effects,
                 });
             }
             "TargetOnly" => {

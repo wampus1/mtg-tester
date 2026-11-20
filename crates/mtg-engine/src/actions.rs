@@ -1692,6 +1692,22 @@ impl GameState {
                             self.continue_resolution();
                         }
                     }
+                    AbilityKind::Delayed { slot } => {
+                        if let Some(d) = self.delayed_fired.get(slot as usize).cloned() {
+                            self.next_previous = d.remembered.clone();
+                            self.begin_resolution(
+                                ab.source,
+                                d.def,
+                                ab.controller,
+                                &[],
+                                vec![],
+                                0,
+                                d.effects,
+                                None,
+                            );
+                            self.continue_resolution();
+                        }
+                    }
                     AbilityKind::Equip => {
                         let ok_src = self
                             .try_obj(ab.source)

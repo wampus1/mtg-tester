@@ -791,3 +791,28 @@ fn modal_trigger_resolves_the_chosen_mode() {
     assert_eq!(st.player(0).life, life + 4, "mode 2 (gain 4 life) resolved");
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn delayed_trigger_returns_at_end_step() {
+    // Exile target creature you control; return it at the beginning of the next end step.
+    let blink = fdef("Slow Blink", "{G}", "Instant", None, None, "A:SP$ ChangeZone | ValidTgts$ Creature.YouCtrl | Origin$ Battlefield | Destination$ Exile | RememberChanged$ True | SubAbility$ DBDelay | SpellDescription$ Exile target creature you control. Return it at the beginning of the next end step.\nSVar:DBDelay:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | Execute$ TrigReturn | RememberObjects$ Remembered\nSVar:TrigReturn:DB$ ChangeZone | Defined$ DelayTriggerRemembered | Origin$ Exile | Destination$ Battlefield");
+    assert_eq!(blink.tier, Tier::A, "{:?}", blink.faces[0].lines);
+    let mut w = world(vec![blink], &["Forest", "Bear"], &[], &["Slow Blink"]);
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Slow Blink"))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert!(on_battlefield(st, "Bear").is_empty(), "exiled now");
+    pass_until(st, Step::End, 1);
+    resolve(st);
+    assert_eq!(
+        on_battlefield(st, "Bear").len(),
+        1,
+        "returned at the end step"
+    );
+    assert!(st.check_invariants().is_empty());
+}

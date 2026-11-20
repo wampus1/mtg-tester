@@ -230,6 +230,25 @@ pub enum AbilityKind {
         face: u8,
         index: u16,
     },
+    /// A delayed triggered ability that fired (index into `GameState::delayed_fired`).
+    Delayed {
+        slot: u32,
+    },
+}
+
+/// A delayed triggered ability waiting for its step ("at the beginning of the next end step").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DelayedTrigger {
+    pub controller: PlayerId,
+    pub source: ObjectId,
+    pub def: DefIdx,
+    pub step: Step,
+    /// Fires at the first matching step in this turn number or later.
+    pub from_turn: u32,
+    /// Only on its controller's turn.
+    pub controller_turn: bool,
+    pub remembered: Vec<ObjectId>,
+    pub effects: Vec<crate::script::Effect>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -682,6 +701,14 @@ pub struct GameState {
     /// when created, duration code as in Effect::ImpulseExile).
     #[serde(default)]
     pub playable_exile: Vec<(ObjectId, PlayerId, u32, u32, u8)>,
+    /// Delayed triggered abilities waiting for their step, and fired ones on the stack.
+    #[serde(default)]
+    pub delayed: Vec<DelayedTrigger>,
+    #[serde(default)]
+    pub delayed_fired: Vec<DelayedTrigger>,
+    /// Objects the next resolution starts with as "previous" (delayed triggers' remembered objects).
+    #[serde(default)]
+    pub next_previous: Vec<ObjectId>,
     /// Control changes that end at cleanup: (object, previous controller).
     #[serde(default)]
     pub control_until_eot: Vec<(ObjectId, PlayerId)>,

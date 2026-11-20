@@ -268,6 +268,17 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Create a delayed triggered ability: at the beginning of `step` ("end", "end_combat",
+    /// "upkeep") of this turn or the next, do `effects` (with `remember` as "previous").
+    Delayed {
+        step: String,
+        next_turn: bool,
+        #[serde(default)]
+        controller_turn: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remember: Option<ObjRef>,
+        effects: Vec<Effect>,
+    },
     /// Gain control of objects (until end of turn, or permanently); optionally untap them and
     /// give them haste until end of turn.
     GainControl {
@@ -847,6 +858,10 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        Delayed { step, effects, .. } => format!(
+            "at the beginning of the next {step}: {}",
+            effects.iter().map(describe).collect::<Vec<_>>().join(", ")
+        ),
         GainControl {
             what, until_eot, ..
         } => format!(

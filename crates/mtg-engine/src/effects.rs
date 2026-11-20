@@ -844,6 +844,29 @@ impl GameState {
 
     pub(crate) fn on_step(&mut self, step: Step) {
         let ap = self.turn.active;
+        if !self.delayed.is_empty() {
+            let turn = self.turn.number;
+            let (fire, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed)
+                .into_iter()
+                .partition(|d| {
+                    d.step == step
+                        && turn >= d.from_turn
+                        && (!d.controller_turn || d.controller == ap)
+                });
+            self.delayed = keep;
+            for d in fire {
+                let slot = self.delayed_fired.len() as u32;
+                let (source, controller) = (d.source, d.controller);
+                self.delayed_fired.push(d);
+                self.zones.stack.push(StackItem::Ability(AbilityOnStack {
+                    source,
+                    controller,
+                    kind: AbilityKind::Delayed { slot },
+                    targets: vec![],
+                    event_player: None,
+                }));
+            }
+        }
         if step == Step::End && !self.at_end_step.is_empty() {
             for (id, exile) in std::mem::take(&mut self.at_end_step) {
                 if self
@@ -1036,7 +1059,7 @@ impl GameState {
             targets: checked,
             x,
             queue,
-            previous: vec![],
+            previous: std::mem::take(&mut self.next_previous),
             spell,
             awaiting: None,
             target_lki,
@@ -1475,6 +1498,33 @@ impl GameState {
                     }
                 }
                 self.bf_version += 1;
+            }
+            Effect::Delayed {
+                step,
+                next_turn,
+                controller_turn,
+                remember,
+                effects,
+            } => {
+                let remembered = match &remember {
+                    Some(w) => self.objects_of(w, r),
+                    None => vec![],
+                };
+                let step = match step.as_str() {
+                    "end" => Step::End,
+                    "end_combat" => Step::EndCombat,
+                    _ => Step::Upkeep,
+                };
+                self.delayed.push(crate::state::DelayedTrigger {
+                    controller: r.controller,
+                    source: r.source,
+                    def: r.def,
+                    step,
+                    from_turn: self.turn.number + next_turn as u32,
+                    controller_turn,
+                    remembered,
+                    effects,
+                });
             }
             Effect::Proliferate => {
                 let me = r.controller;
