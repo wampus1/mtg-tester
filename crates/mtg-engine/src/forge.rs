@@ -419,6 +419,12 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         }
         return (bits != 0).then_some(Amount::Devotion(bits));
     }
+    if let Some(r) = sv.strip_prefix("Count$Kicked.") {
+        let mut it = r.split('.');
+        let a: i32 = it.next()?.parse().ok()?;
+        let b: i32 = it.next()?.parse().ok()?;
+        return Some(Amount::IfKicked(a, b));
+    }
     match sv {
         "Count$CardPower" => return Some(Amount::SourcePower),
         "Count$YourLifeTotal" => return Some(Amount::YourLife),
@@ -628,7 +634,7 @@ impl<'a> Tx<'a> {
         let mut out = vec![];
         let tgt;
         macro_rules! allow {
-            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "ConditionCheckSVar", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
+            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionCheckSVar", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
         }
         match api.as_str() {
             "Draw" => {
@@ -1642,6 +1648,14 @@ impl<'a> Tx<'a> {
         {
             out = vec![Effect::May { effects: out }];
         }
+        match p.get("Condition").map(|s| s.as_str()) {
+            None => {}
+            Some("Kicked") => out = vec![Effect::If { condition: Condition::Kicked, effects: out }],
+            Some(c) => {
+                fail(format!("effect condition {c}"));
+                return None;
+            }
+        }
         // "If ...": a resolution-time condition on this effect.
         if p.contains_key("ConditionCheckSVar") || p.contains_key("ConditionPresent") {
             if p.contains_key("ConditionDefined") {
@@ -2230,6 +2244,19 @@ fn keyword_line(
             modes: vec![],
         }),
         "Ward" => return Some(LineStatus::Approximated("ward is not enforced".into())),
+        "Kicker" => {
+            // Kicker: an optional additional cost, modeled as an alternative total cost.
+            let Some(k) = mana_cost(arg).filter(|_| !arg.contains('<') && !arg.contains(':')) else {
+                fail("kicker with non-mana or several costs");
+                return None;
+            };
+            fd.alt_costs.push(AltCost {
+                cost: fd.mana_cost.plus(&k),
+                condition: None,
+                spell: None,
+                label: "kicker".into(),
+            });
+        }
         "Overload" => {
             let c = mana_cost(arg)?;
             fd.alt_costs.push(AltCost {
@@ -3196,7 +3223,19 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "SVarCompare",
                     ],
                 )?;
-                let cond = condition(&p, ff)?;
+                let mut cond = condition(&p, ff)?;
+                // "When this enters, if it was kicked": the kicked status becomes a condition.
+                let mut p = p.clone();
+                if let Some(vc) = p.get("ValidCard").cloned() {
+                    if vc.contains("+kicked") {
+                        if cond.is_some() {
+                            fail("kicked trigger with another condition");
+                            return None;
+                        }
+                        cond = Some(Condition::Kicked);
+                        p.insert("ValidCard".into(), vc.replace("+kicked", ""));
+                    }
+                }
                 // "Whenever CARDNAME or another creature ...": split into a self trigger and an other trigger.
                 let mut events = vec![];
                 match p.get("ValidCard") {

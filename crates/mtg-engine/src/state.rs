@@ -165,6 +165,9 @@ pub struct GameObject {
     pub chosen_type: Option<String>,
     #[serde(default)]
     pub chosen_color: Option<mtg_cards::Color>,
+    /// Cast with its kicker cost paid (kept when the permanent enters).
+    #[serde(default)]
+    pub kicked: bool,
     /// A token copy "except it isn't legendary".
     #[serde(default)]
     pub nonlegendary: bool,

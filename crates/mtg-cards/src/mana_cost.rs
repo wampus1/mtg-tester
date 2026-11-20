@@ -186,6 +186,18 @@ impl ManaCost {
         }
         c
     }
+    /// This cost plus another (additional costs such as kicker).
+    pub fn plus(&self, o: &ManaCost) -> ManaCost {
+        let mut c = self.clone();
+        c.exists = true;
+        for s in &o.symbols {
+            match s {
+                ManaSymbol::Generic(n) => c = c.plus_generic(*n),
+                other => c.symbols.push(other.clone()),
+            }
+        }
+        c
+    }
     /// Remove up to n generic mana (cost reduction; never reduces colored requirements).
     pub fn minus_generic(&self, n: u32) -> ManaCost {
         let mut c = self.clone();

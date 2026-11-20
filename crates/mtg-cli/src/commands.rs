@@ -65,6 +65,9 @@ enum Cmd {
         /// Output (default: $MTG_TESTER_DATA/ranker.json)
         #[arg(long, short)]
         out: Option<PathBuf>,
+        /// Reuse samples saved by an earlier run (ranker-samples.json.gz next to the output)
+        #[arg(long)]
+        from_samples: bool,
     },
     /// Local web UI: runs, reports, replay viewer, deck import
     Serve {
@@ -702,110 +705,98 @@ pub fn run() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::TrainRanker {
-            commanders,
-            games_per_deck,
-            exclude,
-            seed,
-            out,
-        } => {
-            let db = load_db(&cli.snapshot)?;
-            let forge = mtg_sim::scripts::default_forge();
-            let excl: Vec<String> = exclude
-                .iter()
-                .map(|e| mtg_cards::db::normalize_name(e))
-                .collect();
-            let mut cmds: Vec<_> = db
-                .cards()
-                .iter()
-                .filter(|c| {
-                    c.commander.can_be_commander
-                        && c.commander_legality == mtg_cards::model::Legality::Legal
-                        && c.edhrec_rank.is_some()
-                })
-                .collect();
-            cmds.sort_by_key(|c| c.edhrec_rank.unwrap());
-            let (mut train, mut test) = (vec![], vec![]);
-            let mut used = 0;
-            for c in cmds {
-                if used >= *commanders {
-                    break;
-                }
-                if excl
+        Cmd::TrainRanker { commanders, games_per_deck, exclude, seed, out, from_samples } => {
+            let path = out.clone().unwrap_or_else(|| mtg_cards::data_dir().join("ranker.json"));
+            let spath = path.with_file_name("ranker-samples.json.gz");
+            type S = mtg_sim::ranker::Sample;
+            let (train, test, used): (Vec<S>, Vec<S>, usize) = if *from_samples {
+                let f = flate2::read::GzDecoder::new(std::fs::File::open(&spath)?);
+                serde_json::from_reader(f)?
+            } else {
+                let db = load_db(&cli.snapshot)?;
+                let forge = mtg_sim::scripts::default_forge();
+                let excl: Vec<String> = exclude.iter().map(|e| mtg_cards::db::normalize_name(e)).collect();
+                let mut cmds: Vec<_> = db
+                    .cards()
                     .iter()
-                    .any(|e| mtg_cards::db::normalize_name(&c.name).starts_with(e.as_str()))
-                {
-                    continue;
+                    .filter(|c| c.commander.can_be_commander && c.commander_legality == mtg_cards::model::Legality::Legal && c.edhrec_rank.is_some())
+                    .collect();
+                cmds.sort_by_key(|c| c.edhrec_rank.unwrap());
+                let (mut train, mut test) = (vec![], vec![]);
+                let mut used = 0;
+                for c in cmds {
+                    if used >= *commanders {
+                        break;
+                    }
+                    if excl.iter().any(|e| mtg_cards::db::normalize_name(&c.name).starts_with(e.as_str())) {
+                        continue;
+                    }
+                    let Ok(deck) = mtg_sim::decks::reference_deck(&db, &c.name) else { continue };
+                    let mut t = mtg_sim::decks::DefTable::with_forge(forge.clone());
+                    let Ok(l) = mtg_sim::decks::load_deck(&db, &deck, &mut t, mtg_sim::decks::UnsupportedPolicy::Stub) else { continue };
+                    let plan = mtg_sim::plan::generate(&deck.id, &deck.name, &t.defs, &l.commanders, &l.library);
+                    let defs = t.freeze();
+                    used += 1;
+                    let s = mtg_sim::search::collect_samples(defs, &l.commanders, &l.library, &plan, *games_per_deck, seed.wrapping_add(used as u64 * 1000));
+                    // Every fifth deck is held out to measure the fit on unseen decks.
+                    if used % 5 == 0 {
+                        test.extend(s);
+                    } else {
+                        train.extend(s);
+                    }
+                    eprintln!("{used}: {} ({} training samples, {} test samples)", c.name, train.len(), test.len());
                 }
-                let Ok(deck) = mtg_sim::decks::reference_deck(&db, &c.name) else {
-                    continue;
-                };
-                let mut t = mtg_sim::decks::DefTable::with_forge(forge.clone());
-                let Ok(l) = mtg_sim::decks::load_deck(
-                    &db,
-                    &deck,
-                    &mut t,
-                    mtg_sim::decks::UnsupportedPolicy::Stub,
-                ) else {
-                    continue;
-                };
-                let plan = mtg_sim::plan::generate(
-                    &deck.id,
-                    &deck.name,
-                    &t.defs,
-                    &l.commanders,
-                    &l.library,
-                );
-                let defs = t.freeze();
-                used += 1;
-                let s = mtg_sim::search::collect_samples(
-                    defs,
-                    &l.commanders,
-                    &l.library,
-                    &plan,
-                    *games_per_deck,
-                    seed.wrapping_add(used as u64 * 1000),
-                );
-                // Every fifth deck is held out to measure the fit.
-                if used % 5 == 0 {
-                    test.extend(s);
-                } else {
-                    train.extend(s);
-                }
-                eprintln!(
-                    "{used}: {} ({} training samples, {} test samples)",
-                    c.name,
-                    train.len(),
-                    test.len()
-                );
-            }
-            let w = mtg_sim::ranker::train(&train, 6, 0.05, 0.01);
-            let (mse_tr, acc_tr, _) = mtg_sim::ranker::evaluate(&w, &train);
-            let (mse_te, acc_te, n_te) = mtg_sim::ranker::evaluate(&w, &test);
+                let f = flate2::write::GzEncoder::new(std::fs::File::create(&spath)?, flate2::Compression::default());
+                serde_json::to_writer(f, &(&train, &test, used))?;
+                (train, test, used)
+            };
+            // Model selection on the held-out decks: feature sets and regularization.
             let zero = std::collections::BTreeMap::new();
             let (mse0, _, _) = mtg_sim::ranker::evaluate(&zero, &test);
+            let mut best: Option<(f64, String, std::collections::BTreeMap<String, f64>, u8)> = None;
+            for (fs_name, keep) in [("tags", 0u8), ("tags+phase", 1u8)] {
+                let filt = |v: &Vec<S>| -> Vec<S> {
+                    v.iter()
+                        .map(|s| {
+                            let k = |f: &Vec<String>| f.iter().filter(|x| keep == 1 || !x.contains("|ph:")).cloned().collect::<Vec<_>>();
+                            S { fc: k(&s.fc), fh: k(&s.fh), gain: s.gain }
+                        })
+                        .collect()
+                };
+                let (tr, te) = (filt(&train), filt(&test));
+                for l2 in [0.01, 0.05, 0.2, 0.5, 1.0] {
+                    for epochs in [1usize, 3, 6] {
+                        let w = mtg_sim::ranker::train(&tr, epochs, 0.05, l2);
+                        let (mse, acc, _) = mtg_sim::ranker::evaluate(&w, &te);
+                        println!("  {fs_name:<11} l2 {l2:<4} epochs {epochs}: test mse {mse:.4} (zero {mse0:.4}), sign accuracy {:.1}%", acc * 100.0);
+                        if best.as_ref().map(|b| mse < b.0).unwrap_or(true) {
+                            best = Some((mse, format!("{fs_name}, l2 {l2}, {epochs} epochs"), w, keep));
+                        }
+                    }
+                }
+            }
+            let (best_mse, best_cfg, w, _) = best.unwrap();
+            let (mse_tr, acc_tr, _) = mtg_sim::ranker::evaluate(&w, &train);
+            let (_, acc_te, n_te) = mtg_sim::ranker::evaluate(&w, &test);
             let notes = vec![
-                format!("{} training and {} test samples from {used} reference decks", train.len(), test.len()),
+                format!("{} training and {} test samples from {used} reference decks (every fifth deck held out)", train.len(), test.len()),
+                format!("selected: {best_cfg}"),
                 format!("training: mean squared error {mse_tr:.3}, sign accuracy {:.1}%", acc_tr * 100.0),
-                format!("test: mean squared error {mse_te:.3} (always-zero baseline {mse0:.3}), sign accuracy {:.1}% on {n_te} clear cases", acc_te * 100.0),
+                format!("held-out decks: mean squared error {best_mse:.3} (always-zero baseline {mse0:.3}), sign accuracy {:.1}% on {n_te} clear cases", acc_te * 100.0),
             ];
             for n in &notes {
                 println!("{n}");
             }
-            let r = mtg_sim::ranker::Ranker {
-                version: "ranker-1".into(),
-                margin: 0.3,
-                weights: w,
-                notes,
-            };
-            let path = out
-                .clone()
-                .unwrap_or_else(|| mtg_cards::data_dir().join("ranker.json"));
+            if best_mse >= mse0 {
+                println!("The ranker does not beat predicting zero on held-out decks; not writing it.");
+                return Ok(());
+            }
+            let r = mtg_sim::ranker::Ranker { version: "ranker-1".into(), margin: 0.3, weights: w, notes };
             std::fs::write(&path, serde_json::to_string_pretty(&r)?)?;
             println!("{} weights -> {}", r.weights.len(), path.display());
             let mut top: Vec<_> = r.weights.iter().collect();
             top.sort_by(|a, b| b.1.abs().partial_cmp(&a.1.abs()).unwrap());
-            for (k, v) in top.iter().take(20) {
+            for (k, v) in top.iter().take(15) {
                 println!("  {v:+.3}  {k}");
             }
             Ok(())

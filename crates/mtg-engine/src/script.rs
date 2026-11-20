@@ -188,6 +188,8 @@ pub enum Amount {
     YourLife,
     /// Devotion: mana symbols of these colors (bitmask) among permanents you control.
     Devotion(u8),
+    /// One amount if the source was kicked, another if not.
+    IfKicked(i32, i32),
 }
 
 impl Amount {
@@ -546,6 +548,8 @@ pub enum TriggerEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Condition {
+    /// The source was cast with its kicker paid.
+    Kicked,
     /// A computed amount is within [min, max].
     AmountIn {
         amount: Amount,
@@ -786,6 +790,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::SourcePower => "its power".into(),
         Amount::YourLife => "your life total".into(),
         Amount::Devotion(_) => "your devotion".into(),
+        Amount::IfKicked(a, b) => format!("{a} if kicked, else {b}"),
     };
     match e {
         Draw { who, n } => format!("{who:?} draws {}", amt(n)),

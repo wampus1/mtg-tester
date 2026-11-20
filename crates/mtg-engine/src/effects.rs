@@ -1100,6 +1100,13 @@ impl GameState {
                 .map(|s| self.chars(s).power)
                 .unwrap_or(0),
             Amount::YourLife => self.player(me).life,
+            Amount::IfKicked(a, b) => {
+                if src_obj.map(|o| o.kicked).unwrap_or(false) {
+                    *a
+                } else {
+                    *b
+                }
+            }
             Amount::Devotion(bits) => self
                 .battlefield_of(me)
                 .map(|id| {

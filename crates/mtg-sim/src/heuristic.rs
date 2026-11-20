@@ -768,7 +768,17 @@ impl HeuristicPilot {
                     }
                     // Spells whose only effects need targets we must not hit are skipped above;
                     // stubbed spells (no script) are still cast to use mana.
-                    let mv = f.mana_cost.mana_value() as i32 + *x as i32;
+                    let mut mv = f.mana_cost.mana_value() as i32 + *x as i32;
+                    // Kicked or other alternative casts: value by the total mana spent.
+                    if let Action::Cast { alt, .. } = a {
+                        if *alt > 0 {
+                            if let Some(ac) = f.alt_costs.get((*alt - 1) as usize) {
+                                if ac.label == "kicker" {
+                                    mv = ac.cost.mana_value() as i32 + *x as i32;
+                                }
+                            }
+                        }
+                    }
                     let mut s =
                         10 + mv * 2 + *self.plan.card_priorities.get(&d.name).unwrap_or(&0) * 2;
                     let mut why = vec![format!("mv {mv}")];

@@ -164,6 +164,7 @@ impl GameState {
                 ability_uses: vec![],
                 regen_shields: 0,
                 nonlegendary: false,
+                kicked: false,
                 chosen_type: None,
                 chosen_color: None,
                 alt: 0,

@@ -1515,6 +1515,13 @@ impl GameState {
             o.mode = mode;
             o.alt = alt;
         }
+        let kicked = alt > 0
+            && self.defs[self.obj(new).def as usize].faces[face as usize]
+                .alt_costs
+                .get((alt - 1) as usize)
+                .map(|a| a.label == "kicker")
+                .unwrap_or(false);
+        self.obj_mut(new).kicked = kicked;
         self.pay(p, &pay);
         self.player_mut(p).spells_cast_this_turn += 1;
         self.emit(EventKind::SpellCast {
@@ -1581,6 +1588,7 @@ impl GameState {
                     let new = self.move_to(id, Zone::Battlefield, false);
                     self.obj_mut(new).face = o.face;
                     self.obj_mut(new).x = o.x;
+                    self.obj_mut(new).kicked = o.kicked;
                     self.enter_battlefield(new, o.controller);
                     if f.type_line.has_sub("Aura") {
                         if let Some(Target::Object(t)) = o.targets.first() {
