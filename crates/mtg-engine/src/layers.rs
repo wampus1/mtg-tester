@@ -63,7 +63,51 @@ impl GameState {
                     self.apply_static(inner, s, id, c, pt_mods);
                 }
             }
+            StaticDef::Buff {
+                scope,
+                power,
+                toughness,
+                negate,
+                keywords,
+            } => {
+                let applies = match scope {
+                    crate::behavior::BuffScope::SelfOnly => s == id,
+                    crate::behavior::BuffScope::Attached => self.obj(s).attached_to == Some(id),
+                    crate::behavior::BuffScope::Matching(sel) => {
+                        self.matches_base(sel, self.obj(s).controller, Some(s), id)
+                    }
+                };
+                if applies {
+                    c.keywords = c.keywords.union(*keywords);
+                    let mut p = self.static_amount(power, s);
+                    let mut t = self.static_amount(toughness, s);
+                    if negate.0 {
+                        p = -p;
+                    }
+                    if negate.1 {
+                        t = -t;
+                    }
+                    if p != 0 || t != 0 {
+                        pt_mods.push((p, t));
+                    }
+                }
+            }
             StaticDef::GrantMana { .. } | StaticDef::NoMaxHandSize => {}
+        }
+    }
+
+    /// Amount of a static ability (counts use printed characteristics to avoid layer recursion).
+    fn static_amount(&self, a: &crate::script::Amount, src: ObjectId) -> i32 {
+        use crate::script::Amount;
+        match a {
+            Amount::N(n) => *n,
+            Amount::Count(sel) => self.count_matching(sel, self.obj(src).controller, Some(src)),
+            Amount::CountersOnSelf(k) => *self
+                .obj(src)
+                .counters
+                .get(&CounterKind::named(k))
+                .unwrap_or(&0),
+            _ => 0,
         }
     }
 
@@ -127,6 +171,32 @@ impl GameState {
                 c.toughness = n;
             }
         }
+        // Layers 4, 5 and 7b: animation effects (types, colors, base power/toughness, abilities).
+        for a in self.animations.iter().filter(|a| a.object == id) {
+            for t in &a.types {
+                if !c.types.types.contains(t) {
+                    c.types.types.push(*t);
+                }
+            }
+            if a.replace_subtypes {
+                c.types.subtypes.clear();
+            }
+            for st in &a.subtypes {
+                if !c.types.subtypes.contains(st) {
+                    c.types.subtypes.push(st.clone());
+                }
+            }
+            if let Some(col) = a.colors {
+                c.colors = col;
+            }
+            if let Some(p) = a.power {
+                c.power = p;
+            }
+            if let Some(t) = a.toughness {
+                c.toughness = t;
+            }
+            c.keywords = c.keywords.union(a.keywords);
+        }
         if let Some(sel) = &f.pump_per {
             let n = self.count_matching(sel, o.controller, Some(id));
             c.power += n;
@@ -157,6 +227,11 @@ impl GameState {
 
     pub fn is_creature(&self, id: ObjectId) -> bool {
         self.face_of(id).type_line.has(CardType::Creature)
+            || (!self.animations.is_empty()
+                && self
+                    .animations
+                    .iter()
+                    .any(|a| a.object == id && a.types.contains(&CardType::Creature)))
     }
     pub fn has_kw(&self, id: ObjectId, k: Keyword) -> bool {
         self.chars(id).keywords.has(k)

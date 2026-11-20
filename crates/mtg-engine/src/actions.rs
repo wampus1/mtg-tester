@@ -723,6 +723,35 @@ impl GameState {
             }
             plan.taps = cands[..*n as usize].to_vec();
         }
+        if let Some(need) = a.cost.crew {
+            // Crew with the weakest creatures that reach the total (non-attackers first).
+            let mut cands: Vec<(i32, ObjectId)> = self
+                .battlefield_of(p)
+                .filter(|&id| id != src && self.is_creature(id) && !self.obj(id).tapped)
+                .map(|id| (self.chars(id).power.max(0), id))
+                .filter(|x| x.0 > 0)
+                .collect();
+            cands.sort();
+            let mut sum = 0;
+            let mut chosen = vec![];
+            // Prefer a single creature that covers the requirement exactly or nearly.
+            if let Some(&(pw, id)) = cands.iter().find(|x| x.0 >= need as i32) {
+                chosen.push(id);
+                sum = pw;
+            } else {
+                for &(pw, id) in cands.iter().rev() {
+                    if sum >= need as i32 {
+                        break;
+                    }
+                    chosen.push(id);
+                    sum += pw;
+                }
+            }
+            if sum < need as i32 {
+                return None;
+            }
+            plan.taps.extend(chosen);
+        }
         if let Some((n, sel)) = &a.cost.sacrifice_other {
             let mut cands: Vec<ObjectId> = self
                 .battlefield_of(p)

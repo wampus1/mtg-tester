@@ -771,6 +771,113 @@ impl<'a> Tx<'a> {
                     n: self.amount(p.get("CounterNum"), 1)?,
                 });
             }
+            "Animate" => {
+                allow!(
+                    "Power",
+                    "Toughness",
+                    "Types",
+                    "Keywords",
+                    "Duration",
+                    "Colors",
+                    "OverwriteColors",
+                    "RemoveCreatureTypes",
+                    "AddAllCreatureTypes"
+                );
+                tgt = self.add_target(&p)?;
+                let what = self.obj(&p, tgt)?;
+                let num = |k: &str| -> Option<Option<i32>> {
+                    match p.get(k) {
+                        None => Some(None),
+                        Some(v) => match v.parse() {
+                            Ok(n) => Some(Some(n)),
+                            Err(_) => {
+                                fail(format!("Animate {k} {v}"));
+                                None
+                            }
+                        },
+                    }
+                };
+                let (power, toughness) = (num("Power")?, num("Toughness")?);
+                let mut types = vec![];
+                let mut subtypes = vec![];
+                if let Some(ts) = p.get("Types") {
+                    for t in ts.split(',') {
+                        let t = t.trim();
+                        match ctype(t) {
+                            Some(Some(ct)) => types.push(ct),
+                            _ if is_subtype(t) => subtypes.push(t.to_string()),
+                            _ => {
+                                fail(format!("Animate type {t}"));
+                                return None;
+                            }
+                        }
+                    }
+                }
+                let mut keywords = vec![];
+                if p.get("AddAllCreatureTypes")
+                    .map(|s| s == "True")
+                    .unwrap_or(false)
+                {
+                    keywords.push(Keyword::Changeling);
+                }
+                if let Some(k) = p.get("Keywords") {
+                    for w in k.split(" & ") {
+                        match Keyword::parse(w) {
+                            Some(kw) => keywords.push(kw),
+                            None => {
+                                fail(format!(
+                                    "Animate keyword {}",
+                                    w.split(':').next().unwrap_or(w)
+                                ));
+                                return None;
+                            }
+                        }
+                    }
+                }
+                let colors = match p.get("Colors") {
+                    None => None,
+                    Some(cs) => {
+                        let mut c = mtg_cards::Colors::NONE;
+                        for w in cs.split(',') {
+                            match w.trim() {
+                                "White" => c.insert(mtg_cards::Color::W),
+                                "Blue" => c.insert(mtg_cards::Color::U),
+                                "Black" => c.insert(mtg_cards::Color::B),
+                                "Red" => c.insert(mtg_cards::Color::R),
+                                "Green" => c.insert(mtg_cards::Color::G),
+                                "Colorless" => {}
+                                o => {
+                                    fail(format!("Animate color {o}"));
+                                    return None;
+                                }
+                            }
+                        }
+                        Some(c)
+                    }
+                };
+                let until_eot = match p.get("Duration").map(|s| s.as_str()) {
+                    None => true,
+                    Some("Permanent") => false,
+                    Some(d) => {
+                        fail(format!("Animate duration {d}"));
+                        return None;
+                    }
+                };
+                out.push(Effect::Animate {
+                    what,
+                    power,
+                    toughness,
+                    types,
+                    subtypes,
+                    replace_subtypes: p
+                        .get("RemoveCreatureTypes")
+                        .map(|s| s == "True")
+                        .unwrap_or(false),
+                    keywords,
+                    colors,
+                    until_eot,
+                });
+            }
             "Pump" | "PumpAll" => {
                 allow!("NumAtt", "NumDef", "KW", "ValidCards");
                 let num = |k: &str| -> Option<i32> {
@@ -1831,6 +1938,36 @@ fn keyword_line(
                 }
             }
         }
+        "Crew" => {
+            let n: u32 = match arg.split(':').next().unwrap_or("").parse() {
+                Ok(n) => n,
+                Err(_) => {
+                    fail("crew (variable)");
+                    return None;
+                }
+            };
+            fd.activated.push(ActivatedDef::Ability(AbilityDef {
+                cost: CostDef {
+                    crew: Some(n),
+                    ..Default::default()
+                },
+                sorcery_speed: false,
+                zone: AbilityZone::Battlefield,
+                targets: vec![],
+                effects: vec![Effect::Animate {
+                    what: ObjRef::This,
+                    power: None,
+                    toughness: None,
+                    types: vec![CardType::Artifact, CardType::Creature],
+                    subtypes: vec![],
+                    replace_subtypes: false,
+                    keywords: vec![],
+                    colors: None,
+                    until_eot: true,
+                }],
+                text: format!("Crew {n}"),
+            }));
+        }
         "Partner"
         | "Partner with"
         | "Choose a Background"
@@ -2146,11 +2283,6 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                     "SetToughness",
                 ],
             )?;
-            let num = |k: &str| -> Option<i32> {
-                p.get(k)
-                    .map(|s| s.trim_start_matches('+').parse().ok())
-                    .unwrap_or(Some(0))
-            };
             if p.get("CharacteristicDefining")
                 .map(|s| s == "True")
                 .unwrap_or(false)
@@ -2176,75 +2308,137 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             let mut kw = KeywordSet::default();
             if let Some(k) = p.get("AddKeyword") {
                 for w in k.split(" & ") {
-                    kw.insert(Keyword::parse(w)?);
+                    match Keyword::parse(w) {
+                        Some(x) => kw.insert(x),
+                        None => {
+                            fail(format!(
+                                "static keyword {}",
+                                w.split(':').next().unwrap_or(w)
+                            ));
+                            return None;
+                        }
+                    }
                 }
             }
-            let (pw, tg) = (num("AddPower")?, num("AddToughness")?);
             if p.contains_key("SetPower") || p.contains_key("SetToughness") {
                 fail("static SetPower");
                 return None;
             }
-            match p.get("AffectedDefined").map(|s| s.as_str()) {
-                Some("Equipped") | Some("Enchanted") => fd.statics.push(StaticDef::Attached {
-                    power: pw,
-                    toughness: tg,
-                    keywords: kw,
-                }),
-                Some(x) => {
+            // Amounts: fixed numbers, or SVars counting permanents / counters on the source.
+            let amt = |k: &str| -> Option<(crate::script::Amount, bool)> {
+                use crate::script::Amount;
+                let Some(v) = p.get(k) else {
+                    return Some((Amount::N(0), false));
+                };
+                if let Ok(n) = v.trim_start_matches('+').parse::<i32>() {
+                    return Some((Amount::N(n), false));
+                }
+                let neg = v.starts_with('-');
+                let name = v.trim_start_matches(['+', '-']);
+                let sv = face.svars.get(name)?;
+                if let Some(x) = sv.strip_prefix("Count$Valid ") {
+                    return Some((Amount::Count(valid(x)?), neg));
+                }
+                if let Some(x) = sv.strip_prefix("Count$CardCounters.") {
+                    return Some((Amount::CountersOnSelf(x.to_string()), neg));
+                }
+                fail(format!(
+                    "static amount {}",
+                    sv.split([' ', '.', '/']).next().unwrap_or(sv)
+                ));
+                None
+            };
+            let (pa, pn) = amt("AddPower")?;
+            let (ta, tn) = amt("AddToughness")?;
+            let fixed = |a: &crate::script::Amount, neg: bool| match a {
+                crate::script::Amount::N(n) => Some(if neg { -n } else { *n }),
+                _ => None,
+            };
+            let fixed_pt = match (fixed(&pa, pn), fixed(&ta, tn)) {
+                (Some(a), Some(b)) => Some((a, b)),
+                _ => None,
+            };
+            let buff = |scope: crate::behavior::BuffScope| StaticDef::Buff {
+                scope,
+                power: pa.clone(),
+                toughness: ta.clone(),
+                negate: (pn, tn),
+                keywords: kw,
+            };
+            let attached_like = |a: &str| {
+                matches!(
+                    a,
+                    "Creature.EquippedBy"
+                        | "Creature.EnchantedBy"
+                        | "Card.EquippedBy"
+                        | "Card.EnchantedBy"
+                        | "Permanent.EnchantedBy"
+                        | "Land.EnchantedBy"
+                )
+            };
+            match (
+                p.get("AffectedDefined").map(|s| s.as_str()),
+                p.get("Affected").map(|s| s.as_str()),
+            ) {
+                (Some("Equipped") | Some("Enchanted"), _) | (None, Some(_))
+                    if p.get("AffectedDefined").is_some()
+                        || attached_like(p.get("Affected").unwrap()) =>
+                {
+                    match fixed_pt {
+                        Some((pw, tg)) => fd.statics.push(StaticDef::Attached {
+                            power: pw,
+                            toughness: tg,
+                            keywords: kw,
+                        }),
+                        None => fd.statics.push(buff(crate::behavior::BuffScope::Attached)),
+                    }
+                }
+                (Some("Self"), _) | (None, Some("Card.Self")) => match fixed_pt {
+                    Some((0, 0)) => fd.keywords = fd.keywords.union(kw),
+                    _ => fd.statics.push(buff(crate::behavior::BuffScope::SelfOnly)),
+                },
+                (Some(x), _) => {
                     fail(format!("static AffectedDefined {x}"));
                     return None;
                 }
-                None => {
-                    let Some(a) = p.get("Affected") else {
-                        fail("static without Affected");
-                        return None;
-                    };
-                    if a == "Creature.EquippedBy"
-                        || a == "Creature.EnchantedBy"
-                        || a == "Card.EquippedBy"
-                        || a == "Card.EnchantedBy"
-                    {
-                        fd.statics.push(StaticDef::Attached {
-                            power: pw,
-                            toughness: tg,
-                            keywords: kw,
-                        });
-                    } else if a == "Card.Self" {
-                        // Self-static keywords/bonuses.
-                        fd.keywords = fd.keywords.union(kw);
-                        if pw != 0 || tg != 0 {
-                            fail("static self P/T bonus");
-                            return None;
+                (None, None) => {
+                    fail("static without Affected");
+                    return None;
+                }
+                (None, Some(a)) => {
+                    let sel = valid(a)?;
+                    let simple = sel.controller == Some(Who::You)
+                        && sel.not_types.is_empty()
+                        && sel.token.is_none()
+                        && sel.tapped.is_none()
+                        && sel.any_type.len() <= 1
+                        && !sel.needs_chars()
+                        && sel.attacking.is_none()
+                        && sel.legendary.is_none();
+                    match fixed_pt {
+                        Some((pw, tg)) if simple => {
+                            let mut f = Filter {
+                                you_control: true,
+                                other: sel.other,
+                                types: sel
+                                    .any_type
+                                    .iter()
+                                    .chain(sel.all_types.iter())
+                                    .copied()
+                                    .collect(),
+                                subtypes: sel.subtypes.clone(),
+                            };
+                            f.types.dedup();
+                            fd.statics.push(StaticDef::Anthem {
+                                filter: f,
+                                power: pw,
+                                toughness: tg,
+                                keywords: kw,
+                            });
                         }
-                    } else {
-                        let s = valid(a)?;
-                        let mut f = Filter {
-                            you_control: s.controller == Some(Who::You),
-                            other: s.other,
-                            types: s
-                                .any_type
-                                .iter()
-                                .chain(s.all_types.iter())
-                                .copied()
-                                .collect(),
-                            subtypes: s.subtypes.clone(),
-                        };
-                        if s.controller != Some(Who::You)
-                            || !s.not_types.is_empty()
-                            || s.token.is_some()
-                            || s.tapped.is_some()
-                            || s.any_type.len() > 1
-                        {
-                            fail(format!("static anthem scope {a}"));
-                            return None;
-                        }
-                        f.types.dedup();
-                        fd.statics.push(StaticDef::Anthem {
-                            filter: f,
-                            power: pw,
-                            toughness: tg,
-                            keywords: kw,
-                        });
+                        _ => fd
+                            .statics
+                            .push(buff(crate::behavior::BuffScope::Matching(sel))),
                     }
                 }
             }

@@ -159,6 +159,8 @@ pub enum Amount {
     TargetPower(u8),
     /// Mana value of target i (last known information).
     TargetManaValue(u8),
+    /// Number of counters of this kind on the source.
+    CountersOnSelf(String),
 }
 
 impl Amount {
@@ -237,6 +239,26 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// The objects become something else: types, base P/T, keywords, colors.
+    Animate {
+        what: ObjRef,
+        #[serde(default)]
+        power: Option<i32>,
+        #[serde(default)]
+        toughness: Option<i32>,
+        #[serde(default)]
+        types: Vec<mtg_cards::CardType>,
+        #[serde(default)]
+        subtypes: Vec<String>,
+        #[serde(default)]
+        replace_subtypes: bool,
+        #[serde(default)]
+        keywords: Vec<crate::behavior::Keyword>,
+        #[serde(default)]
+        colors: Option<mtg_cards::Colors>,
+        /// Until end of turn (false: permanently).
+        until_eot: bool,
+    },
     /// Until end of turn, objects get +P/+T where P and T are computed amounts (negated if set).
     PumpBy {
         what: ObjRef,
@@ -489,6 +511,9 @@ pub struct CostDef {
     /// {Q}: untap this permanent as a cost.
     #[serde(default)]
     pub untap_self: bool,
+    /// Crew N: tap any number of other untapped creatures you control with total power N or more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<u32>,
     /// "Activate only once each turn" (N times per turn).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_turn_limit: Option<u32>,
@@ -648,6 +673,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::Count(_) => "a count".into(),
         Amount::TargetPower(i) => format!("target {i}'s power"),
         Amount::TargetManaValue(i) => format!("target {i}'s mana value"),
+        Amount::CountersOnSelf(k) => format!("the number of {k} counters on it"),
     };
     match e {
         Draw { who, n } => format!("{who:?} draws {}", amt(n)),
@@ -692,6 +718,21 @@ pub fn describe(e: &Effect) -> String {
         }
         ExileGraveyard { who } => format!("exile the graveyard of {who:?}"),
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
+        Animate {
+            what,
+            power,
+            toughness,
+            types,
+            ..
+        } => format!(
+            "{what:?} becomes {} {:?}{}",
+            match (power, toughness) {
+                (Some(p), Some(t)) => format!("{p}/{t}"),
+                _ => String::new(),
+            },
+            types,
+            ""
+        ),
         PumpBy {
             what,
             power,
@@ -754,6 +795,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | AddCounters { what, .. }
             | Pump { what, .. }
             | ReturnToBattlefield { what, .. }
+            | Animate { what, .. }
             | AddNamedCounters { what, .. } => obj(what, k),
             PumpBy {
                 what,

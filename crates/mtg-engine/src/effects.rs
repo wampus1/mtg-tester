@@ -171,7 +171,7 @@ impl GameState {
     }
 
     /// Like `matches` but uses printed types (no layer computation) to avoid recursion in CDAs.
-    fn matches_base(
+    pub(crate) fn matches_base(
         &self,
         s: &Selector,
         me: PlayerId,
@@ -806,6 +806,10 @@ impl GameState {
                 .get(*i as usize)
                 .map(|x| x.2 as i32)
                 .unwrap_or(0),
+            Amount::CountersOnSelf(k) => self
+                .try_obj(r.source)
+                .map(|o| *o.counters.get(&CounterKind::named(k)).unwrap_or(&0))
+                .unwrap_or(0),
         }
     }
 
@@ -1222,6 +1226,39 @@ impl GameState {
                         keywords: ks,
                     });
                 }
+            }
+            Effect::Animate {
+                what,
+                power,
+                toughness,
+                types,
+                subtypes,
+                replace_subtypes,
+                keywords,
+                colors,
+                until_eot,
+            } => {
+                let mut ks = KeywordSet::default();
+                for k in keywords {
+                    ks.insert(k);
+                }
+                for o in self.objects_of(&what, r) {
+                    if self.obj(o).zone != Zone::Battlefield {
+                        continue;
+                    }
+                    self.animations.push(crate::state::Animation {
+                        object: o,
+                        until_eot,
+                        power,
+                        toughness,
+                        types: types.clone(),
+                        subtypes: subtypes.clone(),
+                        replace_subtypes,
+                        keywords: ks,
+                        colors,
+                    });
+                }
+                self.bf_version += 1;
             }
             Effect::PumpBy {
                 what,

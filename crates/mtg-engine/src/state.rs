@@ -455,6 +455,22 @@ pub struct Resolution {
     pub awaiting: Option<Awaiting>,
 }
 
+/// "Becomes a 3/3 Elemental creature with haste" (until end of turn or permanently).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Animation {
+    pub object: ObjectId,
+    pub until_eot: bool,
+    pub power: Option<i32>,
+    pub toughness: Option<i32>,
+    pub types: Vec<mtg_cards::CardType>,
+    pub subtypes: Vec<String>,
+    /// Remove the object's creature subtypes before adding `subtypes`.
+    #[serde(default)]
+    pub replace_subtypes: bool,
+    pub keywords: KeywordSet,
+    pub colors: Option<mtg_cards::Colors>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EotPump {
     pub object: ObjectId,
@@ -617,6 +633,8 @@ pub struct GameState {
     pub resolving: Option<Resolution>,
     pub pending_triggers: Vec<PendingTrigger>,
     pub eot_pumps: Vec<EotPump>,
+    #[serde(default)]
+    pub animations: Vec<Animation>,
     /// Token definitions by token key (appended to `defs` at game start).
     pub token_defs: BTreeMap<String, DefIdx>,
     /// Incremented whenever battlefield membership or attachment order changes.

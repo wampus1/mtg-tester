@@ -48,6 +48,7 @@ impl GameState {
             resolving: None,
             pending_triggers: vec![],
             eot_pumps: vec![],
+            animations: vec![],
             token_defs: BTreeMap::new(),
             bf_version: 0,
             static_cache: Default::default(),
@@ -391,6 +392,7 @@ impl GameState {
         self.objects.remove(&id);
         self.declined_commander_moves.retain(|&x| x != id);
         self.eot_pumps.retain(|e| e.object != id);
+        self.animations.retain(|e| e.object != id);
         let new = self.create_object(old.def, old.owner, to);
         {
             let o = self.obj_mut(new);
@@ -742,6 +744,10 @@ impl GameState {
                     o.deathtouch_damaged = false;
                 }
                 self.eot_pumps.clear();
+                if self.animations.iter().any(|a| a.until_eot) {
+                    self.animations.retain(|a| !a.until_eot);
+                    self.bf_version += 1;
+                }
                 self.flow = Flow::StepEnd;
             }
             _ => {}

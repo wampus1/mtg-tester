@@ -271,6 +271,26 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// General P/T and keyword bonus: scope, computed amounts (N, counts, counters on source).
+    Buff {
+        scope: BuffScope,
+        power: crate::script::Amount,
+        toughness: crate::script::Amount,
+        #[serde(default)]
+        negate: (bool, bool),
+        keywords: KeywordSet,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum BuffScope {
+    /// The source itself.
+    SelfOnly,
+    /// The permanent the source is attached to.
+    Attached,
+    /// Permanents matching the selector (from the source controller's point of view; printed
+    /// characteristics).
+    Matching(crate::script::Selector),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
