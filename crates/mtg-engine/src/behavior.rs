@@ -285,6 +285,13 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// "Creatures can't attack you (or your planeswalkers) unless their controller pays {N}
+    /// for each of those creatures" (Ghostly Prison).
+    AttackTax {
+        n: u32,
+        you: bool,
+        planeswalkers: bool,
+    },
     /// Matching permanents enter the battlefield tapped (from the source controller's view).
     EntersTapped(crate::script::Selector),
     /// Matching players can't cast matching spells (Grand Abolisher, Rule of Law).

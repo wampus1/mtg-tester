@@ -2516,6 +2516,7 @@ fn event_player_is_you(effs: &mut [Effect]) {
                 fix(payer);
                 event_player_is_you(effects)
             }
+            Effect::PayThen { effects, .. } => event_player_is_you(effects),
             _ => {}
         }
     }
@@ -3021,6 +3022,27 @@ fn keyword_line(
             }
         }
         "Convoke" => fd.convoke = true,
+        "Extort" => fd.triggers.push(TriggerDef {
+            condition: None,
+            event: TriggerEvent::YouCast(Selector::default()),
+            targets: vec![],
+            effects: vec![Effect::PayThen {
+                cost: mana_cost("W/B")?,
+                effects: vec![
+                    Effect::LoseLife {
+                        who: PlayerRef::EachOpponent,
+                        n: Amount::N(1),
+                    },
+                    Effect::GainLife {
+                        who: PlayerRef::You,
+                        n: Amount::Opponents,
+                    },
+                ],
+            }],
+            text: "Extort".into(),
+            modes: vec![],
+            once_per_turn: false,
+        }),
         "Enchant" => {
             let mut f = Filter::default();
             // "Enchant:<Valid>:<description>".
@@ -3726,6 +3748,29 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 && p.len() <= 3 =>
         {
             fd.must_attack = true;
+        }
+        "CantAttackUnless"
+            if p.get("ValidCard").map(|s| s == "Creature").unwrap_or(false)
+                && p.get("Cost").and_then(|c| c.parse::<u32>().ok()).is_some() =>
+        {
+            known_or_fail(p, &["Mode", "ValidCard", "Target", "Cost"])?;
+            let mut you = false;
+            let mut planeswalkers = false;
+            for t in p.get("Target")?.split(',') {
+                match t {
+                    "You" => you = true,
+                    "Planeswalker.YouCtrl" => planeswalkers = true,
+                    _ => {
+                        fail("static CantAttackUnless");
+                        return None;
+                    }
+                }
+            }
+            fd.statics.push(StaticDef::AttackTax {
+                n: p.get("Cost")?.parse().ok()?,
+                you,
+                planeswalkers,
+            });
         }
         "CantBeCast" => {
             known_or_fail(

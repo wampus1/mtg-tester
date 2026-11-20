@@ -490,6 +490,11 @@ pub enum Awaiting {
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
     },
+    PayThen {
+        payer: PlayerId,
+        cost: mtg_cards::ManaCost,
+        effects: Vec<crate::script::Effect>,
+    },
 }
 
 /// An ability or spell in the middle of resolving (resumable across decisions).

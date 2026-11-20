@@ -1137,3 +1137,71 @@ fn reanimate_vault_and_untap_lands() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn extort_drains_when_paid() {
+    let ex = fdef(
+        "Toll Taker",
+        "{1}",
+        "Creature — Human",
+        Some(("1", "1")),
+        None,
+        "K:Extort",
+    );
+    let zap = fdef("Zap", "{1}", "Instant", None, None, "A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ Zap deals 3 damage to any target.");
+    assert_eq!(ex.tier, Tier::A, "{:?}", ex.faces[0].lines);
+    let plains = mtg_engine::behavior::compile(&basic("Plains"));
+    let mut w = world(
+        vec![ex, zap, plains],
+        &["Plains", "Plains", "Plains", "Plains", "Toll Taker"],
+        &[],
+        &["Zap"],
+    );
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Zap" && targets == &[Target::Player(1)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(st.player(1).life, 36, "3 damage and 1 extorted");
+    assert_eq!(st.player(0).life, 41);
+}
+
+#[test]
+fn attack_tax_limits_attackers() {
+    let prison = fdef("Ghost Fence", "{2}{W}", "Enchantment", None, None, "S:Mode$ CantAttackUnless | ValidCard$ Creature | Target$ You | Cost$ 2 | Description$ Creatures can't attack you unless their controller pays {2} for each creature they control that's attacking you.");
+    assert_eq!(prison.tier, Tier::A, "{:?}", prison.faces[0].lines);
+    let mut w = world(
+        vec![prison],
+        &["Forest", "Forest", "Bear", "Bear"],
+        &["Ghost Fence"],
+        &[],
+    );
+    let st = &mut w.st;
+    for b in on_battlefield(st, "Bear") {
+        st.obj_mut(b).controlled_since = 0;
+    }
+    pass_until(st, Step::BeginCombat, 1);
+    while !matches!(st.pending, Pending::DeclareAttackers { .. }) {
+        st.apply(Action::PassPriority).unwrap();
+    }
+    let attack = |st: &GameState| {
+        st.legal_actions().into_iter().find(|a| {
+            matches!(
+                a,
+                Action::Attack {
+                    target: AttackTarget::Player(1),
+                    ..
+                }
+            )
+        })
+    };
+    let a = attack(st).expect("one attack is affordable");
+    st.apply(a).unwrap();
+    assert!(attack(st).is_none(), "no mana left for a second attacker");
+    assert!(on_battlefield(st, "Forest")
+        .iter()
+        .all(|&f| st.obj(f).tapped));
+}

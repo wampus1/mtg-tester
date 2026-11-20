@@ -422,6 +422,37 @@ impl GameState {
         (out, meta)
     }
 
+    /// Mana to pay for each creature attacking `t` (Ghostly Prison, Propaganda).
+    pub fn attack_tax(&self, t: AttackTarget) -> u32 {
+        let defender = match t {
+            AttackTarget::Player(q) => q,
+            AttackTarget::Planeswalker(o) => self.obj(o).controller,
+        };
+        let mut n = 0;
+        for s in self.static_sources() {
+            if self.obj(s).controller != defender {
+                continue;
+            }
+            for st in &self.face_of(s).statics {
+                if let crate::behavior::StaticDef::AttackTax {
+                    n: k,
+                    you,
+                    planeswalkers,
+                } = st
+                {
+                    let applies = match t {
+                        AttackTarget::Player(_) => *you,
+                        AttackTarget::Planeswalker(_) => *planeswalkers,
+                    };
+                    if applies {
+                        n += k;
+                    }
+                }
+            }
+        }
+        n
+    }
+
     /// "Can't cast" restrictions that apply to `p` right now: (source, spell filter).
     pub(crate) fn cast_bans(&self, p: PlayerId) -> Vec<(ObjectId, crate::script::Selector)> {
         let mut out = vec![];
@@ -1216,7 +1247,17 @@ impl GameState {
                 if !must_missing {
                     out.push(Action::FinishDeclaration);
                 }
-                let targets = self.attack_targets(*player);
+                let targets: Vec<AttackTarget> = self
+                    .attack_targets(*player)
+                    .into_iter()
+                    .filter(|t| {
+                        let tax = self.attack_tax(*t);
+                        tax == 0
+                            || self
+                                .find_payment(*player, &ManaCost::generic(tax))
+                                .is_some()
+                    })
+                    .collect();
                 for id in self.potential_attackers(*player) {
                     if combat.attackers.iter().any(|a| a.id == id) {
                         continue;
@@ -1536,6 +1577,12 @@ impl GameState {
                 self.turn.passes = 0;
             }
             (Pending::DeclareAttackers { .. }, Action::Attack { attacker, target }) => {
+                let tax = self.attack_tax(target);
+                if tax > 0 {
+                    if let Some(pay) = self.find_payment(p, &ManaCost::generic(tax)) {
+                        self.pay(p, &pay);
+                    }
+                }
                 if !self.has_kw(attacker, Keyword::Vigilance) {
                     self.obj_mut(attacker).tapped = true;
                 }

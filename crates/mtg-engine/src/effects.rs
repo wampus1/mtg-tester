@@ -1329,6 +1329,11 @@ impl GameState {
                 .unwrap_or(0),
             Amount::YourLife => self.player(me).life,
             Amount::LifeGainedThisTurn => self.player(me).life_gained_this_turn as i32,
+            Amount::Opponents => self
+                .seats
+                .iter()
+                .filter(|&&q| q != me && !self.player(q).lost)
+                .count() as i32,
             Amount::Compare {
                 amount,
                 cmp,
@@ -2535,6 +2540,23 @@ impl GameState {
                     }
                 }
             }
+            Effect::PayThen { cost, effects } => {
+                let p = r.controller;
+                if self.player(p).kind == PlayerKind::Active
+                    && self.find_payment(p, &cost).is_some()
+                {
+                    let prompt = format!(
+                        "pay {cost} to: {}",
+                        effects.iter().map(describe).collect::<Vec<_>>().join(", ")
+                    );
+                    r.awaiting = Some(Awaiting::PayThen {
+                        payer: p,
+                        cost,
+                        effects,
+                    });
+                    self.pending = Pending::YesNo { player: p, prompt };
+                }
+            }
             Effect::May { effects } => {
                 r.awaiting = Some(Awaiting::May { effects });
                 self.pending = Pending::YesNo {
@@ -2661,7 +2683,10 @@ impl GameState {
                     self.move_to(c, Zone::Hand(owner), false);
                 }
             }
-            Some(Awaiting::May { .. }) | Some(Awaiting::Unless { .. }) | None => {}
+            Some(Awaiting::May { .. })
+            | Some(Awaiting::Unless { .. })
+            | Some(Awaiting::PayThen { .. })
+            | None => {}
         }
         self.resolving = Some(r);
     }
@@ -2697,6 +2722,20 @@ impl GameState {
                     }
                 }
             }
+            Some(Awaiting::PayThen {
+                payer,
+                cost,
+                effects,
+            }) => {
+                if yes {
+                    if let Some(pay) = self.find_payment(payer, &cost) {
+                        self.pay(payer, &pay);
+                        for e in effects.into_iter().rev() {
+                            r.queue.push((e, None));
+                        }
+                    }
+                }
+            }
             other => r.awaiting = other,
         }
         self.resolving = Some(r);
@@ -2709,6 +2748,7 @@ fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
             Effect::CreateToken { token, .. } => out.push(token.clone()),
             Effect::May { effects }
             | Effect::Unless { effects, .. }
+            | Effect::PayThen { effects, .. }
             | Effect::If { effects, .. } => {
                 collect_tokens(&effects.iter().collect::<Vec<_>>(), out)
             }

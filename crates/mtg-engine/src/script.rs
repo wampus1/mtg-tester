@@ -199,6 +199,8 @@ pub enum Amount {
     IfKicked(i32, i32),
     /// Life the controller gained this turn.
     LifeGainedThisTurn,
+    /// Number of opponents still in the game.
+    Opponents,
     /// `yes` if `amount` compares true against `n`, else `no`.
     Compare {
         amount: Box<Amount>,
@@ -502,6 +504,11 @@ pub enum Effect {
     },
     Untap {
         what: ObjRef,
+    },
+    /// "You may pay {cost}. If you do, ...": the controller decides.
+    PayThen {
+        cost: ManaCost,
+        effects: Vec<Effect>,
     },
     /// "Untap up to N lands": untaps that many tapped matching permanents you control.
     UntapUpTo {
@@ -957,6 +964,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::Devotion(_) => "your devotion".into(),
         Amount::IfKicked(a, b) => format!("{a} if kicked, else {b}"),
         Amount::LifeGainedThisTurn => "the life you gained this turn".into(),
+        Amount::Opponents => "the number of opponents".into(),
         Amount::Compare { yes, no, .. } => format!("{yes} or {no}"),
     };
     match e {
@@ -972,6 +980,10 @@ pub fn describe(e: &Effect) -> String {
         Bounce { what } => format!("return {what:?} to hand"),
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
+        PayThen { cost, effects } => format!(
+            "you may pay {cost}; if you do: {}",
+            effects.iter().map(describe).collect::<Vec<_>>().join(", ")
+        ),
         UntapUpTo { n, .. } => format!("untap up to {} of your permanents", amt(n)),
         Sacrifice { who, n, .. } => format!("{who:?} sacrifices {}", amt(n)),
         CounterSpell { target, .. } => format!("counter target spell {target}"),
@@ -1191,6 +1203,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 pl(payer, k);
                 offset_targets(effects, k)
             }
+            PayThen { effects, .. } => offset_targets(effects, k),
             _ => {}
         }
     }

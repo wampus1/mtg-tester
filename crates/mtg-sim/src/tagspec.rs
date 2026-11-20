@@ -291,9 +291,9 @@ fn raw_effect_tags(effs: &[Effect], targets: &[TargetSpec], v: &mut Vec<String>)
             Effect::Tap { .. } => add("tapper".into()),
             Effect::Untap { .. } => add("untapper".into()),
             Effect::ExileGraveyard { .. } => add("graveyard_hate".into()),
-            Effect::May { effects } | Effect::Unless { effects, .. } => {
-                raw_effect_tags(effects, targets, v)
-            }
+            Effect::May { effects }
+            | Effect::Unless { effects, .. }
+            | Effect::PayThen { effects, .. } => raw_effect_tags(effects, targets, v),
             _ => {}
         }
     }
