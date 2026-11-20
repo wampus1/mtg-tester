@@ -157,6 +157,7 @@ impl GameState {
                 mode: 0,
                 loyalty_turn: 0,
                 ability_uses: vec![],
+                regen_shields: 0,
                 alt: 0,
             },
         );
@@ -195,6 +196,31 @@ impl GameState {
 
     // ---------- scripted opponent actions ----------
 
+    /// Use a regeneration shield instead of being destroyed (rule 701.19): tap, remove all damage,
+    /// remove from combat. Returns true if a shield was used.
+    pub(crate) fn try_regenerate(&mut self, id: ObjectId) -> bool {
+        if self.obj(id).regen_shields == 0 {
+            return false;
+        }
+        let o = self.obj_mut(id);
+        o.regen_shields -= 1;
+        o.tapped = true;
+        o.damage = 0;
+        o.deathtouch_damaged = false;
+        if let Some(c) = self.combat.as_mut() {
+            c.attackers.retain(|a| a.id != id);
+            c.blocks.remove(&id);
+            for a in c.attackers.iter_mut() {
+                a.blockers.retain(|b| *b != id);
+            }
+        }
+        self.emit(EventKind::Sba {
+            action: "regenerated".into(),
+            object: Some(id),
+        });
+        true
+    }
+
     /// Remove a permanent on behalf of a scripted opponent model (destroy or exile). Indestructible
     /// permanents survive destroy. Returns true if it left the battlefield.
     pub fn external_remove(&mut self, actor: PlayerId, id: ObjectId, exile: bool) -> bool {
@@ -204,10 +230,13 @@ impl GameState {
         if o.zone != Zone::Battlefield {
             return false;
         }
-        if !exile && self.has_kw(id, crate::behavior::Keyword::Indestructible) {
+        let owner = o.owner;
+        if !exile
+            && (self.has_kw(id, crate::behavior::Keyword::Indestructible)
+                || self.try_regenerate(id))
+        {
             return false;
         }
-        let owner = o.owner;
         let name = self.name(id);
         self.emit(EventKind::External {
             actor,
@@ -742,6 +771,7 @@ impl GameState {
                     let o = self.obj_mut(id);
                     o.damage = 0;
                     o.deathtouch_damaged = false;
+                    o.regen_shields = 0;
                 }
                 self.eot_pumps.clear();
                 if self.animations.iter().any(|a| a.until_eot) {

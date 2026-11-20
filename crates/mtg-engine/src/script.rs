@@ -239,6 +239,10 @@ impl TokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// The next time each object would be destroyed this turn, regenerate it instead.
+    Regenerate {
+        what: ObjRef,
+    },
     /// The objects become something else: types, base P/T, keywords, colors.
     Animate {
         what: ObjRef,
@@ -451,6 +455,8 @@ pub enum TriggerEvent {
     AttachedDies,
     AttachedAttacks,
     AttachedCombatDamageToPlayer,
+    /// Saga chapter N (a lore counter brought this saga to N).
+    Chapter(u8),
 }
 
 /// A condition checked on the battlefield from the controller's point of view.
@@ -718,6 +724,7 @@ pub fn describe(e: &Effect) -> String {
         }
         ExileGraveyard { who } => format!("exile the graveyard of {who:?}"),
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
+        Regenerate { what } => format!("regenerate {what:?}"),
         Animate {
             what,
             power,
@@ -796,6 +803,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Pump { what, .. }
             | ReturnToBattlefield { what, .. }
             | Animate { what, .. }
+            | Regenerate { what }
             | AddNamedCounters { what, .. } => obj(what, k),
             PumpBy {
                 what,

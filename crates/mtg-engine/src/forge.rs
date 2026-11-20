@@ -771,6 +771,13 @@ impl<'a> Tx<'a> {
                     n: self.amount(p.get("CounterNum"), 1)?,
                 });
             }
+            "Regenerate" => {
+                allow!();
+                tgt = self.add_target(&p)?;
+                out.push(Effect::Regenerate {
+                    what: self.obj(&p, tgt)?,
+                });
+            }
             "Animate" => {
                 allow!(
                     "Power",
@@ -1938,6 +1945,45 @@ fn keyword_line(
                 }
             }
         }
+        "Chapter" => {
+            // Chapter:N:svar1,svar2,... (one SVar per chapter; a chapter can repeat an SVar).
+            let (n, list) = arg.split_once(':')?;
+            let n: u8 = n.parse().ok()?;
+            let names: Vec<&str> = list.split(',').collect();
+            if names.len() != n as usize {
+                fail("chapter list length");
+                return None;
+            }
+            for (i, name) in names.iter().enumerate() {
+                let body = fd_svars.get(name.trim())?;
+                let mut tx = Tx {
+                    face: &ForgeFace {
+                        name: String::new(),
+                        lines: vec![],
+                        svars: fd_svars.clone(),
+                    },
+                    targets: vec![],
+                    notes: vec![],
+                    multi: 0,
+                    multi_min: 0,
+                    approx: false,
+                    remembered: false,
+                };
+                let effects = tx.effects(body, 0)?;
+                if !tx.notes.is_empty() || tx.approx {
+                    fail("approximated chapter");
+                    return None;
+                }
+                fd.triggers.push(TriggerDef {
+                    condition: None,
+                    event: TriggerEvent::Chapter(i as u8 + 1),
+                    targets: tx.targets,
+                    effects,
+                    text: format!("Chapter {}", i + 1),
+                });
+            }
+            fd.saga_chapters = n;
+        }
         "Crew" => {
             let n: u32 = match arg.split(':').next().unwrap_or("").parse() {
                 Ok(n) => n,
@@ -2526,6 +2572,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.pump_per = None;
     fd.etb_plus_counters = 0;
     fd.etb_counters.clear();
+    fd.saga_chapters = 0;
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();
@@ -2779,6 +2826,52 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         fail("ActivationLimit (variable)");
                         None
                     })?);
+                }
+                if p.get("AB").map(|s| s.as_str()) == Some("Charm") {
+                    // "Choose one" activated ability: one ability per mode (the mode is chosen on
+                    // activation, so this is exact).
+                    known_or_fail(
+                        &p,
+                        &[
+                            "Choices",
+                            "CharmNum",
+                            "ActivationLimit",
+                            "SorcerySpeed",
+                            "Planeswalker",
+                        ],
+                    )?;
+                    if p.get("CharmNum").map(|s| s != "1").unwrap_or(false) {
+                        fail("charm ability choose 2+");
+                        return None;
+                    }
+                    let sorcery = p.get("SorcerySpeed").map(|s| s == "True").unwrap_or(false)
+                        || cost.loyalty.is_some();
+                    let mut abilities = vec![];
+                    for c in p.get("Choices")?.split(',') {
+                        let mut t2 = Tx {
+                            face: ff,
+                            targets: vec![],
+                            notes: vec![],
+                            multi: 0,
+                            multi_min: 0,
+                            approx: false,
+                            remembered: false,
+                        };
+                        let body = ff.svars.get(c)?;
+                        let e = t2.effects(body, 0)?;
+                        let bp = params(body);
+                        abilities.push(ActivatedDef::Ability(AbilityDef {
+                            cost: cost.clone(),
+                            sorcery_speed: sorcery,
+                            zone: zone.clone(),
+                            targets: t2.targets,
+                            effects: e,
+                            text: format!("{} — {}", desc(&p, v), desc(&bp, body)),
+                        }));
+                        tx.notes.extend(t2.notes);
+                    }
+                    fd.activated.extend(abilities);
+                    return Some(LineStatus::Implemented);
                 }
                 let effs = tx.effects(v, 0)?;
                 let approx = cost.sacrifice_other.is_some() || cost.discard_cards > 0;

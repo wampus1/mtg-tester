@@ -160,6 +160,9 @@ pub struct GameObject {
     /// Turn number in which a loyalty ability of this permanent was last activated.
     #[serde(default)]
     pub loyalty_turn: u32,
+    /// Regeneration shields (until end of turn).
+    #[serde(default)]
+    pub regen_shields: u32,
     /// Activations of limited abilities this turn: (ability text hash, turn, count).
     #[serde(default)]
     pub ability_uses: Vec<(u64, u32, u32)>,

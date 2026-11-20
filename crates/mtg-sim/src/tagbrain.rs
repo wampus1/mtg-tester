@@ -107,6 +107,7 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             TriggerEvent::Enters(_) => "enters_payoff",
             TriggerEvent::OpponentCasts(_) | TriggerEvent::OpponentDraws => "tax_engine",
             TriggerEvent::AttachedDies => "dies_value",
+            TriggerEvent::Chapter(_) => "recurring_value",
         };
         t.insert(name.into());
         if !matches!(tr.event, TriggerEvent::EntersSelf | TriggerEvent::DiesSelf) {

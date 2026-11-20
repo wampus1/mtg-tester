@@ -490,7 +490,22 @@ impl GameState {
     }
 
     /// A permanent entered the battlefield.
+    /// Add a lore counter to a saga and trigger the chapter it reaches.
+    pub(crate) fn add_lore(&mut self, saga: ObjectId) {
+        let kind = CounterKind::named("LORE");
+        let n = {
+            let o = self.obj_mut(saga);
+            let e = o.counters.entry(kind).or_insert(0);
+            *e += 1;
+            *e
+        };
+        self.scan_triggers(|_, src, ev| src == saga && *ev == TriggerEvent::Chapter(n as u8));
+    }
+
     pub(crate) fn on_enter(&mut self, entered: ObjectId) {
+        if self.face_of(entered).saga_chapters > 0 {
+            self.add_lore(entered);
+        }
         let ctrl = self.obj(entered).controller;
         let is_land = self.face_of(entered).type_line.has(CardType::Land);
         self.scan_triggers_ctx(
@@ -637,6 +652,16 @@ impl GameState {
 
     pub(crate) fn on_step(&mut self, step: Step) {
         let ap = self.turn.active;
+        if step == Step::Main1 {
+            // Precombat main phase: each saga you control gets a lore counter.
+            let sagas: Vec<ObjectId> = self
+                .battlefield_of(ap)
+                .filter(|&id| self.face_of(id).saga_chapters > 0)
+                .collect();
+            for s in sagas {
+                self.add_lore(s);
+            }
+        }
         self.scan_triggers(|st, src, ev| match ev {
             TriggerEvent::UpkeepYours => step == Step::Upkeep && st.obj(src).controller == ap,
             TriggerEvent::EndStepYours => step == Step::End && st.obj(src).controller == ap,
@@ -1027,9 +1052,16 @@ impl GameState {
                     self.deal_damage(r.source, DamageTarget::Object(o), n, false);
                 }
             }
+            Effect::Regenerate { what } => {
+                for o in self.objects_of(&what, r) {
+                    if self.obj(o).zone == Zone::Battlefield {
+                        self.obj_mut(o).regen_shields += 1;
+                    }
+                }
+            }
             Effect::Destroy { what } => {
                 for o in self.objects_of(&what, r) {
-                    if !self.has_kw(o, Keyword::Indestructible) {
+                    if !self.has_kw(o, Keyword::Indestructible) && !self.try_regenerate(o) {
                         let owner = self.obj(o).owner;
                         self.move_to(o, Zone::Graveyard(owner), false);
                     }

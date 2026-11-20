@@ -10,6 +10,35 @@ impl GameState {
     /// Perform one round of state-based actions. Returns true if anything happened.
     pub(crate) fn state_based_actions(&mut self) -> bool {
         let mut acted = false;
+        // 714.4: a saga with lore counters >= its final chapter and no chapter ability on the stack
+        // or waiting to be put there is sacrificed.
+        let sagas: Vec<ObjectId> = self
+            .zones
+            .battlefield
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let n = self.face_of(id).saga_chapters as i32;
+                n > 0
+                    && *self
+                        .obj(id)
+                        .counters
+                        .get(&CounterKind::named("LORE"))
+                        .unwrap_or(&0)
+                        >= n
+                    && !self.pending_triggers.iter().any(|t| t.source == id)
+                    && !self
+                        .zones
+                        .stack
+                        .iter()
+                        .any(|s| matches!(s, StackItem::Ability(a) if a.source == id))
+            })
+            .collect();
+        for s in sagas {
+            let owner = self.obj(s).owner;
+            self.move_to(s, Zone::Graveyard(owner), false);
+            acted = true;
+        }
         // 704.5a-c, 903.10a: player losses.
         let mut losers = vec![];
         for p in self.seats.clone() {
@@ -61,7 +90,7 @@ impl GameState {
             let o = self.obj(id);
             let f = self.face_of(id);
             let tl = &f.type_line;
-            if tl.has(CardType::Creature) {
+            if self.is_creature(id) {
                 let ch = self.chars(id);
                 if ch.toughness <= 0 {
                     to_graveyard.push((id, "toughness 0 or less"));
@@ -128,6 +157,10 @@ impl GameState {
         }
         for (id, why) in to_graveyard {
             if self.try_obj(id).is_none() {
+                continue;
+            }
+            if why == "lethal damage" && self.try_regenerate(id) {
+                acted = true;
                 continue;
             }
             let owner = self.obj(id).owner;

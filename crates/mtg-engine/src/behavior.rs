@@ -347,6 +347,9 @@ pub struct FaceDef {
     pub pump_per: Option<crate::script::Selector>,
     #[serde(default)]
     pub etb_plus_counters: i32,
+    /// Saga: number of chapters (0 = not a saga).
+    #[serde(default)]
+    pub saga_chapters: u8,
     /// Other counters the permanent enters with: (counter name, fixed amount, plus X paid).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub etb_counters: Vec<(String, i32, bool)>,
@@ -723,6 +726,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         pump_per: None,
         etb_plus_counters: 0,
         etb_counters: vec![],
+        saga_chapters: 0,
         must_attack: false,
         flashback: None,
         alt_costs: vec![],

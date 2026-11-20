@@ -727,3 +727,34 @@ fn flicker_returns_a_new_object_and_retriggers() {
     }
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn saga_chapters_and_sacrifice() {
+    let saga = fdef("Tale", "{1}{G}", "Enchantment — Saga", None, None, "K:Chapter:2:DBDraw,DBGain\nSVar:DBDraw:DB$ Draw | NumCards$ 1 | SpellDescription$ Draw a card.\nSVar:DBGain:DB$ GainLife | LifeAmount$ 3 | SpellDescription$ You gain 3 life.");
+    assert_eq!(saga.tier, Tier::A, "{:?}", saga.faces[0].lines);
+    let mut w = world(vec![saga], &["Forest", "Forest"], &[], &["Tale"]);
+    let st = &mut w.st;
+    let h = st.hand(0).len();
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Tale"))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(st.hand(0).len(), h, "cast (-1) and chapter I drew (+1)");
+    assert_eq!(on_battlefield(st, "Tale").len(), 1);
+    let life = st.player(0).life;
+    pass_until(st, Step::Main1, 2);
+    resolve(st);
+    assert_eq!(
+        st.player(0).life,
+        life + 3,
+        "chapter II on the next precombat main phase"
+    );
+    assert!(
+        on_battlefield(st, "Tale").is_empty(),
+        "the saga is sacrificed after its last chapter"
+    );
+    assert!(st.check_invariants().is_empty());
+}

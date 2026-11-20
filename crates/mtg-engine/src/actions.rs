@@ -667,7 +667,7 @@ impl GameState {
             }
         }
         if let Some(lim) = a.cost.per_turn_limit {
-            let h = crate::rng::fnv1a64(&a.text);
+            let h = crate::rng::fnv1a64(a.text.split(" — ").next().unwrap_or(""));
             let used = o
                 .ability_uses
                 .iter()
@@ -1143,7 +1143,10 @@ impl GameState {
                                 .or_insert(0) -= ab.cost.remove_plus_counters as i32;
                         }
                         if ab.cost.per_turn_limit.is_some() {
-                            let (h, turn) = (crate::rng::fnv1a64(&ab.text), self.turn.number);
+                            let (h, turn) = (
+                                crate::rng::fnv1a64(ab.text.split(" — ").next().unwrap_or("")),
+                                self.turn.number,
+                            );
                             let o = self.obj_mut(source);
                             o.ability_uses.retain(|u| u.1 == turn);
                             match o.ability_uses.iter_mut().find(|u| u.0 == h) {

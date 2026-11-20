@@ -1,7 +1,7 @@
 //! Legal-state invariants checked by tests and (optionally) after every action.
 use crate::behavior::Keyword;
 use crate::state::*;
-use mtg_cards::{CardType, Supertype};
+use mtg_cards::Supertype;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl GameState {
@@ -123,7 +123,7 @@ impl GameState {
             for &id in &self.zones.battlefield {
                 let f = self.face_of(id);
                 let o = self.obj(id);
-                if f.type_line.has(CardType::Creature) {
+                if self.is_creature(id) {
                     let c = self.chars(id);
                     if c.toughness <= 0 {
                         v.push(format!(
