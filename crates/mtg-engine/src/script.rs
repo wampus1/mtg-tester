@@ -571,6 +571,9 @@ pub enum Effect {
         take: u32,
         filter: Selector,
         rest_to_graveyard: bool,
+        /// The taken cards go onto the battlefield instead of into the hand.
+        #[serde(default)]
+        to_battlefield: bool,
     },
     /// Return N permanents you control matching the selector to their owner's hand (you choose).
     ReturnChosen {

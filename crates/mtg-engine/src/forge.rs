@@ -151,6 +151,8 @@ struct Tx<'a> {
     remembered: bool,
     /// Inside a "for each player" loop: "Remembered" players are the loop player.
     iter_player: bool,
+    /// Translating a trigger about the card itself ("the triggered card" is the card).
+    self_trigger: bool,
 }
 
 fn known_or_fail(p: &BTreeMap<String, String>, allowed: &[&str]) -> Option<()> {
@@ -1208,6 +1210,7 @@ impl<'a> Tx<'a> {
                     approx: false,
                     remembered: remember.is_some(),
                     iter_player: false,
+                    self_trigger: false,
                 };
                 let effects = t2.effects(&body, depth + 1)?;
                 if !t2.targets.is_empty() {
@@ -1380,6 +1383,28 @@ impl<'a> Tx<'a> {
                     fail("TargetOnly without targets");
                     return None;
                 }
+            }
+            "RemoveCounter" => {
+                allow!("CounterType", "CounterNum");
+                let n: i32 = match p.get("CounterNum").map(|s| s.parse::<i32>()) {
+                    None => 1,
+                    Some(Ok(n)) => n,
+                    Some(Err(_)) => {
+                        fail("RemoveCounter variable or all");
+                        return None;
+                    }
+                };
+                let ct = p.get("CounterType")?;
+                if ct == "Any" || ct == "All" {
+                    fail("RemoveCounter of any kind");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                out.push(Effect::AddNamedCounters {
+                    what: self.obj(&p, tgt)?,
+                    counter: ct.to_lowercase(),
+                    n: Amount::N(-n),
+                });
             }
             "Proliferate" => {
                 allow!();
@@ -2192,13 +2217,12 @@ impl<'a> Tx<'a> {
                     }
                     return Some(out);
                 }
-                if p.get("DestinationZone")
+                let dig_dest = p
+                    .get("DestinationZone")
                     .map(|s| s.as_str())
-                    .unwrap_or("Hand")
-                    != "Hand"
-                    || p.contains_key("NoMove")
-                {
-                    fail("Dig destination");
+                    .unwrap_or("Hand");
+                if !matches!(dig_dest, "Hand" | "Battlefield") || p.contains_key("NoMove") {
+                    fail(format!("Dig destination {dig_dest}"));
                     return None;
                 }
                 let rest_gy = match (
@@ -2226,6 +2250,7 @@ impl<'a> Tx<'a> {
                     take,
                     filter,
                     rest_to_graveyard: rest_gy,
+                    to_battlefield: dig_dest == "Battlefield",
                 });
             }
             "Charm" => {
@@ -3059,6 +3084,7 @@ fn keyword_line(
                     approx: false,
                     remembered: false,
                     iter_player: false,
+                    self_trigger: false,
                 };
                 let effects = tx.effects(body, 0)?;
                 if !tx.notes.is_empty() || tx.approx {
@@ -4255,6 +4281,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             approx: false,
             remembered: false,
             iter_player: false,
+            self_trigger: false,
         };
         let status: Option<LineStatus> = match k.as_str() {
             "K" => keyword_line(v, &mut fd, &ff.svars),
@@ -4340,6 +4367,10 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     _ => events.push(trigger_event(&p)?),
                 }
                 let ev = events.remove(0);
+                tx.self_trigger = matches!(
+                    p.get("ValidCard").map(|s| s.as_str()),
+                    Some("Card.Self") | Some("Creature.Self") | Some("Card.Self+Creature")
+                );
                 let exec_body = ff.svars.get(p.get("Execute")?)?;
                 let ep = params(exec_body);
                 let mut trig_modes: Vec<(Vec<TargetSpec>, Vec<Effect>)> = vec![];
@@ -4360,6 +4391,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             approx: false,
                             remembered: false,
                             iter_player: false,
+                            self_trigger: false,
                         };
                         let e = t2.effects(ff.svars.get(c.trim())?, 0)?;
                         tx.notes.extend(t2.notes);
@@ -4492,6 +4524,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 approx: false,
                                 remembered: false,
                                 iter_player: false,
+                                self_trigger: false,
                             };
                             let e = t2.effects(ff.svars.get(c)?, 0)?;
                             single.push((t2.targets, e));
@@ -4626,6 +4659,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             approx: false,
                             remembered: false,
                             iter_player: false,
+                            self_trigger: false,
                         };
                         let body = ff.svars.get(c)?;
                         let e = t2.effects(body, 0)?;

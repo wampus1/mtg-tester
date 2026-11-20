@@ -471,6 +471,8 @@ pub enum Awaiting {
         player: PlayerId,
         cards: Vec<ObjectId>,
         rest_to_graveyard: bool,
+        #[serde(default)]
+        to_battlefield: bool,
     },
     ReturnToHand {
         player: PlayerId,

@@ -2167,7 +2167,8 @@ impl GameState {
             Effect::AddCounters { what, kind, n } => {
                 let n = self.amount(&n, r);
                 for o in self.objects_of(&what, r) {
-                    *self.obj_mut(o).counters.entry(kind).or_insert(0) += n;
+                    let e = self.obj_mut(o).counters.entry(kind).or_insert(0);
+                    *e = (*e + n).max(0);
                 }
             }
             Effect::Pump {
@@ -2313,6 +2314,7 @@ impl GameState {
                 take,
                 filter,
                 rest_to_graveyard,
+                to_battlefield,
             } => {
                 let p = r.controller;
                 let cards: Vec<ObjectId> =
@@ -2333,6 +2335,7 @@ impl GameState {
                         player: p,
                         cards,
                         rest_to_graveyard,
+                        to_battlefield,
                     },
                 );
             }
@@ -2496,9 +2499,14 @@ impl GameState {
                 player,
                 cards,
                 rest_to_graveyard,
+                to_battlefield,
             }) => {
                 for c in &cards {
-                    if picked.contains(c) {
+                    if picked.contains(c) && to_battlefield {
+                        let n = self.move_to(*c, Zone::Battlefield, false);
+                        self.enter_battlefield(n, player);
+                        self.on_enter(n);
+                    } else if picked.contains(c) {
                         self.move_to(*c, Zone::Hand(player), false);
                     } else if rest_to_graveyard {
                         self.move_to(*c, Zone::Graveyard(player), false);
