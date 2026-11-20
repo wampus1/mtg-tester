@@ -13,8 +13,9 @@ struct Cli {
     /// Machine-readable JSON output
     #[arg(long, global = true)]
     json: bool,
+    /// Without a command, `mtg` sets itself up if needed and opens the web interface.
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -50,8 +51,12 @@ enum Cmd {
     Serve {
         #[arg(long, default_value = "127.0.0.1:8080")]
         addr: String,
-        #[arg(long, default_value = "runs")]
-        runs: PathBuf,
+        /// Folder with run results (default: runs, or runs next to the program in a release)
+        #[arg(long)]
+        runs: Option<PathBuf>,
+        /// Open the browser
+        #[arg(long)]
+        open: bool,
     },
     /// Run the pilot benchmark positions (with and without the tag brain)
     Bench,
@@ -319,9 +324,49 @@ pub fn import(
     )
 }
 
+/// True when started without a command (double-click / plain `mtg`).
+pub fn started_plain() -> bool {
+    std::env::args().len() <= 1
+}
+
+/// First-time setup if needed, then the web interface on a free local port, opened in the browser.
+fn start(snapshot: &Option<PathBuf>) -> Result<()> {
+    eprintln!(
+        "mtg-tester {} — Commander deck playtesting",
+        env!("CARGO_PKG_VERSION")
+    );
+    let snap = snapshot
+        .clone()
+        .unwrap_or_else(mtg_cards::default_snapshot_path);
+    if !snap.exists() {
+        eprintln!(
+            "First start: downloading the card database from Scryfall (about 25 MB, once)..."
+        );
+        std::fs::create_dir_all(mtg_cards::data_dir())?;
+        cards_update(false, snapshot).context(
+            "could not download the card data. Check your internet connection and start again",
+        )?;
+    }
+    if mtg_sim::scripts::default_forge().is_none() {
+        eprintln!(
+            "Note: Forge card scripts were not found in {}; fewer cards are fully simulated.",
+            mtg_cards::data_dir().display()
+        );
+    }
+    let port = (8080..8100)
+        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+        .ok_or_else(|| anyhow::anyhow!("no free port between 8080 and 8099"))?;
+    let runs = mtg_cards::runs_dir();
+    std::fs::create_dir_all(&runs)?;
+    crate::serve::serve_opts(snapshot, &format!("127.0.0.1:{port}"), &runs, true)
+}
+
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
-    match &cli.cmd {
+    let Some(cmd) = &cli.cmd else {
+        return start(&cli.snapshot);
+    };
+    match cmd {
         Cmd::Cards { cmd } => match cmd {
             CardsCmd::Update { offline } => cards_update(*offline, &cli.snapshot),
             CardsCmd::Info => {
@@ -630,7 +675,12 @@ pub fn run() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Serve { addr, runs } => crate::serve::serve(&cli.snapshot, addr, runs),
+        Cmd::Serve { addr, runs, open } => crate::serve::serve_opts(
+            &cli.snapshot,
+            addr,
+            &runs.clone().unwrap_or_else(mtg_cards::runs_dir),
+            *open,
+        ),
         Cmd::Bench => {
             for brain in [false, true] {
                 let r = mtg_sim::bench::run(brain);
@@ -714,7 +764,7 @@ pub fn run() -> Result<()> {
             let r = mtg_sim::optimize::optimize(&db, &m, &c)?;
             let dir = out
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(format!("runs/optimize-s{seed}")));
+                .unwrap_or_else(|| mtg_cards::runs_dir().join(format!("optimize-s{seed}")));
             std::fs::create_dir_all(&dir)?;
             std::fs::write(dir.join("optimize.json"), serde_json::to_string_pretty(&r)?)?;
             std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m)?)?;
@@ -746,7 +796,7 @@ pub fn run() -> Result<()> {
             let (r, gs) = mtg_sim::pod::run_pod(&db, &ds, *games, *seed, *turns)?;
             let dir = out
                 .clone()
-                .unwrap_or_else(|| PathBuf::from(format!("runs/pod-s{seed}")));
+                .unwrap_or_else(|| mtg_cards::runs_dir().join(format!("pod-s{seed}")));
             std::fs::create_dir_all(&dir)?;
             std::fs::write(dir.join("pod.json"), serde_json::to_string_pretty(&r)?)?;
             std::fs::write(dir.join("games.json"), serde_json::to_string(&gs)?)?;

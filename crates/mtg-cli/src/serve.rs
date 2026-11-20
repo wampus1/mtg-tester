@@ -351,9 +351,29 @@ fn import_result(db: &mtg_cards::CardDb, text: &str) -> String {
         }
         Err(e) => format!("cannot load deck: {e}"),
     };
-    let saved = std::path::Path::new("runs").join("imported");
+    let saved = mtg_cards::runs_dir().join("imported");
     let _ = std::fs::create_dir_all(&saved);
-    let file = saved.join(format!("{}.txt", deck.id));
+    // File name from the deck (or commander) name, so runs are easy to recognize.
+    let base = if deck.name.trim().is_empty() {
+        deck.id.clone()
+    } else {
+        deck.name.clone()
+    };
+    let slug: String = base
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug = if slug.is_empty() {
+        deck.id.clone()
+    } else {
+        slug.chars().take(40).collect()
+    };
+    let file = saved.join(format!("{slug}.txt"));
     let _ = std::fs::write(&file, deck.to_text());
     page(
         "Import deck",
@@ -374,10 +394,33 @@ fn import_result(db: &mtg_cards::CardDb, text: &str) -> String {
     )
 }
 
-pub fn serve(snapshot: &Option<PathBuf>, addr: &str, runs: &Path) -> Result<()> {
+/// Open a URL in the default browser (best effort).
+pub fn open_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    if r.is_err() {
+        eprintln!("Open {url} in your browser.");
+    }
+}
+
+pub fn serve_opts(snapshot: &Option<PathBuf>, addr: &str, runs: &Path, open: bool) -> Result<()> {
     let db = load_db(snapshot)?;
     let server = Server::http(addr).map_err(|e| anyhow::anyhow!("cannot listen on {addr}: {e}"))?;
-    eprintln!("serving on http://{addr} (runs from {})", runs.display());
+    let url = format!("http://{addr}");
+    eprintln!(
+        "mtg-tester is running at {url}  (runs are saved in {})",
+        runs.display()
+    );
+    eprintln!("Keep this window open while you use it; close it (or press Ctrl+C) to stop.");
+    if open {
+        open_browser(&url);
+    }
     for mut req in server.incoming_requests() {
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or("/").to_string();

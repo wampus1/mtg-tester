@@ -121,7 +121,7 @@ pub fn compare(
     let dir = a
         .out
         .clone()
-        .unwrap_or_else(|| PathBuf::from(format!("runs/compare-s{}", a.seed)));
+        .unwrap_or_else(|| mtg_cards::runs_dir().join(format!("compare-s{}", a.seed)));
     std::fs::create_dir_all(&dir)?;
     std::fs::write(
         dir.join("comparison.json"),
@@ -160,7 +160,7 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
                             p.file_name().unwrap().to_string_lossy()
                         ))
                     })
-                    .unwrap_or_else(|| PathBuf::from("runs/rerun"))
+                    .unwrap_or_else(|| mtg_cards::runs_dir().join("rerun"))
             });
             (m, dir)
         }
@@ -192,7 +192,7 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
                 m,
                 a.out
                     .clone()
-                    .unwrap_or_else(|| PathBuf::from(format!("runs/{stem}-s{}", a.seed))),
+                    .unwrap_or_else(|| mtg_cards::runs_dir().join(format!("{stem}-s{}", a.seed))),
             )
         }
     };
@@ -339,10 +339,9 @@ pub fn resilience(
         "stub",
     )?;
     let r = mtg_sim::compare::resilience(&db, &m, &a.preset)?;
-    let dir = a
-        .out
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(format!("runs/resilience-{}-s{}", a.preset, a.seed)));
+    let dir = a.out.clone().unwrap_or_else(|| {
+        mtg_cards::runs_dir().join(format!("resilience-{}-s{}", a.preset, a.seed))
+    });
     std::fs::create_dir_all(&dir)?;
     std::fs::write(
         dir.join("resilience.json"),

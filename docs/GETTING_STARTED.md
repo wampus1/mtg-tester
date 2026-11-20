@@ -1,4 +1,18 @@
-# Getting started (from the GitHub page)
+# Getting started
+
+## The easy way: ready-to-run download (no setup)
+
+1. On the GitHub page, click **Releases** (right side) → **Latest build**.
+2. Download the zip for your system: `mtg-tester-windows.zip`, `mtg-tester-mac-apple-silicon.zip`
+   (M1/M2/M3/M4 Macs), `mtg-tester-mac-intel.zip` or `mtg-tester-linux.zip`.
+3. Unzip it.
+4. Windows: double-click `mtg.exe` (or open Command Prompt in the folder and type `mtg`).
+   Mac/Linux: open a terminal in the folder and type `./mtg`.
+
+The first start downloads the card database (about 25 MB). Then your browser opens the program.
+`START-HERE.txt` in the zip explains the one-time security prompts on Windows and Mac.
+
+## Building from source
 
 You need two free tools installed once: **Git** and **Rust**. Everything else is downloaded by
 the program.
@@ -62,9 +76,9 @@ On Windows PowerShell, use this for the last line:
 
 ## 6. Start the program
 
-    ./target/release/mtg serve
+    ./target/release/mtg
 
-Open http://127.0.0.1:8080 in your browser. From there:
+It opens http://127.0.0.1:8080 in your browser (if not, open that address yourself). From there:
 
 - **Import deck**: paste a decklist (or a Moxfield/Archidekt link) and press *Import deck*. You
   see how every line was matched, whether the deck is legal, and how many of its cards are fully

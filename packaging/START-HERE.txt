@@ -1,0 +1,36 @@
+mtg-tester — Commander deck playtesting simulator
+==================================================
+
+HOW TO START
+------------
+Windows:  double-click  mtg.exe
+          (or open Command Prompt in this folder and type:  mtg)
+Mac:      open Terminal in this folder and type:  ./mtg
+Linux:    open a terminal in this folder and type:  ./mtg
+
+The first start downloads the card database from Scryfall (about 25 MB, needs internet; takes
+a minute). After that your browser opens the program at http://127.0.0.1:8080.
+Keep the black window open while you use it. Close it to stop the program.
+
+In the browser:
+  1. "Import deck": paste a decklist (or a Moxfield / Archidekt link) and press "Import deck".
+  2. Press "Run" to simulate games. Pick an opponent level to test against interaction.
+  3. "Runs": all finished runs, with reports and turn-by-turn replays of example games.
+
+FIRST-TIME WARNINGS (the program is not signed by a company, so your system asks once)
+----------------------------------------------------------------------------------------
+Windows: "Windows protected your PC" -> click "More info" -> "Run anyway".
+Mac:     "cannot be opened because the developer cannot be verified" -> in Terminal, in this
+         folder, run:   xattr -dr com.apple.quarantine .
+         then start again with ./mtg
+
+WHERE THINGS ARE
+----------------
+data/   card database, Forge card scripts index, learned play knowledge
+runs/   your simulation results (created on first use)
+
+Updating the card database later:   mtg cards update      (Mac/Linux: ./mtg cards update)
+All commands:                       mtg --help
+
+License: GPL-3.0 (see LICENSE and NOTICE). Card scripts from the Forge project (GPL-3.0).
+Card data from Scryfall.
