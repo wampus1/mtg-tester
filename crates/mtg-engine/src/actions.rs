@@ -791,6 +791,7 @@ impl GameState {
                                 let s = self.obj_mut(ab.source);
                                 s.attached_to = Some(*t);
                                 s.timestamp = ts;
+                                self.bf_version += 1;
                                 self.emit(EventKind::Attach { attachment: ab.source, to: *t });
                             }
                         }
@@ -802,6 +803,8 @@ impl GameState {
 
     /// Set up a permanent that just entered the battlefield.
     pub(crate) fn enter_battlefield(&mut self, id: ObjectId, controller: PlayerId) {
+        // The face may have been set after the zone change: invalidate the static-source cache.
+        self.bf_version += 1;
         let f = self.face_of(id).clone();
         let turn = self.turn.number;
         let o = self.obj_mut(id);

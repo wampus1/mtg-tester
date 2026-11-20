@@ -53,3 +53,21 @@ fn goldfish_is_reproducible_and_sane() {
     assert!(r.color_screw.value < 0.1, "{:?}", r.color_screw);
     assert!(r.kill_by_turn[19].value > 0.5, "most games should kill passive opponents within 20 turns");
 }
+
+#[test]
+fn scripted_disruption_is_deterministic_and_consistent() {
+    std::env::set_var("MTG_CHECK_INVARIANTS", "1");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/cards-mini.json.gz");
+    let db = CardDb::from_snapshot(scryfall::load_snapshot(&p).unwrap());
+    let mut m = manifest(&db, 60);
+    m.scenario.disruption = Some(mtg_sim::opponents::preset("high").unwrap().0);
+    let a = run(&db, &m, &[], None).unwrap();
+    let b = run(&db, &m, &[], None).unwrap();
+    assert!(a.results.crashed.is_empty(), "crashes (invariant violations panic): {:?}", a.results.crashed);
+    let ha: Vec<&String> = a.games.iter().map(|g| &g.final_hash).collect();
+    let hb: Vec<&String> = b.games.iter().map(|g| &g.final_hash).collect();
+    assert_eq!(ha, hb);
+    assert!(a.games.iter().any(|g| g.commander_removed > 0), "commander should be removed in some games");
+    assert!(a.games.iter().any(|g| g.disruption.iter().any(|(_, d)| d.starts_with("countered"))), "some spells should be countered");
+    assert!(a.games.iter().any(|g| g.outcome == "loss"), "the clock should win some games");
+}

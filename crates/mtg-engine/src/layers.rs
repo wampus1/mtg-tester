@@ -26,6 +26,20 @@ impl GameState {
         f.subtypes.iter().all(|s| tf.type_line.has_sub(s) || (changeling && tf.type_line.has(CardType::Creature)))
     }
 
+    /// Permanents with static abilities, sorted by timestamp.
+    pub fn static_sources(&self) -> Vec<ObjectId> {
+        if let Some((v, list)) = self.static_cache.borrow().as_ref() {
+            if *v == self.bf_version {
+                return list.clone();
+            }
+        }
+        let mut srcs: Vec<(u64, ObjectId)> = self.zones.battlefield.iter().filter(|&&s| !self.face_of(s).statics.is_empty()).map(|&s| (self.obj(s).timestamp, s)).collect();
+        srcs.sort();
+        let list: Vec<ObjectId> = srcs.into_iter().map(|x| x.1).collect();
+        *self.static_cache.borrow_mut() = Some((self.bf_version, list.clone()));
+        list
+    }
+
     /// Effective characteristics of an object.
     pub fn chars(&self, id: ObjectId) -> Chars {
         let o = self.obj(id);
@@ -53,11 +67,10 @@ impl GameState {
             c.power += n;
             c.toughness += n;
         }
-        // Gather static effects from permanents, ordered by source timestamp.
-        let mut srcs: Vec<(u64, ObjectId)> = self.zones.battlefield.iter().map(|&s| (self.obj(s).timestamp, s)).collect();
-        srcs.sort();
+        // Static effects from permanents, ordered by source timestamp (cached per battlefield version).
+        let srcs = self.static_sources();
         let mut pt_mods: Vec<(i32, i32)> = vec![];
-        for (_, s) in srcs {
+        for s in srcs {
             for st in &self.face_of(s).statics {
                 match st {
                     StaticDef::Attached { power, toughness, keywords } => {

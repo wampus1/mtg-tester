@@ -364,11 +364,18 @@ pub struct Caps {
     pub sba_iterations: u32,
     pub stack_depth: u32,
     pub solver_nodes: u64,
+    /// Maximum permanents on the battlefield (token explosions); the game ends as a reported draw.
+    #[serde(default = "default_bf_cap")]
+    pub battlefield_objects: u32,
+}
+
+fn default_bf_cap() -> u32 {
+    1000
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { actions_per_turn: 3000, total_actions: 200_000, sba_iterations: 1000, stack_depth: 500, solver_nodes: 200_000 }
+        Caps { actions_per_turn: 3000, total_actions: 200_000, sba_iterations: 1000, stack_depth: 500, solver_nodes: 200_000, battlefield_objects: 1000 }
     }
 }
 
@@ -463,6 +470,12 @@ pub struct GameState {
     pub eot_pumps: Vec<EotPump>,
     /// Token definitions by token key (appended to `defs` at game start).
     pub token_defs: BTreeMap<String, DefIdx>,
+    /// Incremented whenever battlefield membership or attachment order changes.
+    #[serde(default)]
+    pub bf_version: u64,
+    /// Cache: (bf_version, permanents with static abilities sorted by timestamp).
+    #[serde(skip)]
+    pub static_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,
 }
 
 impl std::fmt::Debug for GameState {

@@ -189,3 +189,95 @@ impl Comparison {
         s
     }
 }
+
+/// Resilience: the same deck and seeds in goldfish vs. against a scripted disruption model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Resilience {
+    pub deck: String,
+    pub preset: crate::opponents::DisruptionModel,
+    pub provenance: String,
+    pub games: usize,
+    pub comparison: Comparison,
+    pub loss_rate: crate::stats::MetricResult,
+    pub kill_rate_goldfish: crate::stats::MetricResult,
+    pub kill_rate_disrupted: crate::stats::MetricResult,
+    pub commander_removed_rate: crate::stats::MetricResult,
+    pub mean_recovery_turns: Option<f64>,
+    /// Kill-by-limit rate in disrupted games where the commander was removed vs. not (confounded).
+    pub kill_rate_commander_removed: Option<crate::stats::MetricResult>,
+    pub kill_rate_commander_kept: Option<crate::stats::MetricResult>,
+    pub top_targets: Vec<(String, usize)>,
+}
+
+pub fn resilience(db: &CardDb, base: &Manifest, preset_name: &str) -> anyhow::Result<Resilience> {
+    let (model, provenance) = crate::opponents::preset(preset_name)?;
+    let mut disrupted = base.clone();
+    disrupted.scenario.disruption = Some(model.clone());
+    disrupted.scenario_kind = "pod-scripted".into();
+    let (c, ga, gb) = compare(db, base, &disrupted, true, base.games, base.games, None)?;
+    let n = gb.len();
+    let k = |g: &[GameSummary]| g.iter().filter(|x| x.kill_turn.is_some()).count();
+    let removed: Vec<&GameSummary> = gb.iter().filter(|g| g.commander_removed > 0).collect();
+    let kept: Vec<&GameSummary> = gb.iter().filter(|g| g.commander_removed == 0).collect();
+    let rec: Vec<f64> = gb.iter().flat_map(|g| g.commander_recovery.iter().map(|x| *x as f64)).collect();
+    let mut targets: std::collections::BTreeMap<String, usize> = Default::default();
+    for g in &gb {
+        for (_, d) in &g.disruption {
+            if let Some(name) = d.strip_prefix("destroyed ").or(d.strip_prefix("exiled ")).or(d.strip_prefix("countered ")) {
+                *targets.entry(name.trim_end_matches(" (commander)").to_string()).or_default() += 1;
+            }
+        }
+    }
+    let mut top: Vec<(String, usize)> = targets.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    top.truncate(8);
+    let def = "share of games where all opponents were eliminated within the turn limit";
+    Ok(Resilience {
+        deck: base.deck.name.clone(),
+        preset: model,
+        provenance,
+        games: n,
+        comparison: c,
+        loss_rate: crate::stats::proportion("loss_rate", gb.iter().filter(|g| g.outcome == "loss").count(), n, "share of games the deck under test lost (opponent clock)"),
+        kill_rate_goldfish: crate::stats::proportion("kill_rate_goldfish", k(&ga), ga.len(), def),
+        kill_rate_disrupted: crate::stats::proportion("kill_rate_disrupted", k(&gb), n, def),
+        commander_removed_rate: crate::stats::proportion("commander_removed", removed.len(), n, "share of games where the commander was removed at least once"),
+        mean_recovery_turns: if rec.is_empty() { None } else { Some(rec.iter().sum::<f64>() / rec.len() as f64) },
+        kill_rate_commander_removed: (removed.len() >= 20).then(|| crate::stats::proportion("kill_rate_commander_removed", removed.iter().filter(|g| g.kill_turn.is_some()).count(), removed.len(), def)),
+        kill_rate_commander_kept: (kept.len() >= 20).then(|| crate::stats::proportion("kill_rate_commander_kept", kept.iter().filter(|g| g.kill_turn.is_some()).count(), kept.len(), def)),
+        top_targets: top,
+    })
+}
+
+impl Resilience {
+    pub fn to_markdown(&self) -> String {
+        let p = |m: &crate::stats::MetricResult| format!("{:.0}% ({:.0}–{:.0}%)", 100.0 * m.value, 100.0 * m.ci_low, 100.0 * m.ci_high);
+        let k = &self.comparison.metrics[0];
+        let mut s = format!("# Resilience: {} against the '{}' opponent preset\n\n", self.deck, self.preset.preset);
+        s.push_str(&format!(
+            "{} paired games (same seeds with and without disruption).\n\n- Kill within the turn limit: {} in goldfish vs {} with disruption.\n- Kill turn changes by {:+.2} turns (95% CI {:+.2} to {:+.2}; no kill counts as turn limit + 1).\n- The deck lost to the opponents' clock in {} of games.\n- Commander removed at least once in {} of games; mean {} turns from removal to recast.\n",
+            self.games,
+            p(&self.kill_rate_goldfish),
+            p(&self.kill_rate_disrupted),
+            k.diff,
+            k.ci_low,
+            k.ci_high,
+            p(&self.loss_rate),
+            p(&self.commander_removed_rate),
+            self.mean_recovery_turns.map(|x| format!("{x:.1}")).unwrap_or("n/a".into())
+        ));
+        if let (Some(a), Some(b)) = (&self.kill_rate_commander_removed, &self.kill_rate_commander_kept) {
+            s.push_str(&format!("- Commander dependence (naive, confounded): kill rate {} when the commander was removed vs {} when it was not.\n", p(a), p(b)));
+        }
+        if !self.top_targets.is_empty() {
+            s.push_str(&format!("- Most frequently removed or countered: {}.\n", self.top_targets.iter().map(|(n, c)| format!("{n} ({c})")).collect::<Vec<_>>().join(", ")));
+        }
+        let m = &self.preset;
+        s.push_str(&format!(
+            "\nPreset values: {} removal from turn {} (chance {:.0}% per end step, {}{}), {} sweeper(s) from turn {} when you have {}+ creatures ({:.0}%), {} counterspell(s) for spells of mana value {}+ ({:.0}%), clock {} damage per turn from turn {}. Bracket {}.\n\nProvenance: {}\n",
+            m.removal, m.removal_from_turn, 100.0 * m.removal_chance, if m.exile { "exile" } else { "destroy" }, if m.commander_first { ", commander first" } else { "" }, m.sweepers, m.sweeper_from_turn, m.sweeper_min_creatures, 100.0 * m.sweeper_chance, m.counters, m.counter_min_mv, 100.0 * m.counter_chance, m.clock_per_turn, m.clock_from_turn, m.bracket, self.provenance
+        ));
+        s.push_str("\nLimits: the opponents are a disruption model, not real decks. They do not block, have no board, and target by a fixed threat score. Use this to see how much the deck depends on its commander and key pieces, not to predict win rates at a real table.\n");
+        s
+    }
+}

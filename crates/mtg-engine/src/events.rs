@@ -41,6 +41,8 @@ pub enum EventKind {
     Warning { message: String },
     TriggerQueued { source: ObjectId, name: String, text: String },
     PilotReason { player: PlayerId, reason: String },
+    /// An action by a scripted opponent model (not a card).
+    External { actor: PlayerId, action: String, target: String },
     TokenCreated { token: ObjectId, name: String, player: PlayerId },
     EffectApplied { source_name: String, effect: String },
 }

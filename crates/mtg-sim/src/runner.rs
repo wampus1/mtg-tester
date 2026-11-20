@@ -36,7 +36,12 @@ pub fn play(config: GameConfig, defs: Arc<Vec<mtg_engine::CardDef>>, setups: Vec
         let actions = st.legal_actions();
         assert!(!actions.is_empty(), "no legal actions for {:?}", st.pending);
         let view = st.view_for(p);
-        let choice = pilots[p as usize].choose(&PilotContext { view: &view, defs: &defs, actions: &actions });
+        // Use the game's definitions: token definitions are appended at game start.
+        let gdefs = st.defs.clone();
+        let choice = pilots[p as usize].choose(&PilotContext { view: &view, defs: &gdefs, actions: &actions });
+        if let Some(r) = choice.reason.clone() {
+            st.annotate(p, r);
+        }
         let a = actions[choice.index].clone();
         st.apply_unchecked(p, a.clone());
         if opts.check_invariants {

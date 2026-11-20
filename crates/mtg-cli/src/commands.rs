@@ -28,6 +28,13 @@ enum Cmd {
     Import(ImportArgs),
     /// Validate a deck for Commander legality
     Validate(ImportArgs),
+    /// Generate a reference deck for a commander (popular cards by role template)
+    Generate {
+        #[arg(long)]
+        commander: String,
+        #[arg(long, short)]
+        out: PathBuf,
+    },
     /// Card script commands
     Scripts {
         #[command(subcommand)]
@@ -44,6 +51,20 @@ enum Cmd {
     },
     /// Run a goldfish experiment
     Run(RunArgs),
+    /// Full AI pod: your deck against up to three real opponent decks, all piloted
+    Pod {
+        decks: Vec<String>,
+        #[arg(long, default_value_t = 500)]
+        games: usize,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long, default_value_t = 60)]
+        turns: u32,
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
+    /// Resilience: the deck with and without scripted opponent disruption (paired)
+    Resilience(ResilienceArgs),
     /// Paired A/B comparison of two decks (same seeds, aligned libraries)
     Compare(CompareArgs),
     /// Print the report of a finished run
@@ -100,10 +121,30 @@ pub struct RunArgs {
     /// Plan Profile file (default: generate)
     #[arg(long)]
     pub plan: Option<PathBuf>,
+    /// Scripted opponent preset (casual, mid, high, cedh); omit for a pure goldfish
+    #[arg(long)]
+    pub preset: Option<String>,
     /// Unsupported-card policy: stub (default) or strict
     #[arg(long, default_value = "stub")]
     pub policy: String,
     /// Output directory (default: runs/<deck>-<seed>)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct ResilienceArgs {
+    pub input: String,
+    #[arg(long, default_value = "mid")]
+    pub preset: String,
+    #[arg(long, default_value_t = 1000)]
+    pub games: usize,
+    #[arg(long, default_value_t = 1)]
+    pub seed: u64,
+    #[arg(long, default_value_t = 3)]
+    pub opponents: usize,
+    #[arg(long, default_value_t = 20)]
+    pub turns: u32,
     #[arg(long, short)]
     pub out: Option<PathBuf>,
 }
@@ -297,7 +338,40 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Cmd::Run(a) => crate::run::run(&cli.snapshot, a, cli.json),
+        Cmd::Generate { commander, out } => {
+            let db = load_db(&cli.snapshot)?;
+            let d = mtg_sim::decks::reference_deck(&db, commander)?;
+            std::fs::write(out, d.to_text())?;
+            let v = mtg_cards::validate::validate(&db, &d);
+            println!("wrote {} ({} cards) to {}; validation: {}", d.name, d.total_count(), out.display(), if v.legal { "legal".to_string() } else { v.issues.iter().map(|i| i.message.clone()).collect::<Vec<_>>().join("; ") });
+            Ok(())
+        }
         Cmd::Compare(a) => crate::run::compare(&cli.snapshot, a, cli.json),
+        Cmd::Resilience(a) => crate::run::resilience(&cli.snapshot, a, cli.json),
+        Cmd::Pod { decks, games, seed, turns, out } => {
+            if decks.len() < 2 || decks.len() > 6 {
+                anyhow::bail!("give 2 to 6 deck files (your deck first)");
+            }
+            let db = load_db(&cli.snapshot)?;
+            let mut ds = vec![];
+            for d in decks {
+                let m = crate::run::build_manifest(&db, d, &[], 1, *seed, 1, 20, None, "stub")?;
+                ds.push((m.deck, m.plan));
+            }
+            let (r, gs) = mtg_sim::pod::run_pod(&db, &ds, *games, *seed, *turns)?;
+            let dir = out.clone().unwrap_or_else(|| PathBuf::from(format!("runs/pod-s{seed}")));
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join("pod.json"), serde_json::to_string_pretty(&r)?)?;
+            std::fs::write(dir.join("games.json"), serde_json::to_string(&gs)?)?;
+            let md = r.to_markdown();
+            std::fs::write(dir.join("pod.md"), &md)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                print!("{md}");
+            }
+            Ok(())
+        }
         Cmd::Scripts { cmd: ScriptsCmd::ImportForge { res_dir, commit, out } } => {
             let idx = mtg_sim::scripts::ForgeIndex::from_dir(res_dir, commit)?;
             let path = out.clone().unwrap_or_else(|| mtg_cards::data_dir().join("forge-index.json.gz"));

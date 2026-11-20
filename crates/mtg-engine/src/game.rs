@@ -37,6 +37,8 @@ impl GameState {
             pending_triggers: vec![],
             eot_pumps: vec![],
             token_defs: BTreeMap::new(),
+            bf_version: 0,
+            static_cache: Default::default(),
             config,
         };
         st.register_tokens();
@@ -106,6 +108,9 @@ impl GameState {
         let id = ObjectId(self.next_id);
         self.next_id += 1;
         let ts = self.new_timestamp();
+        if zone == Zone::Battlefield {
+            self.bf_version += 1;
+        }
         let is_token = self.defs[def as usize].is_token;
         self.objects.insert(
             id,
@@ -149,6 +154,56 @@ impl GameState {
         self.event_seq += 1;
         if self.config.record_events || matches!(kind, EventKind::GameOver { .. } | EventKind::CapHit { .. } | EventKind::PlayerLost { .. }) {
             self.events.push(Event { seq: self.event_seq, turn: self.turn.number, step: self.turn.step, kind });
+        }
+    }
+
+    // ---------- scripted opponent actions ----------
+
+    /// Remove a permanent on behalf of a scripted opponent model (destroy or exile). Indestructible
+    /// permanents survive destroy. Returns true if it left the battlefield.
+    pub fn external_remove(&mut self, actor: PlayerId, id: ObjectId, exile: bool) -> bool {
+        let Some(o) = self.try_obj(id) else { return false };
+        if o.zone != Zone::Battlefield {
+            return false;
+        }
+        if !exile && self.has_kw(id, crate::behavior::Keyword::Indestructible) {
+            return false;
+        }
+        let owner = o.owner;
+        let name = self.name(id);
+        self.emit(EventKind::External { actor, action: if exile { "exile".into() } else { "destroy".into() }, target: name });
+        self.move_to(id, if exile { Zone::Exile } else { Zone::Graveyard(owner) }, false);
+        true
+    }
+
+    /// Counter a spell on the stack on behalf of a scripted opponent model.
+    pub fn external_counter(&mut self, actor: PlayerId, spell: ObjectId) -> bool {
+        let Some(o) = self.try_obj(spell) else { return false };
+        if o.zone != Zone::Stack {
+            return false;
+        }
+        let owner = o.owner;
+        let name = self.name(spell);
+        self.emit(EventKind::External { actor, action: "counter".into(), target: name });
+        self.move_to(spell, Zone::Graveyard(owner), false);
+        true
+    }
+
+    /// Life loss caused by a scripted opponent model (its creatures' attacks, drain, etc.).
+    pub fn external_life_loss(&mut self, actor: PlayerId, player: PlayerId, n: i32) {
+        let name = self.player(player).name.clone();
+        self.emit(EventKind::External { actor, action: format!("deal {n}"), target: name });
+        self.change_life(player, -n, "opponent pressure");
+    }
+
+    /// After external actions at a priority decision, re-check state-based actions and triggers
+    /// and re-offer priority.
+    pub fn resettle(&mut self) {
+        if matches!(self.pending, Pending::Priority { .. }) {
+            self.pending = Pending::None;
+            self.flow = Flow::Priority;
+            self.turn.passes = 0;
+            self.advance();
         }
     }
 
@@ -208,6 +263,9 @@ impl GameState {
     pub fn move_to(&mut self, id: ObjectId, to: Zone, top: bool) -> ObjectId {
         let old = self.obj(id).clone();
         let from = old.zone;
+        if from == Zone::Battlefield || to == Zone::Battlefield {
+            self.bf_version += 1;
+        }
         // Remove from the old zone.
         if from == Zone::Stack {
             self.zones.stack.retain(|s| !matches!(s, StackItem::Spell(x) if *x == id));
@@ -340,6 +398,10 @@ impl GameState {
     }
 
     pub(crate) fn check_caps(&mut self) {
+        if self.zones.battlefield.len() as u32 > self.config.caps.battlefield_objects {
+            self.cap_hit("battlefield_objects", self.config.caps.battlefield_objects as u64);
+            return;
+        }
         if self.total_actions > self.config.caps.total_actions {
             self.cap_hit("total_actions", self.config.caps.total_actions as u64);
         } else if self.turn.actions_this_turn > self.config.caps.actions_per_turn {

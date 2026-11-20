@@ -37,7 +37,7 @@ pub fn build_manifest(db: &mtg_cards::CardDb, input: &str, commanders: &[String]
         pilot_version: mtg_sim::heuristic::PILOT_VERSION.into(),
         data_snapshot: db.snapshot_id.clone(),
         scenario_kind: "goldfish".into(),
-        scenario: GoldfishScenario { opponents, opponent_life: 40, turn_limit: turns, free_mulligan: true },
+        scenario: GoldfishScenario { opponents, opponent_life: 40, turn_limit: turns, free_mulligan: true, disruption: None },
         games,
         master_seed: seed,
         policy,
@@ -81,7 +81,11 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
         }
         None => {
             let input = a.input.clone().ok_or_else(|| anyhow::anyhow!("give a deck file or --manifest"))?;
-            let m = build_manifest(&db, &input, &a.commanders, a.games, a.seed, a.opponents, a.turns, a.plan.as_deref(), &a.policy)?;
+            let mut m = build_manifest(&db, &input, &a.commanders, a.games, a.seed, a.opponents, a.turns, a.plan.as_deref(), &a.policy)?;
+            if let Some(p) = &a.preset {
+                m.scenario.disruption = Some(mtg_sim::opponents::preset(p)?.0);
+                m.scenario_kind = "pod-scripted".into();
+            }
             let stem = Path::new(&input).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "deck".into());
             (m, a.out.clone().unwrap_or_else(|| PathBuf::from(format!("runs/{stem}-s{}", a.seed))))
         }
@@ -190,4 +194,23 @@ fn read_game_hash(run_dir: &Path, game: usize) -> Option<String> {
         }
     }
     None
+}
+
+pub fn resilience(snapshot: &Option<PathBuf>, a: &crate::commands::ResilienceArgs, json: bool) -> Result<()> {
+    let db = load_db(snapshot)?;
+    let m = build_manifest(&db, &a.input, &[], a.games, a.seed, a.opponents, a.turns, None, "stub")?;
+    let r = mtg_sim::compare::resilience(&db, &m, &a.preset)?;
+    let dir = a.out.clone().unwrap_or_else(|| PathBuf::from(format!("runs/resilience-{}-s{}", a.preset, a.seed)));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("resilience.json"), serde_json::to_string_pretty(&r)?)?;
+    std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m)?)?;
+    let md = r.to_markdown();
+    std::fs::write(dir.join("resilience.md"), &md)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r)?);
+    } else {
+        print!("{md}");
+        println!("Saved to {}", dir.display());
+    }
+    Ok(())
 }

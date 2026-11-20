@@ -88,7 +88,8 @@ fn snapshot_restore_equivalence() {
         let who = st.pending.player().unwrap();
         let acts = st.legal_actions();
         let view = st.view_for(who);
-        let c = p[who as usize].choose(&mtg_sim::pilot::PilotContext { view: &view, defs: &defs, actions: &acts });
+        let gd = st.defs.clone();
+        let c = p[who as usize].choose(&mtg_sim::pilot::PilotContext { view: &view, defs: &gd, actions: &acts });
         st.apply_unchecked(who, acts[c.index].clone());
     }
 }

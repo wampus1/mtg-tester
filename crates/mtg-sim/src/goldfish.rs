@@ -16,11 +16,14 @@ pub struct GoldfishScenario {
     /// Maximum turns for the deck under test.
     pub turn_limit: u32,
     pub free_mulligan: bool,
+    /// Scripted disruption by the opponents (None = pure goldfish).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disruption: Option<crate::opponents::DisruptionModel>,
 }
 
 impl Default for GoldfishScenario {
     fn default() -> Self {
-        GoldfishScenario { opponents: 3, opponent_life: 40, turn_limit: 20, free_mulligan: true }
+        GoldfishScenario { opponents: 3, opponent_life: 40, turn_limit: 20, free_mulligan: true, disruption: None }
     }
 }
 
@@ -64,6 +67,14 @@ pub struct GameSummary {
     pub casts: BTreeMap<String, u32>,
     pub plays_by_card: BTreeMap<String, u32>,
     pub failure: Option<String>,
+    /// Disruption applied by scripted opponents: (turn, description).
+    #[serde(default)]
+    pub disruption: Vec<(u32, String)>,
+    #[serde(default)]
+    pub commander_removed: u32,
+    /// Turns between a commander removal and its next cast.
+    #[serde(default)]
+    pub commander_recovery: Vec<u32>,
     pub actions: usize,
     pub final_hash: String,
     pub warnings: Vec<String>,
@@ -128,12 +139,25 @@ fn sample(st: &GameState, actions: &[Action]) -> TurnSample {
     s
 }
 
+/// Set MTG_CHECK_INVARIANTS=1 to check engine invariants after every action (slow).
+fn check_invariants() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("MTG_CHECK_INVARIANTS").map(|v| v == "1").unwrap_or(false))
+}
+
 /// Play one goldfish game and summarize it.
 pub fn play_game(index: usize, seed: u64, defs: Arc<Vec<mtg_engine::CardDef>>, commanders: &[u32], library: &[u32], sc: &GoldfishScenario, pilot: &mut dyn Pilot, keep_events: bool) -> GameSummary {
     let mut st = GameState::new(config(seed, sc, true), defs.clone(), setups(commanders, library, sc));
     let mut samples: Vec<TurnSample> = vec![];
     let mut sampled_turn = 0;
+    let mut disruptor = sc.disruption.clone().map(|m| crate::opponents::Disruptor::new(m, seed));
     while !st.is_over() {
+        if let Some(d) = disruptor.as_mut() {
+            d.act(&mut st);
+            if st.is_over() {
+                break;
+            }
+        }
         let p = st.pending.player().expect("decision");
         let actions = st.legal_actions();
         if p == 0 && st.turn.step == Step::Main1 && matches!(st.pending, Pending::Priority { .. }) && st.turn.active == 0 && st.player(0).turns_taken != sampled_turn && st.zones.stack.is_empty() {
@@ -146,8 +170,16 @@ pub fn play_game(index: usize, seed: u64, defs: Arc<Vec<mtg_engine::CardDef>>, c
             st.annotate(p, r);
         }
         st.apply_unchecked(p, actions[c.index].clone());
+        if check_invariants() {
+            let v = st.check_invariants();
+            assert!(v.is_empty(), "invariant violation (game {index}, seed {seed}, turn {}): {v:?}", st.turn.number);
+        }
     }
-    summarize(index, seed, &st, samples, keep_events)
+    let mut g = summarize(index, seed, &st, samples, keep_events);
+    if let Some(d) = disruptor {
+        g.disruption = d.log;
+    }
+    g
 }
 
 fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, keep_events: bool) -> GameSummary {
@@ -164,6 +196,10 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
     let mut opening_lands = 0;
     let mut cmd_turn = None;
     let mut first_kill = None;
+    let cmd_names: Vec<String> = st.player(0).commander_defs.iter().map(|&d| st.defs[d as usize].name.clone()).collect();
+    let mut commander_removed = 0;
+    let mut removed_at: Option<u32> = None;
+    let mut recovery = vec![];
     let land_names: std::collections::BTreeSet<String> = st.defs.iter().filter(|d| d.front().type_line.has(CardType::Land)).map(|d| d.name.clone()).collect();
     for e in &st.events {
         match &e.kind {
@@ -198,6 +234,11 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
                 if *from == Zone::Command && cmd_turn.is_none() {
                     cmd_turn = Some(own_turn);
                 }
+                if *from == Zone::Command {
+                    if let Some(t) = removed_at.take() {
+                        recovery.push(own_turn - t);
+                    }
+                }
             }
             EventKind::ManaPaid { player: 0, produced, .. } => {
                 if let Some(m) = mana_spent.last_mut() {
@@ -210,6 +251,10 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
                 }
             }
             EventKind::PlayerLost { player, .. } if *player != 0 && first_kill.is_none() => first_kill = Some(own_turn),
+            EventKind::External { action, target, .. } if (action == "destroy" || action == "exile") && cmd_names.contains(target) => {
+                commander_removed += 1;
+                removed_at = Some(own_turn);
+            }
             _ => {}
         }
     }
@@ -240,6 +285,9 @@ fn summarize(index: usize, seed: u64, st: &GameState, samples: Vec<TurnSample>, 
         casts,
         plays_by_card: plays,
         failure,
+        disruption: vec![],
+        commander_removed,
+        commander_recovery: recovery,
         actions: st.action_log.len(),
         final_hash: st.state_hash(),
         warnings: st.warnings.clone(),
@@ -267,7 +315,7 @@ fn classify(samples: &[TurnSample], first_cast: &BTreeMap<String, u32>, _kill: O
         return Some("mana flood".into());
     }
     if outcome == "loss" {
-        return Some("lost (decked or self-damage)".into());
+        return Some("outraced or lost (opponent clock, decking or self-damage)".into());
     }
     Some("low damage output".into())
 }

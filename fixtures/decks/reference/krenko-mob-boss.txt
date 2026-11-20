@@ -1,0 +1,75 @@
+Commander
+1 Krenko, Mob Boss
+
+Deck
+1 Great Furnace
+1 Arena of Glory
+1 Spinerock Knoll
+1 Forgotten Cave
+1 Sokenzan, Crucible of Defiance
+1 Mines of Moria
+1 Sol Ring
+1 Arcane Signet
+1 Fellwar Stone
+1 Thought Vessel
+1 Mind Stone
+1 Solemn Simulacrum
+1 Commander's Sphere
+1 Chromatic Lantern
+1 Lotus Petal
+1 Wayfarer's Bauble
+1 Skullclamp
+1 Faithless Looting
+1 Idol of Oblivion
+1 Thrill of Possibility
+1 Sensei's Divining Top
+1 Vanquisher's Banner
+1 Demand Answers
+1 Psychosis Crawler
+1 Scrawling Crawler
+1 Wheel of Fortune
+1 Vandalblast
+1 Abrade
+1 Lightning Bolt
+1 Untimely Malfunction
+1 Aetherflux Reservoir
+1 Walking Ballista
+1 Conjurer's Closet
+1 Red Elemental Blast
+1 Blasphemous Act
+1 Chain Reaction
+1 Roaming Throne
+1 Storm-Kiln Artist
+1 Professional Face-Breaker
+1 Ornithopter of Paradise
+1 Foundry Inspector
+1 Academy Manufactor
+1 Etali, Primal Storm
+1 Ragavan, Nimble Pilferer
+1 Anger
+1 Goldspan Dragon
+1 Guttersnipe
+1 Simian Spirit Guide
+1 Birgi, God of Storytelling // Harnfel, Horn of Bounty
+1 Terror of the Peaks
+1 Burnished Hart
+1 Pinnacle Monk // Mystic Peak
+1 Hexing Squelcher
+1 Ancient Copper Dragon
+1 Harmonic Prodigy
+1 Reckless Fireweaver
+1 Dualcaster Mage
+1 Purphoros, God of the Forge
+1 Imperial Recruiter
+1 Palladium Myr
+1 Hellkite Tyrant
+1 Loyal Apprentice
+1 Twinflame Tyrant
+1 Steel Overseer
+1 Meteor Golem
+1 Ornithopter
+1 Coruscation Mage
+1 Brash Taunter
+1 Young Pyromancer
+30 Mountain
+

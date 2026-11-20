@@ -1,6 +1,6 @@
 //! Turn resolved decks into engine definitions, apply the unsupported-card policy, and build
 //! random legal decks for fuzzing.
-use mtg_cards::{Card, CardDb, Deck};
+use mtg_cards::{Card, CardDb, Deck, DeckEntry};
 use mtg_engine::behavior::{compile, CardDef, Tier};
 use mtg_engine::DefIdx;
 use rand::seq::SliceRandom;
@@ -178,4 +178,59 @@ pub fn library_reference(deck: &Deck) -> Vec<String> {
     }
     v.sort();
     v
+}
+
+/// Deterministic reference deck for a commander, built from popular cards (EDHREC rank) in its
+/// color identity by a role template: 36 lands, 10 ramp, 10 draw, 8 removal, 2 sweepers, rest
+/// creatures/other. Used for gauntlets; not an optimized list.
+pub fn reference_deck(db: &CardDb, commander: &str) -> anyhow::Result<Deck> {
+    let cmd = db.resolve(commander).ok_or_else(|| anyhow::anyhow!("no card named {commander}"))?.card;
+    if !cmd.commander.can_be_commander {
+        anyhow::bail!("{} cannot be a commander", cmd.name);
+    }
+    let ci = cmd.color_identity;
+    let mut pool: Vec<&Arc<Card>> = db
+        .cards()
+        .iter()
+        .filter(|c| c.commander_legality == mtg_cards::model::Legality::Legal && c.color_identity.is_subset_of(ci) && c.oracle_id != cmd.oracle_id && !c.is_basic_land() && !c.game_changer && c.edhrec_rank.is_some())
+        .collect();
+    pool.sort_by_key(|c| (c.edhrec_rank.unwrap(), c.name.clone()));
+    let tags = |c: &Card| mtg_cards::tags::derive_tags(c);
+    let mut chosen: Vec<Arc<Card>> = vec![];
+    let take = |pred: &dyn Fn(&Card) -> bool, n: usize, chosen: &mut Vec<Arc<Card>>| {
+        let mut k = 0;
+        for c in &pool {
+            if k >= n {
+                break;
+            }
+            if !chosen.iter().any(|x| x.oracle_id == c.oracle_id) && pred(c) {
+                chosen.push((*c).clone());
+                k += 1;
+            }
+        }
+    };
+    let nonland = |c: &Card| !c.is_land();
+    let in_ci = |m: &String| m == "C" || mtg_cards::Colors::from_letters(std::slice::from_ref(m)).is_subset_of(ci);
+    take(&|c| c.is_land() && c.produced_mana.iter().all(in_ci) && c.produced_mana.iter().any(|m| m != "C"), if ci.count() <= 1 { 6 } else { 14 }, &mut chosen);
+    take(&|c| nonland(c) && tags(c).contains("ramp"), 10, &mut chosen);
+    take(&|c| nonland(c) && tags(c).contains("draw") && !tags(c).contains("ramp"), 10, &mut chosen);
+    take(&|c| nonland(c) && tags(c).contains("removal"), 8, &mut chosen);
+    take(&|c| nonland(c) && tags(c).contains("sweeper"), 2, &mut chosen);
+    take(&|c| nonland(c) && c.is_type(mtg_cards::CardType::Creature), 99usize.saturating_sub(chosen.len() + 36 - if ci.count() <= 1 { 6 } else { 14 }), &mut chosen);
+    let mut main: Vec<DeckEntry> = chosen.iter().map(|c| DeckEntry { name: c.name.clone(), oracle_id: c.oracle_id.clone(), qty: 1, tags: vec![] }).collect();
+    let basics: Vec<&Arc<Card>> = db.cards().iter().filter(|c| c.is_basic_land() && !c.type_line().has_super(mtg_cards::Supertype::Snow)).collect();
+    let colors: Vec<mtg_cards::Color> = ci.iter().collect();
+    let mut i = 0;
+    while main.iter().map(|e| e.qty).sum::<u32>() < 99 {
+        let b = if colors.is_empty() { basics.iter().find(|b| b.name == "Wastes") } else { basics.iter().find(|b| b.name == colors[i % colors.len()].basic_land_type()) };
+        let b = b.ok_or_else(|| anyhow::anyhow!("basic land missing from card data"))?;
+        match main.iter_mut().find(|e| e.oracle_id == b.oracle_id) {
+            Some(e) => e.qty += 1,
+            None => main.push(DeckEntry { name: b.name.clone(), oracle_id: b.oracle_id.clone(), qty: 1, tags: vec![] }),
+        }
+        i += 1;
+    }
+    let mut d = Deck { id: String::new(), name: format!("reference {}", cmd.name), format: "commander".into(), commanders: vec![DeckEntry { name: cmd.name.clone(), oracle_id: cmd.oracle_id.clone(), qty: 1, tags: vec![] }], companion: None, mainboard: main, sideboard: vec![], maybeboard: vec![], unresolved: vec![], source: "reference-deck generator v1".into(), version: 1, notes: "Generated from popularity and role tags; not an optimized list.".into() };
+    d.id = d.content_id();
+    Ok(d)
 }
