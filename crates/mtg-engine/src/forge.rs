@@ -234,6 +234,9 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "nonBasic",
                         "Snow",
                         "Historic",
+                        "EnchantedBy",
+                        "EquippedBy",
+                        "AttachedBy",
                         "token",
                         "nonToken",
                         "untapped",
@@ -319,6 +322,7 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "Basic" => sel.basic = true,
             "Snow" => sel.snow = true,
             "Historic" => sel.historic = true,
+            "EnchantedBy" | "EquippedBy" | "AttachedBy" => sel.attached_by_source = true,
             "nonBasic" => sel.nonbasic = true,
             "token" => sel.token = Some(true),
             "nonToken" => sel.token = Some(false),
@@ -4622,16 +4626,11 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
         }
         "Continuous"
             if p.contains_key("AddType")
-                && p.keys().all(|k| {
-                    [
-                        "Mode",
-                        "Affected",
-                        "AffectedDefined",
-                        "AddType",
-                        "Description",
-                    ]
-                    .contains(&k.as_str())
-                }) =>
+                && !p.contains_key("RemoveCardTypes")
+                && !p.contains_key("RemoveCreatureTypes")
+                && !p.contains_key("RemoveAllAbilities")
+                && !p.contains_key("AffectedZone")
+                && !p.contains_key("SetPower") =>
         {
             let mut types = vec![];
             let mut subtypes = vec![];
@@ -4662,12 +4661,33 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                     return None;
                 }
             };
+            let rest = p.keys().any(|k| {
+                ![
+                    "Mode",
+                    "Affected",
+                    "AffectedDefined",
+                    "AddType",
+                    "Description",
+                ]
+                .contains(&k.as_str())
+            });
+            if rest && !types.is_empty() {
+                // Becoming a creature or artifact with other changes: not modeled here.
+                fail("param AddType");
+                return None;
+            }
             fd.statics.push(StaticDef::AddTypes {
                 scope,
                 types,
                 subtypes,
                 all_basic_land_types: all_basic,
             });
+            if rest {
+                // "Enchanted creature gets +4/+4, has flying, and is an Angel": the rest as usual.
+                let mut q = p.clone();
+                q.remove("AddType");
+                static_line(&q, face, fd)?;
+            }
         }
         "Continuous" if p.contains_key("AddTrigger") => {
             let mut q = p.clone();
@@ -4716,8 +4736,50 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 static_line(&q, face, fd)?;
             }
         }
+        "Continuous"
+            if p.contains_key("AddAbility")
+                && !p.contains_key("IsPresent")
+                && !p.contains_key("Condition")
+                && !p.contains_key("CheckSVar")
+                && p.get("AddAbility")
+                    .and_then(|n| face.svars.get(n))
+                    .map(|b| params(b).get("AB").map(|s| s != "Mana").unwrap_or(true))
+                    .unwrap_or(false) =>
+        {
+            // "Equipped creature has '{T}: This creature deals 1 damage to any target.'"
+            let scope = match (
+                p.get("AffectedDefined").map(|s| s.as_str()),
+                p.get("Affected").map(|s| s.as_str()),
+            ) {
+                (Some("Self"), _) | (None, Some("Card.Self")) => {
+                    crate::behavior::BuffScope::SelfOnly
+                }
+                (Some("Enchanted") | Some("Equipped"), _) => crate::behavior::BuffScope::Attached,
+                (None, Some(a)) => crate::behavior::BuffScope::Matching(valid(a)?),
+                _ => {
+                    fail("AddAbility scope");
+                    return None;
+                }
+            };
+            for name in p.get("AddAbility")?.split(" & ").flat_map(|x| x.split(',')) {
+                let ab = translate_ability_svar(face, name.trim())?;
+                fd.statics.push(StaticDef::GrantAbility {
+                    scope: scope.clone(),
+                    ability: Box::new(ab),
+                });
+            }
+            let mut q = p.clone();
+            q.remove("AddAbility");
+            q.remove("AddSVar");
+            let rest = q.keys().any(|k| {
+                !["Mode", "Affected", "AffectedDefined", "Description"].contains(&k.as_str())
+            });
+            if rest {
+                static_line(&q, face, fd)?;
+            }
+        }
         "Continuous" if p.contains_key("AddAbility") => {
-            known_or_fail(p, &["Mode", "Affected", "AddAbility"])?;
+            known_or_fail(p, &["Mode", "Affected", "AffectedDefined", "AddAbility"])?;
             let ab = face.svars.get(p.get("AddAbility")?)?;
             let ap = params(ab);
             if ap.get("AB").map(|s| s.as_str()) != Some("Mana") {
@@ -4725,7 +4787,17 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 return None;
             }
             let (m, _) = mana_ability(&ap, face)?;
-            let filter = valid(p.get("Affected")?)?;
+            let filter = match p.get("AffectedDefined").map(|s| s.as_str()) {
+                None => valid(p.get("Affected")?)?,
+                Some("Enchanted") | Some("Equipped") => Selector {
+                    attached_by_source: true,
+                    ..Default::default()
+                },
+                Some(d) => {
+                    fail(format!("AddAbility for {d}"));
+                    return None;
+                }
+            };
             fd.statics.push(StaticDef::GrantMana { filter, ability: m });
         }
         "Continuous"
@@ -5391,6 +5463,32 @@ thread_local! {
 /// Translate one face. `base` comes from the Scryfall card (names, costs, types, P/T).
 /// Translate a granted trigger (an SVar holding a "Mode$ ..." trigger line) with the normal
 /// trigger translation. Diagnostics of the card being translated are left untouched.
+/// An activated ability written in an SVar ("AB$ ..."), for granting to other permanents.
+fn translate_ability_svar(ff: &ForgeFace, name: &str) -> Option<AbilityDef> {
+    let line = ff.svars.get(name)?.clone();
+    let mini = ForgeFace {
+        name: ff.name.clone(),
+        lines: vec![("A".to_string(), line)],
+        svars: ff.svars.clone(),
+    };
+    let saved = LINE_REASONS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let mut notes = vec![];
+    let fd = translate_face(&mini, FaceDef::default(), &mut notes);
+    let reasons = LINE_REASONS.with(|r| std::mem::replace(&mut *r.borrow_mut(), saved));
+    SVAR_CTX.with(|c| *c.borrow_mut() = ff.svars.clone());
+    if let Some(r) = reasons.first() {
+        fail(format!("granted ability: {}", r.2));
+        return None;
+    }
+    match (fd.activated.as_slice(), fd.lines.first().map(|l| &l.status)) {
+        ([ActivatedDef::Ability(a)], Some(LineStatus::Implemented)) => Some(a.clone()),
+        _ => {
+            fail("granted ability (approximated or several)");
+            None
+        }
+    }
+}
+
 /// A temporary effect's trigger: a triggered ability, or a mana boost for "whenever a land is
 /// tapped for mana" (High Tide).
 fn translate_effect_trigger(ff: &ForgeFace, name: &str) -> Option<StaticDef> {

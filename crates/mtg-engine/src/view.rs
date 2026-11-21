@@ -20,6 +20,9 @@ pub struct ObjectView {
     pub attached_to: Option<ObjectId>,
     pub summoning_sick: bool,
     pub is_commander: bool,
+    /// Activated abilities granted by other permanents (after the card's own).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_abilities: Vec<crate::behavior::ActivatedDef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +82,12 @@ impl GameState {
             attached_to: o.attached_to,
             summoning_sick: o.zone == Zone::Battlefield && self.summoning_sick(id),
             is_commander: o.commander.is_some(),
+            granted_abilities: if o.zone == Zone::Battlefield {
+                let own = self.face_of(id).activated.len();
+                self.activated_of(id).into_iter().skip(own).collect()
+            } else {
+                vec![]
+            },
         }
     }
 

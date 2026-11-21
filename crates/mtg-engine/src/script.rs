@@ -85,6 +85,9 @@ pub struct Selector {
     /// Snow.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snow: bool,
+    /// The permanent the source is attached to ("enchanted creature", "equipped creature").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attached_by_source: bool,
     /// Historic: an artifact, a legendary, or a Saga.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub historic: bool,

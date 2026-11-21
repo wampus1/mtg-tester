@@ -1595,3 +1595,23 @@ fn aura_keeps_creature_tapped_and_protection_choice() {
         "stays tapped through its controller's untap step"
     );
 }
+
+#[test]
+fn granted_activated_ability_and_enchanted_land_mana() {
+    let rod = fdef("Wise Rod", "{1}", "Artifact — Equipment", None, None, "S:Mode$ Continuous | AffectedDefined$ Equipped | AddAbility$ ABDraw | Description$ Equipped creature has \"{T}: Draw a card.\"\nSVar:ABDraw:AB$ Draw | Cost$ T | NumCards$ 1 | SpellDescription$ Draw a card.");
+    assert_eq!(rod.tier, Tier::A, "{:?}", rod.faces[0].lines);
+    let mut w = world(vec![rod], &["Island", "Wise Rod", "Bear"], &[], &[]);
+    let st = &mut w.st;
+    let bear = on_battlefield(st, "Bear")[0];
+    st.obj_mut(bear).controlled_since = 0;
+    let rod_id = on_battlefield(st, "Wise Rod")[0];
+    st.obj_mut(rod_id).attached_to = Some(bear);
+    st.bf_version += 1;
+    let h = st.hand(0).len();
+    assert!(
+        activate(st, "Bear", 0, |_| true),
+        "the bear has the granted ability"
+    );
+    assert_eq!(st.hand(0).len(), h + 1);
+    assert!(st.obj(bear).tapped);
+}

@@ -1327,6 +1327,23 @@ impl GameState {
         Some(plan)
     }
 
+    /// The permanent's activated abilities: its own, then ones granted by static abilities.
+    pub fn activated_of(&self, id: ObjectId) -> Vec<ActivatedDef> {
+        let mut v = self.face_of(id).activated.clone();
+        if self.obj(id).zone == Zone::Battlefield {
+            for s in self.static_sources() {
+                for st in &self.face_of(s).statics {
+                    if let StaticDef::GrantAbility { scope, ability } = st {
+                        if self.in_scope_pub(scope, s, id) {
+                            v.push(ActivatedDef::Ability((**ability).clone()));
+                        }
+                    }
+                }
+            }
+        }
+        v
+    }
+
     fn activate_actions(&self, p: PlayerId, out: &mut Vec<Action>) {
         let sorcery_ok = self.can_sorcery_speed(p);
         // Abilities that work from the hand (cycling).
@@ -1378,7 +1395,7 @@ impl GameState {
             }
         }
         for src in self.battlefield_of(p).collect::<Vec<_>>() {
-            for (i, a) in self.face_of(src).activated.iter().enumerate() {
+            for (i, a) in self.activated_of(src).iter().enumerate() {
                 match a {
                     ActivatedDef::Ability(ab) => {
                         if ab.zone != crate::script::AbilityZone::Battlefield
@@ -1638,7 +1655,7 @@ impl GameState {
                     targets,
                 },
             ) => {
-                let a = self.face_of(source).activated[ability as usize].clone();
+                let a = self.activated_of(source)[ability as usize].clone();
                 match a {
                     ActivatedDef::Equip { cost } => {
                         let pay = self
@@ -1788,6 +1805,11 @@ impl GameState {
                                 def,
                                 face,
                                 index: ability as u16,
+                                granted: (ability as usize
+                                    >= self.defs[def as usize].faces[face as usize]
+                                        .activated
+                                        .len())
+                                .then(|| Box::new(ab.clone())),
                             },
                             targets,
                             event_player: None,
@@ -2191,11 +2213,20 @@ impl GameState {
                         }
                         self.continue_resolution();
                     }
-                    AbilityKind::Activated { def, face, index } => {
-                        if let ActivatedDef::Ability(a) =
-                            self.defs[def as usize].faces[face as usize].activated[index as usize]
-                                .clone()
-                        {
+                    AbilityKind::Activated {
+                        def,
+                        face,
+                        index,
+                        granted,
+                    } => {
+                        let a = match granted {
+                            Some(g) => Some(ActivatedDef::Ability(*g)),
+                            None => self.defs[def as usize].faces[face as usize]
+                                .activated
+                                .get(index as usize)
+                                .cloned(),
+                        };
+                        if let Some(ActivatedDef::Ability(a)) = a {
                             self.begin_resolution(
                                 ab.source,
                                 def,

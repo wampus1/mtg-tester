@@ -98,6 +98,7 @@ impl GameState {
             }
             StaticDef::GrantMana { .. }
             | StaticDef::NoMaxHandSize
+            | StaticDef::GrantAbility { .. }
             | StaticDef::NoUntap(_)
             | StaticDef::EffectTrigger(_)
             | StaticDef::ManaBoost { .. }

@@ -239,11 +239,14 @@ pub enum AbilityKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         granted: Option<Box<crate::script::TriggerDef>>,
     },
-    /// Activated ability `index` (into `FaceDef::activated`).
+    /// Activated ability `index` (into `FaceDef::activated`, or a granted ability).
     Activated {
         def: DefIdx,
         face: u8,
         index: u16,
+        /// A granted ability's definition (it may be gone by the time it resolves).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        granted: Option<Box<crate::script::AbilityDef>>,
     },
     /// A delayed triggered ability that fired (index into `GameState::delayed_fired`).
     Delayed {

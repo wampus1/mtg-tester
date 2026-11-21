@@ -76,6 +76,14 @@ impl GameState {
         if s.snow && !tl.has_super(mtg_cards::Supertype::Snow) {
             return false;
         }
+        if s.attached_by_source
+            && src
+                .and_then(|x| self.try_obj(x))
+                .map(|x| x.attached_to != Some(id))
+                .unwrap_or(true)
+        {
+            return false;
+        }
         if s.historic
             && !(tl.has(CardType::Artifact)
                 || tl.has_super(mtg_cards::Supertype::Legendary)
@@ -249,6 +257,14 @@ impl GameState {
             return false;
         }
         if s.snow && !tl.has_super(mtg_cards::Supertype::Snow) {
+            return false;
+        }
+        if s.attached_by_source
+            && src
+                .and_then(|x| self.try_obj(x))
+                .map(|x| x.attached_to != Some(id))
+                .unwrap_or(true)
+        {
             return false;
         }
         if s.historic

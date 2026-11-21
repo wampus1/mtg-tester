@@ -288,6 +288,11 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// Permanents in scope have this activated ability ("equipped creature has '{T}: ...'").
+    GrantAbility {
+        scope: BuffScope,
+        ability: Box<crate::script::AbilityDef>,
+    },
     /// Permanents in scope don't untap during their controller's untap step.
     NoUntap(BuffScope),
     /// A triggered ability of a temporary effect itself ("until end of turn, whenever ...").

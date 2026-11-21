@@ -885,7 +885,13 @@ impl HeuristicPilot {
                     if *self.activations.get(&key).unwrap_or(&0) >= 2 {
                         continue;
                     }
-                    match d.faces[0].activated.get(*ability as usize) {
+                    let own = d.faces[0].activated.len();
+                    let ability_def = if (*ability as usize) < own {
+                        d.faces[0].activated.get(*ability as usize)
+                    } else {
+                        o.granted_abilities.get(*ability as usize - own)
+                    };
+                    match ability_def {
                         Some(ActivatedDef::Equip { .. }) => {
                             let Some(Target::Object(t)) = targets.first() else {
                                 continue;
