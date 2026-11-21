@@ -51,6 +51,7 @@ impl GameState {
             animations: vec![],
             temp_effects: vec![],
             at_end_step: vec![],
+            linked_exiles: vec![],
             control_until_eot: vec![],
             delayed: vec![],
             trigger_uses: vec![],
@@ -176,6 +177,7 @@ impl GameState {
                 regen_shields: 0,
                 nonlegendary: false,
                 kicked: false,
+                skip_next_untap: false,
                 chosen_type: None,
                 chosen_color: None,
                 alt: 0,
@@ -477,6 +479,28 @@ impl GameState {
         if from == Zone::Battlefield && matches!(to, Zone::Graveyard(_)) {
             self.on_dies(&old, new, &attached_lki);
         }
+        if from == Zone::Battlefield && self.linked_exiles.iter().any(|l| l.0 == id) {
+            // "Until this leaves the battlefield": the exiled cards return.
+            let back: Vec<ObjectId> = self
+                .linked_exiles
+                .iter()
+                .filter(|l| l.0 == id)
+                .map(|l| l.1)
+                .collect();
+            self.linked_exiles.retain(|l| l.0 != id);
+            for e in back {
+                if self
+                    .try_obj(e)
+                    .map(|o| o.zone == Zone::Exile)
+                    .unwrap_or(false)
+                {
+                    let owner = self.obj(e).owner;
+                    let n = self.move_to(e, Zone::Battlefield, false);
+                    self.enter_battlefield(n, owner);
+                    self.on_enter(n);
+                }
+            }
+        }
         new
     }
 
@@ -751,6 +775,10 @@ impl GameState {
             Step::Untap => {
                 let mut count = 0;
                 for id in self.battlefield_of(ap).collect::<Vec<_>>() {
+                    if self.obj(id).skip_next_untap {
+                        self.obj_mut(id).skip_next_untap = false;
+                        continue;
+                    }
                     if self.obj(id).tapped && !self.has_kw(id, Keyword::DoesntUntap) {
                         self.obj_mut(id).tapped = false;
                         count += 1;

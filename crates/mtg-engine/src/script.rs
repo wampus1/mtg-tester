@@ -82,6 +82,9 @@ pub struct Selector {
     /// Not basic ("nonbasic land").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nonbasic: bool,
+    /// Snow.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snow: bool,
     /// Alternatives with different properties: matches if any of them matches (the other
     /// fields are then unused).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -521,6 +524,24 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<Selector>,
     },
+    /// "It doesn't untap during its controller's next untap step."
+    SkipNextUntap {
+        what: ObjRef,
+    },
+    /// "Target player reveals their hand": the revealed cards are remembered.
+    RevealHand {
+        who: PlayerRef,
+    },
+    /// "Amass Zombies N": create a 0/0 Army token if you control no Army, then put N +1/+1
+    /// counters on an Army you control.
+    Amass {
+        token: TokenSpec,
+        n: Amount,
+    },
+    /// "Exile ... until this leaves the battlefield": returns when the source leaves.
+    ExileLinked {
+        what: ObjRef,
+    },
     /// "You get {E}{E}": counters on players (energy, experience, ...).
     PlayerCounters {
         who: PlayerRef,
@@ -810,6 +831,9 @@ pub struct CostDef {
     /// Pay N energy counters ({E}).
     #[serde(skip_serializing_if = "is_zero_u32")]
     pub pay_energy: u32,
+    /// "Activate only during ...": allowed step ranges (inclusive), any player's turn.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<(crate::state::Step, crate::state::Step)>,
     pub discard_self: bool,
     /// Tap N untapped permanents you control matching the selector (not {T}).
     pub tap_others: Option<(u32, Selector)>,
@@ -1047,6 +1071,10 @@ pub fn describe(e: &Effect) -> String {
         Bounce { what } => format!("return {what:?} to hand"),
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
+        SkipNextUntap { what } => format!("{what:?} doesn't untap next untap step"),
+        RevealHand { who } => format!("{who:?} reveals their hand"),
+        Amass { token, n } => format!("amass {} {}", token.name, amt(n)),
+        ExileLinked { what } => format!("exile {what:?} until this leaves the battlefield"),
         PeekTop { n, .. } => format!("look at the top {} card(s) of your library", amt(n)),
         PlayerCounters { who, counter, n } => {
             format!(
@@ -1231,6 +1259,8 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Regenerate { what }
             | CopyToken { what, .. }
             | CopySpell { what, .. }
+            | ExileLinked { what }
+            | SkipNextUntap { what }
             | GainControl { what, .. }
             | PutOnLibrary { what, .. }
             | SacrificeObj { what }

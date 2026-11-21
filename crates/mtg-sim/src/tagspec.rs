@@ -271,6 +271,17 @@ fn raw_effect_tags(effs: &[Effect], targets: &[TargetSpec], v: &mut Vec<String>)
                     add("mill".into());
                 }
             }
+            Effect::AddCounters {
+                what,
+                kind: mtg_engine::state::CounterKind::MinusOne,
+                ..
+            } => {
+                add(if matches!(what, ObjRef::Each(_)) {
+                    "sweeper:creature".into()
+                } else {
+                    "removal:creature".into()
+                });
+            }
             Effect::AddCounters { what, .. } | Effect::AddNamedCounters { what, .. } => {
                 add("counters".into());
                 if matches!(what, ObjRef::Each(_)) {

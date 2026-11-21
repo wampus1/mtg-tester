@@ -1174,6 +1174,12 @@ impl GameState {
                 return None;
             }
         }
+        if !a.cost.steps.is_empty() {
+            let s = self.turn.step;
+            if !a.cost.steps.iter().any(|(lo, hi)| *lo <= s && s <= *hi) {
+                return None;
+            }
+        }
         if let Some((kind, n)) = &a.cost.remove_counters {
             if *o.counters.get(&CounterKind::named(kind)).unwrap_or(&0) < *n as i32 {
                 return None;

@@ -228,6 +228,7 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "StrictlyOther",
                         "Basic",
                         "nonBasic",
+                        "Snow",
                         "token",
                         "nonToken",
                         "untapped",
@@ -270,6 +271,10 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             return None; // different properties per alternative not representable
         }
         props_seen = Some(props.to_string());
+        if head == "Snow" {
+            sel.snow = true;
+            continue;
+        }
         match ctype(head) {
             Some(Some(t)) => sel.any_type.push(t),
             Some(None) => {}
@@ -303,6 +308,7 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "IsCommander" => sel.commander = Some(true),
             "Other" | "StrictlyOther" => sel.other = true,
             "Basic" => sel.basic = true,
+            "Snow" => sel.snow = true,
             "nonBasic" => sel.nonbasic = true,
             "token" => sel.token = Some(true),
             "nonToken" => sel.token = Some(false),
@@ -753,7 +759,7 @@ impl<'a> Tx<'a> {
         let n_targets_before = self.targets.len();
         let mut peek_one = false;
         macro_rules! allow {
-            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberLKI", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
+            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "ActivationPhases", "RememberChanged", "RememberLKI", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
         }
         match api.as_str() {
             "Draw" => {
@@ -878,6 +884,41 @@ impl<'a> Tx<'a> {
                     Effect::Tap { what }
                 } else {
                     Effect::Untap { what }
+                });
+            }
+            "RevealHand" => {
+                allow!("RememberRevealed", "Look");
+                tgt = self.add_target(&p)?;
+                let who = match (tgt, p.get("Defined").map(|s| s.as_str())) {
+                    (Some(_), _) | (None, Some("Targeted")) => PlayerRef::Target(
+                        tgt.or(self.targets.len().checked_sub(1).map(|x| x as u8))?,
+                    ),
+                    (None, None) | (None, Some("You")) => PlayerRef::You,
+                    (None, Some(d)) => {
+                        fail(format!("reveal hand of {d}"));
+                        return None;
+                    }
+                };
+                out.push(Effect::RevealHand { who });
+            }
+            "Amass" => {
+                allow!("Type", "Num");
+                let ty = p.get("Type").map(|s| s.as_str()).unwrap_or("Zombie");
+                if !is_subtype(ty) {
+                    fail(format!("amass type {ty}"));
+                    return None;
+                }
+                out.push(Effect::Amass {
+                    token: TokenSpec {
+                        name: format!("{ty} Army"),
+                        power: Some(0),
+                        toughness: Some(0),
+                        type_line: format!("Creature — {ty} Army"),
+                        colors: "B".into(),
+                        keywords: vec![],
+                        text: String::new(),
+                    },
+                    n: self.amount(p.get("Num"), 1)?,
                 });
             }
             "PeekAndReveal" => {
@@ -1100,28 +1141,37 @@ impl<'a> Tx<'a> {
             }
             "PutCounter" => {
                 allow!("CounterType", "CounterNum");
-                if p.get("CounterType").map(|s| s.as_str()) != Some("P1P1") {
-                    fail(format!(
-                        "counter type {}",
-                        p.get("CounterType").cloned().unwrap_or_default()
-                    ));
-                    return None;
-                }
+                let kind = match p.get("CounterType").map(|s| s.as_str()) {
+                    Some("P1P1") => CounterKind::PlusOne,
+                    Some("M1M1") => CounterKind::MinusOne,
+                    _ => {
+                        fail(format!(
+                            "counter type {}",
+                            p.get("CounterType").cloned().unwrap_or_default()
+                        ));
+                        return None;
+                    }
+                };
                 tgt = self.add_target(&p)?;
                 out.push(Effect::AddCounters {
                     what: self.obj(&p, tgt)?,
-                    kind: CounterKind::PlusOne,
+                    kind,
                     n: self.amount(p.get("CounterNum"), 1)?,
                 });
             }
             "PutCounterAll" => {
                 allow!("CounterType", "CounterNum", "ValidCards");
-                if p.get("CounterType").map(|s| s.as_str()) != Some("P1P1") {
-                    return None;
-                }
+                let kind = match p.get("CounterType").map(|s| s.as_str()) {
+                    Some("P1P1") => CounterKind::PlusOne,
+                    Some("M1M1") => CounterKind::MinusOne,
+                    _ => {
+                        fail("counter type (all)");
+                        return None;
+                    }
+                };
                 out.push(Effect::AddCounters {
                     what: ObjRef::Each(valid(p.get("ValidCards")?)?),
-                    kind: CounterKind::PlusOne,
+                    kind,
                     n: self.amount(p.get("CounterNum"), 1)?,
                 });
             }
@@ -1760,8 +1810,17 @@ impl<'a> Tx<'a> {
                         .unwrap_or(Some(0))
                 };
                 let mut kws = vec![];
+                let mut skip_untap = false;
                 if let Some(k) = p.get("KW") {
                     for w in k.split(" & ") {
+                        if matches!(
+                            w.trim(),
+                            "HIDDEN This card doesn't untap during your next untap step."
+                                | "HIDDEN CARDNAME doesn't untap during your next untap step."
+                        ) {
+                            skip_untap = true;
+                            continue;
+                        }
                         let w = match w.trim() {
                             "HIDDEN CARDNAME can't block." => "cantblock_marker",
                             "HIDDEN Unblockable" | "HIDDEN CARDNAME can't be blocked." => {
@@ -1792,6 +1851,9 @@ impl<'a> Tx<'a> {
                     tgt = self.add_target(&p)?;
                     self.obj(&p, tgt)?
                 };
+                if skip_untap {
+                    out.push(Effect::SkipNextUntap { what: what.clone() });
+                }
                 if let Some(d) = p.get("Duration") {
                     let until_next_turn = match d.as_str() {
                         "Permanent" => false,
@@ -1937,8 +1999,40 @@ impl<'a> Tx<'a> {
                     "LibraryPosition",
                     "DefinedPlayer",
                     "ShuffleNonMandatory",
-                    "GainControl"
+                    "GainControl",
+                    "Duration"
                 );
+                match p.get("Duration").map(|s| s.as_str()) {
+                    None => {}
+                    Some("UntilHostLeavesPlay")
+                        if p.get("Origin").map(|s| s == "Battlefield").unwrap_or(false)
+                            && p.get("Destination").map(|s| s == "Exile").unwrap_or(false)
+                            && !p.contains_key("ChangeType") =>
+                    {
+                        if p.keys().any(|k| {
+                            k.starts_with("Condition")
+                                || k == "IsPresent"
+                                || k == "CheckSVar"
+                                || k == "UnlessCost"
+                        }) {
+                            fail("conditional exile until leaves");
+                            return None;
+                        }
+                        tgt = self.add_target(&p)?;
+                        let what = self.obj(&p, tgt)?;
+                        out.push(Effect::ExileLinked { what });
+                        if let Some(sub) = p.get("SubAbility") {
+                            let body = self.face.svars.get(sub)?.clone();
+                            self.remembered = p.contains_key("RememberChanged");
+                            out.extend(self.effects(&body, depth + 1)?);
+                        }
+                        return Some(out);
+                    }
+                    Some(d) => {
+                        fail(format!("ChangeZone duration {d}"));
+                        return None;
+                    }
+                }
                 let origin = p.get("Origin")?.as_str();
                 let dest = p.get("Destination")?.as_str();
                 if origin == "Battlefield"
@@ -2609,7 +2703,7 @@ impl<'a> Tx<'a> {
         self.remembered = p.contains_key("RememberChanged")
             || p.contains_key("RememberTargets")
             || p.contains_key("RememberLKI")
-            || (api == "PeekAndReveal"
+            || (matches!(api.as_str(), "PeekAndReveal" | "RevealHand")
                 && (p.contains_key("RememberRevealed") || p.contains_key("RememberPeeked")));
         self.peeked_one = self.remembered && peek_one;
         self.remembered_target = self.remembered && self.targets.len() > n_targets_before;
@@ -5559,6 +5653,34 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         }
                     }
                     cost.activate_if = condition(&q, ff)?;
+                }
+                if let Some(ph) = p.get("ActivationPhases") {
+                    let step = |n: &str| -> Option<Step> {
+                        Some(match n.trim() {
+                            "Upkeep" => Step::Upkeep,
+                            "Draw" => Step::Draw,
+                            "Main1" => Step::Main1,
+                            "BeginCombat" => Step::BeginCombat,
+                            "Declare Attackers" => Step::DeclareAttackers,
+                            "Declare Blockers" => Step::DeclareBlockers,
+                            "FirstStrikeDamage" | "Combat Damage" => Step::CombatDamage,
+                            "EndCombat" => Step::EndCombat,
+                            "Main2" => Step::Main2,
+                            "End of Turn" => Step::End,
+                            "Cleanup" => Step::Cleanup,
+                            _ => return None,
+                        })
+                    };
+                    for part in ph.split(',') {
+                        let (lo, hi) = part.split_once("->").unwrap_or((part, part));
+                        match (step(lo), step(hi)) {
+                            (Some(a), Some(b)) => cost.steps.push((a, b)),
+                            _ => {
+                                fail(format!("activation phase {part}"));
+                                return None;
+                            }
+                        }
+                    }
                 }
                 if let Some(l) = p.get("ActivationLimit") {
                     cost.per_turn_limit = Some(l.parse().ok().or_else(|| {

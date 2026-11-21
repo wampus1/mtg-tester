@@ -73,6 +73,9 @@ impl GameState {
         if s.nonbasic && tl.has_super(mtg_cards::Supertype::Basic) {
             return false;
         }
+        if s.snow && !tl.has_super(mtg_cards::Supertype::Snow) {
+            return false;
+        }
         if let Some(t) = s.token {
             if o.is_token != t {
                 return false;
@@ -231,6 +234,9 @@ impl GameState {
             return false;
         }
         if s.nonbasic && tl.has_super(mtg_cards::Supertype::Basic) {
+            return false;
+        }
+        if s.snow && !tl.has_super(mtg_cards::Supertype::Snow) {
             return false;
         }
         if s.token.map(|t| o.is_token != t).unwrap_or(false)
@@ -2252,6 +2258,53 @@ impl GameState {
                     );
                 }
             }
+            Effect::SkipNextUntap { what } => {
+                for o in self.objects_of(&what, r) {
+                    self.obj_mut(o).skip_next_untap = true;
+                }
+            }
+            Effect::RevealHand { who } => {
+                r.previous = self
+                    .players_of(&who, r, bound)
+                    .into_iter()
+                    .flat_map(|p| self.hand(p).to_vec())
+                    .collect();
+            }
+            Effect::Amass { token, n } => {
+                let n = self.amount(&n, r).max(0);
+                let me = r.controller;
+                let army = self
+                    .battlefield_of(me)
+                    .find(|&id| self.chars(id).types.has_sub("Army"));
+                let army = match army {
+                    Some(a) => Some(a),
+                    None => self.create_token(&token, me, false),
+                };
+                if let Some(a) = army {
+                    let k = self.modified_quantity(a, Some(CounterKind::PlusOne), n);
+                    *self
+                        .obj_mut(a)
+                        .counters
+                        .entry(CounterKind::PlusOne)
+                        .or_insert(0) += k;
+                    r.previous = vec![a];
+                }
+            }
+            Effect::ExileLinked { what } => {
+                // 610.3c: if the source already left the battlefield, nothing is exiled.
+                let host_here = self
+                    .try_obj(r.source)
+                    .map(|o| o.zone == Zone::Battlefield)
+                    .unwrap_or(false);
+                if host_here {
+                    r.previous.clear();
+                    for o in self.objects_of(&what, r) {
+                        let n = self.move_to(o, Zone::Exile, false);
+                        self.linked_exiles.push((r.source, n));
+                        r.previous.push(n);
+                    }
+                }
+            }
             Effect::PeekTop { n, filter } => {
                 let n = self.amount(&n, r).clamp(0, 60) as usize;
                 let me = r.controller;
@@ -2903,7 +2956,9 @@ impl GameState {
 fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
     for e in effs {
         match e {
-            Effect::CreateToken { token, .. } => out.push(token.clone()),
+            Effect::CreateToken { token, .. } | Effect::Amass { token, .. } => {
+                out.push(token.clone())
+            }
             Effect::May { effects }
             | Effect::Unless { effects, .. }
             | Effect::PayThen { effects, .. }

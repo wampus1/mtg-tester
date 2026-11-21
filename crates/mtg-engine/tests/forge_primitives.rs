@@ -1402,3 +1402,50 @@ fn reveal_top_put_in_hand_lose_its_mana_value() {
     assert!(st.hand(0).iter().any(|&c| st.name(c) == "Bear"));
     assert_eq!(st.player(0).life, life - 2);
 }
+
+#[test]
+fn exile_until_leaves_amass_and_minus_counters() {
+    let priest = fdef("Jail Keeper", "{2}", "Creature — Human", Some(("2", "2")), None, "T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigExile | TriggerDescription$ When CARDNAME enters, exile target creature an opponent controls until CARDNAME leaves the battlefield.\nSVar:TrigExile:DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | ValidTgts$ Creature.OppCtrl | Duration$ UntilHostLeavesPlay");
+    let shrink = fdef("Wither Bolt", "{1}", "Instant", None, None, "A:SP$ PutCounter | ValidTgts$ Creature | CounterType$ M1M1 | CounterNum$ 2 | SpellDescription$ Put two -1/-1 counters on target creature.");
+    let army = fdef(
+        "Raise Army",
+        "{1}",
+        "Sorcery",
+        None,
+        None,
+        "A:SP$ Amass | Type$ Goblin | Num$ 2 | SpellDescription$ Amass Goblins 2.",
+    );
+    for d in [&priest, &shrink, &army] {
+        assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.faces[0].lines);
+    }
+    let mut w = world(
+        vec![priest, shrink, army],
+        &["Island", "Island", "Island", "Island"],
+        &["Bear"],
+        &["Jail Keeper", "Wither Bolt", "Raise Army"],
+    );
+    let st = &mut w.st;
+    let cast = |st: &mut GameState, n: &str, t: Option<Target>| {
+        let a = st
+            .legal_actions()
+            .into_iter()
+            .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == n && t.map(|t| targets == &[t]).unwrap_or(true)))
+            .unwrap_or_else(|| panic!("{n}"));
+        st.apply(a).unwrap();
+        resolve(st);
+    };
+    cast(st, "Jail Keeper", None);
+    assert!(on_battlefield(st, "Bear").is_empty(), "exiled");
+    let keeper = on_battlefield(st, "Jail Keeper")[0];
+    cast(st, "Wither Bolt", Some(Target::Object(keeper)));
+    assert!(
+        on_battlefield(st, "Jail Keeper").is_empty(),
+        "2/2 with two -1/-1 counters dies"
+    );
+    assert_eq!(on_battlefield(st, "Bear").len(), 1, "the bear returned");
+    cast(st, "Raise Army", None);
+    let a = on_battlefield(st, "Goblin Army");
+    assert_eq!(a.len(), 1);
+    assert_eq!(st.chars(a[0]).power, 2);
+    assert!(st.check_invariants().is_empty());
+}

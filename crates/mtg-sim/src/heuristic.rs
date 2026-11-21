@@ -256,6 +256,11 @@ fn target_harmful(effects: &[Effect], i: u8) -> Option<bool> {
             } if *t == i => Some(true),
             Effect::AddCounters {
                 what: ObjRef::Target(t),
+                kind: mtg_engine::state::CounterKind::MinusOne,
+                ..
+            } if *t == i => Some(true),
+            Effect::AddCounters {
+                what: ObjRef::Target(t),
                 ..
             }
             | Effect::Pump {

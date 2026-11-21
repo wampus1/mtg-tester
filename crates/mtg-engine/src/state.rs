@@ -168,6 +168,9 @@ pub struct GameObject {
     /// Cast with its kicker cost paid (kept when the permanent enters).
     #[serde(default)]
     pub kicked: bool,
+    /// Doesn't untap during its controller's next untap step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_next_untap: bool,
     /// A token copy "except it isn't legendary".
     #[serde(default)]
     pub nonlegendary: bool,
@@ -756,6 +759,9 @@ pub struct GameState {
     /// Objects to exile (true) or sacrifice (false) at the beginning of the next end step.
     #[serde(default)]
     pub at_end_step: Vec<(ObjectId, bool)>,
+    /// "Exile ... until this leaves the battlefield": (host, exiled card).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_exiles: Vec<(ObjectId, ObjectId)>,
     /// Token definitions by token key (appended to `defs` at game start).
     pub token_defs: BTreeMap<String, DefIdx>,
     /// Incremented whenever battlefield membership or attachment order changes.
