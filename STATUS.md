@@ -142,6 +142,17 @@ copies, modal triggers, impulse draw, delayed triggers, gain control, conditions
 objects, "can't be countered", target-only wrappers, permanent and until-your-next-turn pumps
 and effects.
 
+**Card coverage (round 6).** Tier A 34.4% (41.0% popularity-weighted), B 5.3% (12.5%).
+Added: spell copies (copy target spell, "copy it" cast triggers), convoke, extort, aura
+filters, mana of a type a land could produce, token and counter doublers (Doubling Season,
+Hardened Scales), Panharmonicon, extra land plays, cast-with-flash, can't-cast limits, attack
+taxes (Ghostly Prison), opponents' permanents entering tapped, doesn't-untap artifacts,
+sacrifice-outlet mana (Ashnod's Altar), land mana boosts (Wild Growth, Mana Flare), reanimation
+life loss, "untap up to N lands", filters whose alternatives have different properties.
+Approximations added and labelled: channel-style ability cost reductions are ignored (the full
+cost is paid); clone extras (Phyrexian Metamorph's artifact type) are not added; "untap up to
+N" picks your lands by a fixed rule.
+
 **Downloads.** `mtg` without a command sets itself up and opens the browser; the release
 workflow publishes ready-to-run zips (Windows, Mac, Linux) as the latest-build pre-release.
 
@@ -155,7 +166,7 @@ Forge, plugin SDK, packaging).
 
 ## Test suite
 `cargo test --release --workspace`: unit tests (mana solver incl. brute force with duplicate
-sources, RNG, parsing, stats), 13 rules scenarios, 12 effect scenarios, 26 primitive scenarios,
+sources, RNG, parsing, stats), 13 rules scenarios, 12 effect scenarios, 28 Forge primitive scenarios,
 fuzz and determinism tests, Forge translation and cross-check tests, goldfish and disruption
 reproducibility, comparison-procedure validation, anomaly and optimizer guard tests. Full-pool
 fuzz with Forge scripts: 1,500 games, 1.56 million actions, 0 invariant violations. CI workflow in `.github/workflows/ci.yml`.
@@ -167,9 +178,11 @@ fuzz with Forge scripts: 1,500 games, 1.56 million actions, 0 invariant violatio
   most disrupted games for slow decks; tune the presets before reading resilience numbers.
 - Pods: every seat uses the same heuristic pilot, which does not hold up interaction or play
   politics. Reference decks are template lists, not tuned decks.
-- Not implemented: replacement-effect framework, layers 1-5, kicker, protection, ward,
-  regeneration, sagas/classes, transform. (Flashback, overload, alternative costs, loyalty
-  abilities, filter-land mana and opponent counterspells/blocks are implemented.)
+- Not implemented: a general replacement-effect framework (only specific replacements:
+  damage, tokens, counters, enters tapped, can't be countered), layers 1-5, protection, ward,
+  classes, transform, morph, dice. (Kicker, regeneration, sagas, flashback, overload,
+  alternative costs, loyalty abilities, filter-land mana and opponent counterspells/blocks are
+  implemented.)
 - Approximations: "you may" effects are always taken; "any color" mana from spells uses the
   first commander color; scry keeps the original order of cards left on top; conditional
   enters-tapped lands always enter tapped; pain-land damage is modeled as life payment.
@@ -182,9 +195,9 @@ fuzz with Forge scripts: 1,500 games, 1.56 million actions, 0 invariant violatio
 1. Coverage: extend the Forge translator for the biggest gaps (conditional statics, counters-based
    properties, mana abilities with mana costs, modal triggers, planeswalker abilities,
    kicker/flashback), and add generated scenario tests from rulings.
-2. Coverage, in gap-report order: temporary effects and emblems ("Effect" API), impulse draw
-   (exile and play), copy effects, delayed triggers, triggers for damage dealt, combat
-   restrictions (can't block/attack), modal triggers, replacement effects, kicker, convoke.
+2. Coverage, in current gap-report order: "choose a card" effects, reveal-and-sort
+   (Fact or Fiction), cast-without-paying ("Play"), transform/set state, damage-dealt triggers
+   with "that much", replacement effects inside temporary effects, variable target counts.
 3. Phase 6: search-based pilot with determinization; combo and loop handling.
 4. Differential testing against Forge; more benchmark positions.
 
