@@ -121,6 +121,7 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             | TriggerEvent::Damage { .. } => "combat_damage_trigger",
             TriggerEvent::BlockPair { .. } => "attack_trigger",
             TriggerEvent::YouCastTargetingSelf(_) => "cast_payoff",
+            TriggerEvent::CycledSelf => "dies_value",
         };
         t.insert(name.into());
         if !matches!(tr.event, TriggerEvent::EntersSelf | TriggerEvent::DiesSelf) {

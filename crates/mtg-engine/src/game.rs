@@ -178,6 +178,7 @@ impl GameState {
                 nonlegendary: false,
                 kicked: false,
                 skip_next_untap: false,
+                echo_done: false,
                 chosen_type: None,
                 chosen_color: None,
                 alt: 0,

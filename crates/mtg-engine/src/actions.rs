@@ -1769,12 +1769,15 @@ impl GameState {
                         }
                         if ab.cost.discard_self {
                             let name = self.name(source);
-                            self.move_to(source, Zone::Graveyard(p), false);
+                            let new = self.move_to(source, Zone::Graveyard(p), false);
                             self.emit(EventKind::Discard {
                                 player: p,
                                 card: source,
                                 name,
                             });
+                            if ab.text.starts_with("Cycling") {
+                                self.on_cycled(new);
+                            }
                         }
                         self.zones.stack.push(StackItem::Ability(AbilityOnStack {
                             source,

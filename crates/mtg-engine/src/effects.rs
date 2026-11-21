@@ -76,6 +76,13 @@ impl GameState {
         if s.snow && !tl.has_super(mtg_cards::Supertype::Snow) {
             return false;
         }
+        if s.historic
+            && !(tl.has(CardType::Artifact)
+                || tl.has_super(mtg_cards::Supertype::Legendary)
+                || tl.has_sub("Saga"))
+        {
+            return false;
+        }
         if let Some(t) = s.token {
             if o.is_token != t {
                 return false;
@@ -237,6 +244,13 @@ impl GameState {
             return false;
         }
         if s.snow && !tl.has_super(mtg_cards::Supertype::Snow) {
+            return false;
+        }
+        if s.historic
+            && !(tl.has(CardType::Artifact)
+                || tl.has_super(mtg_cards::Supertype::Legendary)
+                || tl.has_sub("Saga"))
+        {
             return false;
         }
         if s.token.map(|t| o.is_token != t).unwrap_or(false)
@@ -578,7 +592,7 @@ impl GameState {
 
     // ---------- triggers ----------
 
-    fn queue_trigger(
+    pub(crate) fn queue_trigger(
         &mut self,
         source: ObjectId,
         def: DefIdx,
@@ -1028,6 +1042,25 @@ impl GameState {
             event_player,
         );
         (self.event_object_ctx, self.event_amount_ctx) = prev;
+    }
+
+    /// "When you cycle this card": its own triggers, from the graveyard.
+    pub(crate) fn on_cycled(&mut self, card: ObjectId) {
+        let Some(o) = self.try_obj(card) else {
+            return;
+        };
+        let (d, f, c) = (o.def, o.face, o.owner);
+        let idx: Vec<usize> = self
+            .face_of(card)
+            .triggers
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.event == TriggerEvent::CycledSelf)
+            .map(|(i, _)| i)
+            .collect();
+        for i in idx {
+            self.queue_trigger(card, d, f, c, i);
+        }
     }
 
     pub(crate) fn on_life_gained(&mut self, p: PlayerId) {
@@ -1602,6 +1635,12 @@ impl GameState {
             ObjRef::Attached => self
                 .try_obj(r.source)
                 .and_then(|o| o.attached_to)
+                .into_iter()
+                .collect(),
+            ObjRef::SelfCard => self
+                .try_obj(r.source)
+                .filter(|o| o.zone != Zone::Stack)
+                .map(|o| o.id)
                 .into_iter()
                 .collect(),
             ObjRef::EventObject => r
@@ -2304,6 +2343,23 @@ impl GameState {
                         n,
                         Awaiting::Sacrifice { player: p },
                     );
+                }
+            }
+            Effect::Echo { cost } => {
+                let here = self
+                    .try_obj(r.source)
+                    .map(|o| o.zone == Zone::Battlefield && !o.echo_done)
+                    .unwrap_or(false);
+                if here {
+                    self.obj_mut(r.source).echo_done = true;
+                    r.queue.push((
+                        Effect::Unless {
+                            payer: PlayerRef::You,
+                            cost,
+                            effects: vec![Effect::SacrificeObj { what: ObjRef::This }],
+                        },
+                        None,
+                    ));
                 }
             }
             Effect::SkipNextUntap { what } => {

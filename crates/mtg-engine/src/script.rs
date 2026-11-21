@@ -85,6 +85,9 @@ pub struct Selector {
     /// Snow.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snow: bool,
+    /// Historic: an artifact, a legendary, or a Saga.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub historic: bool,
     /// Alternatives with different properties: matches if any of them matches (the other
     /// fields are then unused).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -257,6 +260,9 @@ pub enum ObjRef {
     Previous,
     /// The object that caused the trigger (e.g. the spell that was cast).
     EventObject,
+    /// The source card in whatever zone it is (not on the stack): "return CARDNAME from
+    /// your graveyard".
+    SelfCard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -527,6 +533,11 @@ pub enum Effect {
         filter: Option<Selector>,
     },
     /// "It doesn't untap during its controller's next untap step."
+    /// Echo: the first time this resolves for the permanent, sacrifice it unless its
+    /// controller pays the cost.
+    Echo {
+        cost: ManaCost,
+    },
     SkipNextUntap {
         what: ObjRef,
     },
@@ -749,6 +760,8 @@ pub enum TriggerEvent {
         attacker: Selector,
         blocker: Selector,
     },
+    /// When you cycle this card (it triggers from the graveyard).
+    CycledSelf,
     /// Whenever you cast a spell that targets this (heroic).
     YouCastTargetingSelf(Selector),
     /// Whenever a matching source deals damage to a matching recipient. Selectors are from the
@@ -1081,6 +1094,7 @@ pub fn describe(e: &Effect) -> String {
         Bounce { what } => format!("return {what:?} to hand"),
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
+        Echo { cost } => format!("echo {cost}"),
         SkipNextUntap { what } => format!("{what:?} doesn't untap next untap step"),
         RevealHand { who } => format!("{who:?} reveals their hand"),
         Amass { token, n } => format!("amass {} {}", token.name, amt(n)),

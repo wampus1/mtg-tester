@@ -233,6 +233,7 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "Basic",
                         "nonBasic",
                         "Snow",
+                        "Historic",
                         "token",
                         "nonToken",
                         "untapped",
@@ -279,6 +280,10 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             sel.snow = true;
             continue;
         }
+        if head == "Historic" {
+            sel.historic = true;
+            continue;
+        }
         match ctype(head) {
             Some(Some(t)) => sel.any_type.push(t),
             Some(None) => {}
@@ -313,6 +318,7 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "Other" | "StrictlyOther" => sel.other = true,
             "Basic" => sel.basic = true,
             "Snow" => sel.snow = true,
+            "Historic" => sel.historic = true,
             "nonBasic" => sel.nonbasic = true,
             "token" => sel.token = Some(true),
             "nonToken" => sel.token = Some(false),
@@ -2326,7 +2332,10 @@ impl<'a> Tx<'a> {
                         || origin == "Battlefield")
                 {
                     // Move a defined object: "return it to the battlefield", "exile CARDNAME".
-                    let what = self.obj(&p, None)?;
+                    let mut what = self.obj(&p, None)?;
+                    if what == ObjRef::This && origin != "Battlefield" {
+                        what = ObjRef::SelfCard;
+                    }
                     match dest {
                         "Battlefield" => out.push(Effect::ReturnToBattlefield {
                             what,
@@ -3258,6 +3267,50 @@ fn keyword_line(
                 text: format!("{ty}cycling"),
             }));
         }
+        "Echo" => fd.triggers.push(TriggerDef {
+            condition: None,
+            event: TriggerEvent::UpkeepYours,
+            targets: vec![],
+            effects: vec![Effect::Echo {
+                cost: mana_cost(arg)?,
+            }],
+            text: format!("Echo {arg}"),
+            modes: vec![],
+            once_per_turn: false,
+        }),
+        "Unearth" => {
+            // Return from the graveyard with haste; exile it at the next end step.
+            fd.activated.push(ActivatedDef::Ability(AbilityDef {
+                cost: CostDef {
+                    mana: Some(mana_cost(arg)?),
+                    ..Default::default()
+                },
+                sorcery_speed: true,
+                zone: AbilityZone::Graveyard,
+                targets: vec![],
+                effects: vec![
+                    Effect::ReturnToBattlefield {
+                        what: ObjRef::SelfCard,
+                        tapped: false,
+                    },
+                    Effect::Pump {
+                        what: ObjRef::Previous,
+                        power: 0,
+                        toughness: 0,
+                        keywords: vec![Keyword::Haste],
+                    },
+                    Effect::AtEndStep {
+                        what: ObjRef::Previous,
+                        exile: true,
+                    },
+                ],
+                text: format!("Unearth {arg}"),
+            }));
+            return Some(LineStatus::Approximated(
+                "unearth: if it would leave the battlefield another way, it is not exiled instead"
+                    .into(),
+            ));
+        }
         "Cycling" => {
             fd.activated.push(ActivatedDef::Ability(AbilityDef {
                 cost: CostDef {
@@ -3686,6 +3739,20 @@ fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Co
         if c == "NotPlayerTurn" {
             return Some(Some(Condition::NotYourTurn));
         }
+        if c == "Threshold" {
+            // Seven or more cards in your graveyard.
+            return Some(Some(Condition::AmountIn {
+                amount: Amount::CountZone {
+                    zone: "graveyard".into(),
+                    filter: Selector {
+                        controller: Some(Who::You),
+                        ..Default::default()
+                    },
+                },
+                min: 7,
+                max: None,
+            }));
+        }
         fail(format!("condition {c}"));
         return None;
     }
@@ -3765,6 +3832,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
         {
             TriggerEvent::YouCastTargetingSelf(valid(vc.unwrap_or("Card"))?)
         }
+        "Cycled" if vc == Some("Card.Self") => TriggerEvent::CycledSelf,
         "AttackerBlockedByCreature" => TriggerEvent::BlockPair {
             attacker: valid(vc.unwrap_or("Creature"))?,
             blocker: valid(

@@ -171,6 +171,9 @@ pub struct GameObject {
     /// Doesn't untap during its controller's next untap step.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_next_untap: bool,
+    /// Echo has been dealt with (its first upkeep under this control passed).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub echo_done: bool,
     /// A token copy "except it isn't legendary".
     #[serde(default)]
     pub nonlegendary: bool,

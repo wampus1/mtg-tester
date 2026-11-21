@@ -525,8 +525,10 @@ impl HeuristicPilot {
                     .map(|c| c.mana_value())
                     .unwrap_or(99);
                 let my_turn = view.active == view.me;
-                let pay =
-                    view.mana_available >= cost && (!my_turn || view.mana_available >= cost + 2);
+                // Paying to keep our own permanent (echo, upkeep costs) is always worth it.
+                let keeps_ours = prompt.contains("to prevent: sacrifice This");
+                let pay = view.mana_available >= cost
+                    && (!my_turn || keeps_ours || view.mana_available >= cost + 2);
                 let want = Action::ChooseOption(if pay { 1 } else { 0 });
                 return Choice {
                     index: find(&|a| *a == want).unwrap_or(0),

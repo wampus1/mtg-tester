@@ -1511,3 +1511,62 @@ fn heroic_and_blocked_by_triggers() {
         "the wall pinged the attacker"
     );
 }
+
+#[test]
+fn echo_unearth_and_cycling_trigger() {
+    let echo = fdef(
+        "Echo Beast",
+        "{1}",
+        "Creature — Bear",
+        Some(("3", "3")),
+        None,
+        "K:Echo:2",
+    );
+    let undead = fdef(
+        "Grave Rider",
+        "{1}",
+        "Creature — Goblin",
+        Some(("2", "1")),
+        None,
+        "K:Unearth:1",
+    );
+    let cyc = fdef("Cycle Gift", "{5}", "Sorcery", None, None, "K:Cycling:1\nT:Mode$ Cycled | ValidCard$ Card.Self | Execute$ TrigGain | TriggerDescription$ When you cycle CARDNAME, you gain 3 life.\nSVar:TrigGain:DB$ GainLife | LifeAmount$ 3");
+    assert_eq!(echo.tier, Tier::A, "{:?}", echo.faces[0].lines);
+    assert_eq!(undead.tier, Tier::B, "{:?}", undead.faces[0].lines);
+    assert_eq!(cyc.tier, Tier::A, "{:?}", cyc.faces[0].lines);
+    let mut w = world(
+        vec![echo, undead, cyc],
+        &["Island", "Island", "Island", "Echo Beast"],
+        &[],
+        &["Cycle Gift"],
+    );
+    let st = &mut w.st;
+    let d = w.defs.iter().position(|d| d.name == "Grave Rider").unwrap() as u32;
+    let gy = st.create_object_for_test(d, 0, Zone::Graveyard(0));
+    st.zones.graveyard[0].push(gy);
+    st.players[0].starting_cards += 1;
+    let life = st.player(0).life;
+    let cycle = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Activate { source, .. } if st.name(*source) == "Cycle Gift"))
+        .expect("cycling");
+    st.apply(cycle).unwrap();
+    resolve(st);
+    assert_eq!(st.player(0).life, life + 3, "cycling trigger");
+    assert!(
+        activate(st, "Grave Rider", 0, |_| true),
+        "unearth from the graveyard"
+    );
+    assert_eq!(on_battlefield(st, "Grave Rider").len(), 1);
+    pass_until(st, Step::Main1, 2);
+    resolve(st);
+    assert!(
+        on_battlefield(st, "Grave Rider").is_empty(),
+        "exiled at end step"
+    );
+    assert!(st.zones.exile.iter().any(|&c| st.name(c) == "Grave Rider"));
+    // Echo: the upkeep payment kept the beast (3 Islands, cost 2).
+    assert_eq!(on_battlefield(st, "Echo Beast").len(), 1);
+    assert!(st.check_invariants().is_empty());
+}
