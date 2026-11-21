@@ -4797,6 +4797,69 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             "K" => keyword_line(v, &mut fd, &ff.svars),
             "R" => replacement_line(&p, ff, &mut fd),
             "S" => static_line(&p, ff, &mut fd).map(|_| LineStatus::Implemented),
+            "T" if p.get("Mode").map(|s| s == "TapsForMana").unwrap_or(false)
+                && p.get("Static").map(|s| s == "True").unwrap_or(false) =>
+            {
+                (|| {
+                    // "Whenever enchanted land is tapped for mana, add an additional {G}."
+                    known_or_fail(&p, &["Mode", "ValidCard", "Activator", "Execute", "Static"])?;
+                    let vc = p.get("ValidCard")?;
+                    let attached = vc == "Card.AttachedBy";
+                    let filter = if attached {
+                        Selector::default()
+                    } else {
+                        valid(vc)?
+                    };
+                    let you_only = match p.get("Activator").map(|s| s.as_str()) {
+                        None => false,
+                        Some("You") => true,
+                        _ => {
+                            fail("TapsForMana activator");
+                            return None;
+                        }
+                    };
+                    let ep = params(ff.svars.get(p.get("Execute")?)?);
+                    if ep.contains_key("SubAbility") {
+                        fail("TapsForMana effect");
+                        return None;
+                    }
+                    let extra = match ep.get("DB").map(|s| s.as_str()) {
+                        Some("Mana") if ep.get("Amount").map(|a| a == "1").unwrap_or(true) => {
+                            match ep.get("Produced").map(|s| s.as_str()) {
+                                Some("Chosen") => "chosen".to_string(),
+                                Some(x)
+                                    if x.split_whitespace()
+                                        .all(|l| ManaType::from_letter(l).is_some()) =>
+                                {
+                                    x.to_string()
+                                }
+                                _ => {
+                                    fail("TapsForMana produced");
+                                    return None;
+                                }
+                            }
+                        }
+                        Some("ManaReflected")
+                            if ep.get("ColorOrType").map(|s| s.as_str()) == Some("Type")
+                                && ep.get("ReflectProperty").map(|s| s.as_str())
+                                    == Some("Produced") =>
+                        {
+                            "same".to_string()
+                        }
+                        _ => {
+                            fail("TapsForMana effect");
+                            return None;
+                        }
+                    };
+                    fd.statics.push(StaticDef::ManaBoost {
+                        attached,
+                        filter,
+                        you_only,
+                        extra,
+                    });
+                    Some(LineStatus::Implemented)
+                })()
+            }
             "T" => (|| {
                 // Forge bookkeeping triggers (forget remembered cards, clean up) have no game
                 // effect here: this engine tracks those links itself.

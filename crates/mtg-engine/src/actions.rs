@@ -195,6 +195,20 @@ impl GameState {
                 }
             }
         }
+        let mut boosts = vec![];
+        for s in self.static_sources() {
+            for st in &self.face_of(s).statics {
+                if let StaticDef::ManaBoost {
+                    attached,
+                    filter,
+                    you_only,
+                    extra,
+                } = st
+                {
+                    boosts.push((s, *attached, filter.clone(), *you_only, extra.clone()));
+                }
+            }
+        }
         let type_adders = self.zones.battlefield.iter().any(|&b| {
             self.face_of(b)
                 .statics
@@ -402,6 +416,66 @@ impl GameState {
                                 input_generic: 0,
                             });
                             om.push((false, true));
+                        }
+                    }
+                }
+            }
+            // Mana boosts (Wild Growth, Mana Flare): extra units when this is tapped for mana.
+            for (bsrc, attached, filter, you_only, extra) in &boosts {
+                let ok = if *attached {
+                    self.obj(*bsrc).attached_to == Some(id)
+                } else {
+                    (!*you_only || self.obj(*bsrc).controller == p)
+                        && self.matches(filter, self.obj(*bsrc).controller, Some(*bsrc), id)
+                };
+                if !ok {
+                    continue;
+                }
+                if extra == "same" {
+                    // One more of the type produced: split one-unit options with a choice of
+                    // types into one option per type, then double that unit.
+                    let mut new_opts = vec![];
+                    let mut new_om = vec![];
+                    for (opt, m) in options.drain(..).zip(om.drain(..)) {
+                        if m.1 && opt.slots.len() == 1 && !opt.same_type {
+                            for t in opt.slots[0].choices.iter() {
+                                let mut o2 = opt.clone();
+                                let one = OutputSlot {
+                                    choices: ManaTypeSet::of(&[t]),
+                                };
+                                o2.slots = vec![one.clone(), one];
+                                new_opts.push(o2);
+                                new_om.push(m);
+                            }
+                        } else {
+                            new_opts.push(opt);
+                            new_om.push(m);
+                        }
+                    }
+                    options = new_opts;
+                    om = new_om;
+                    continue;
+                }
+                for (opt, (_, tap)) in options.iter_mut().zip(om.iter()) {
+                    if !*tap {
+                        continue;
+                    }
+                    match extra.as_str() {
+                        "chosen" => {
+                            if let Some(c) = self.obj(*bsrc).chosen_color {
+                                opt.slots.push(OutputSlot {
+                                    choices: ManaTypeSet::of(&[ManaType::from_color(c)]),
+                                });
+                            }
+                        }
+                        letters => {
+                            for l in letters.split_whitespace() {
+                                if let Some(t) = ManaType::from_letter(l) {
+                                    opt.slots.push(OutputSlot {
+                                        choices: ManaTypeSet::of(&[t]),
+                                    });
+                                }
+                            }
                         }
                     }
                 }

@@ -1225,3 +1225,25 @@ fn sacrifice_outlet_pays_mana() {
     assert!(st.mana_available(0) < 3, "sacrifices are not budgeted");
     let _ = pay;
 }
+
+#[test]
+fn land_mana_boosts() {
+    let growth = fdef("Wild Sprout", "{G}", "Enchantment — Aura", None, None, "K:Enchant:Land\nT:Mode$ TapsForMana | ValidCard$ Card.AttachedBy | Execute$ TrigMana | Static$ True | TriggerDescription$ Whenever enchanted land is tapped for mana, its controller adds an additional {G}.\nSVar:TrigMana:DB$ Mana | Produced$ G | Amount$ 1 | Defined$ TriggeredCardController");
+    let flare = fdef("Land Flare", "{2}{R}", "Enchantment", None, None, "T:Mode$ TapsForMana | ValidCard$ Land | Activator$ You | Execute$ TrigMana | TriggerZones$ Battlefield | Static$ True | TriggerDescription$ Whenever you tap a land for mana, add one mana of any type that land produced.\nSVar:TrigMana:DB$ ManaReflected | ColorOrType$ Type | ReflectProperty$ Produced | Defined$ You");
+    assert_eq!(growth.tier, Tier::A, "{:?}", growth.faces[0].lines);
+    assert_eq!(flare.tier, Tier::A, "{:?}", flare.faces[0].lines);
+    let mut w = world(vec![growth, flare], &["Island", "Land Flare"], &[], &[]);
+    let st = &mut w.st;
+    let island = on_battlefield(st, "Island")[0];
+    let d = w.defs.iter().position(|d| d.name == "Wild Sprout").unwrap() as u32;
+    let sprout = st.create_object_for_test(d, 0, Zone::Battlefield);
+    st.zones.battlefield.push(sprout);
+    st.obj_mut(sprout).attached_to = Some(island);
+    st.bf_version += 1;
+    let ok = |s: &str| {
+        st.find_payment(0, &mtg_cards::ManaCost::parse(s).unwrap())
+            .is_some()
+    };
+    assert!(ok("{U}{U}{G}"), "Island + flare U + sprout G");
+    assert!(!ok("{U}{U}{U}"));
+}

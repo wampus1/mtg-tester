@@ -288,6 +288,18 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// "Whenever enchanted land / a land you control is tapped for mana, add an additional ..."
+    /// (Wild Growth, Mana Flare): extra output on the tapped permanent's mana abilities.
+    ManaBoost {
+        /// Applies to the permanent this is attached to (otherwise to matching permanents).
+        attached: bool,
+        filter: crate::script::Selector,
+        /// Only when the source's controller taps (otherwise any player).
+        you_only: bool,
+        /// "G" etc.: fixed extra units; "chosen": the source's chosen color; "same": one more
+        /// of the type the permanent produced.
+        extra: String,
+    },
     /// "Creatures can't attack you (or your planeswalkers) unless their controller pays {N}
     /// for each of those creatures" (Ghostly Prison).
     AttackTax {
