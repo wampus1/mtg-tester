@@ -288,6 +288,8 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// Permanents in scope don't untap during their controller's untap step.
+    NoUntap(BuffScope),
     /// A triggered ability of a temporary effect itself ("until end of turn, whenever ...").
     EffectTrigger(Box<crate::script::TriggerDef>),
     /// "Whenever enchanted land / a land you control is tapped for mana, add an additional ..."

@@ -190,7 +190,12 @@ impl GameState {
                 crate::script::StatKind::Toughness => toughness,
                 crate::script::StatKind::ManaValue => f.mana_cost.mana_value() as i32,
             };
-            if !cmp.test(v, *n) {
+            let n = if *n == crate::script::X_SENTINEL {
+                self.x_ctx.get() as i32
+            } else {
+                *n
+            };
+            if !cmp.test(v, n) {
                 return false;
             }
         }
@@ -566,7 +571,12 @@ impl GameState {
                 crate::script::StatKind::Toughness => f.toughness.unwrap_or(0),
                 crate::script::StatKind::ManaValue => f.mana_cost.mana_value() as i32,
             };
-            if !cmp.test(v, *n) {
+            let n = if *n == crate::script::X_SENTINEL {
+                self.x_ctx.get() as i32
+            } else {
+                *n
+            };
+            if !cmp.test(v, n) {
                 return false;
             }
         }
@@ -1770,6 +1780,7 @@ impl GameState {
     }
 
     fn exec(&mut self, r: &mut Resolution, e: Effect, bound: Option<PlayerId>) {
+        self.x_ctx.set(r.x);
         let src_name = self.defs[r.def as usize].name.clone();
         if self.config.record_events {
             self.emit(EventKind::EffectApplied {
@@ -2394,6 +2405,47 @@ impl GameState {
                         n,
                         Awaiting::Sacrifice { player: p },
                     );
+                }
+            }
+            Effect::GainProtection {
+                what,
+                color,
+                chosen,
+            } => {
+                let c = if chosen {
+                    self.try_obj(r.source).and_then(|o| o.chosen_color)
+                } else if color.is_some() {
+                    color
+                } else {
+                    // Most common color among opponents' permanents.
+                    let me = r.controller;
+                    let mut best = (0, None);
+                    for col in mtg_cards::Color::ALL {
+                        let n = self
+                            .zones
+                            .battlefield
+                            .iter()
+                            .filter(|&&b| {
+                                self.obj(b).controller != me && self.chars(b).colors.contains(col)
+                            })
+                            .count();
+                        if n > best.0 {
+                            best = (n, Some(col));
+                        }
+                    }
+                    best.1
+                };
+                if let Some(c) = c {
+                    let mut ks = KeywordSet::default();
+                    ks.insert(Keyword::protection_from(c));
+                    for o in self.objects_of(&what, r) {
+                        self.eot_pumps.push(EotPump {
+                            object: o,
+                            power: 0,
+                            toughness: 0,
+                            keywords: ks,
+                        });
+                    }
                 }
             }
             Effect::ChooseForSource { what } => {

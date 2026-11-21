@@ -66,6 +66,7 @@ impl GameState {
             temp_remembered: std::cell::Cell::new(usize::MAX),
             event_object_ctx: None,
             event_amount_ctx: None,
+            x_ctx: Default::default(),
             convoke_ctx: Default::default(),
             config,
         };
@@ -777,12 +778,27 @@ impl GameState {
         match step {
             Step::Untap => {
                 let mut count = 0;
+                let mut held: Vec<ObjectId> = vec![];
+                for s in self.static_sources() {
+                    for st in &self.face_of(s).statics {
+                        if let crate::behavior::StaticDef::NoUntap(scope) = st {
+                            for id in self.battlefield_of(ap) {
+                                if self.in_scope_pub(scope, s, id) {
+                                    held.push(id);
+                                }
+                            }
+                        }
+                    }
+                }
                 for id in self.battlefield_of(ap).collect::<Vec<_>>() {
                     if self.obj(id).skip_next_untap {
                         self.obj_mut(id).skip_next_untap = false;
                         continue;
                     }
-                    if self.obj(id).tapped && !self.has_kw(id, Keyword::DoesntUntap) {
+                    if self.obj(id).tapped
+                        && !self.has_kw(id, Keyword::DoesntUntap)
+                        && !held.contains(&id)
+                    {
                         self.obj_mut(id).tapped = false;
                         count += 1;
                     }

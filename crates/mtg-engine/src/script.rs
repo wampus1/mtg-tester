@@ -94,6 +94,9 @@ pub struct Selector {
     pub or: Vec<Selector>,
 }
 
+/// In a selector comparison, "X" of the resolving spell or ability ("mana value X or less").
+pub const X_SENTINEL: i32 = i32::MIN + 1;
+
 fn is_zero(x: &u8) -> bool {
     *x == 0
 }
@@ -538,6 +541,16 @@ pub enum Effect {
         filter: Option<Selector>,
     },
     /// "It doesn't untap during its controller's next untap step."
+    /// "Gains protection from the color of your choice until end of turn" (choice by a fixed
+    /// rule: the most common color among opponents' permanents), or from a given color.
+    GainProtection {
+        what: ObjRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<mtg_cards::Color>,
+        /// Use the source's chosen color.
+        #[serde(default)]
+        chosen: bool,
+    },
     /// "Choose a color" / "choose a creature type" for the source (fixed rule: the most common
     /// among the controller's cards).
     ChooseForSource {
@@ -1126,6 +1139,7 @@ pub fn describe(e: &Effect) -> String {
         Echo { cost } => format!("echo {cost}"),
         FlipCoin { .. } => "flip a coin".into(),
         ChooseForSource { what } => format!("choose a {what}"),
+        GainProtection { what, .. } => format!("{what:?} gains protection from a color"),
         SkipNextUntap { what } => format!("{what:?} doesn't untap next untap step"),
         RevealHand { who } => format!("{who:?} reveals their hand"),
         Amass { token, n } => format!("amass {} {}", token.name, amt(n)),
@@ -1315,6 +1329,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | CopyToken { what, .. }
             | CopySpell { what, .. }
             | ExileLinked { what }
+            | GainProtection { what, .. }
             | SkipNextUntap { what }
             | GainControl { what, .. }
             | PutOnLibrary { what, .. }

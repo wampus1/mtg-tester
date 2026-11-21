@@ -437,6 +437,16 @@ fn stat_prop(p: &str) -> Option<(crate::script::StatKind, crate::script::Cmp, i3
         return None;
     }
     let cmp = crate::script::Cmp::parse(&rest[..2])?;
+    if &rest[2..] == "X"
+        && SVAR_CTX.with(|c| {
+            c.borrow()
+                .get("X")
+                .map(|x| x == "Count$xPaid")
+                .unwrap_or(false)
+        })
+    {
+        return Some((stat, cmp, crate::script::X_SENTINEL));
+    }
     let n: i32 = rest[2..].parse().ok()?;
     Some((stat, cmp, n))
 }
@@ -683,9 +693,10 @@ impl<'a> Tx<'a> {
                 "TargetedPlayer" | "TargetedController" | "Targeted" | "ParentTarget" => {
                     PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
                 }
-                "TriggeredPlayer" | "TriggeredActivator" | "TriggeredCardController" => {
-                    PlayerRef::EventPlayer
-                }
+                "TriggeredPlayer"
+                | "TriggeredActivator"
+                | "TriggeredCardController"
+                | "TriggeredTarget" => PlayerRef::EventPlayer,
                 "Remembered" | "Player.IsRemembered" if self.iter_player => PlayerRef::Iterated,
                 d => {
                     fail(format!("Defined player {d}"));
@@ -947,6 +958,48 @@ impl<'a> Tx<'a> {
                     }
                 };
                 out.push(Effect::RevealHand { who });
+            }
+            "Protection" => {
+                allow!("Gains", "Choices");
+                tgt = self.add_target(&p)?;
+                let what = self.obj(&p, tgt)?;
+                let (color, chosen) = match p.get("Gains").map(|s| s.as_str()) {
+                    Some("Choice")
+                        if p.get("Choices").map(|c| c == "AnyColor").unwrap_or(false) =>
+                    {
+                        self.notes.push(
+                            "the protection color is chosen by a fixed rule: the most common color among opponents' permanents".into(),
+                        );
+                        (None, false)
+                    }
+                    Some("ChosenColor") => (None, true),
+                    Some(c) => match mtg_cards::Color::ALL.iter().find(|x| {
+                        format!("{x:?}").to_lowercase()
+                            == match c {
+                                "white" => "w",
+                                "blue" => "u",
+                                "black" => "b",
+                                "red" => "r",
+                                "green" => "g",
+                                _ => "?",
+                            }
+                    }) {
+                        Some(x) => (Some(*x), false),
+                        None => {
+                            fail(format!("protection from {c}"));
+                            return None;
+                        }
+                    },
+                    None => {
+                        fail("protection gains");
+                        return None;
+                    }
+                };
+                out.push(Effect::GainProtection {
+                    what,
+                    color,
+                    chosen,
+                });
             }
             "ChooseColor" | "ChooseType" => {
                 allow!("Type", "AILogic");
@@ -5204,6 +5257,39 @@ fn replacement_line(
 ) -> Option<LineStatus> {
     if p.get("Event").map(|s| s.as_str()) == Some("DamageDone") {
         return damage_replacement(p, face, fd);
+    }
+    if p.get("Event").map(|s| s.as_str()) == Some("Untap")
+        && p.get("ValidStepTurnToController").map(|s| s.as_str()) == Some("You")
+        && p.get("Layer").map(|s| s.as_str()) == Some("CantHappen")
+        && p.get("ValidCard")
+            .map(|s| s != "Card.Self")
+            .unwrap_or(false)
+    {
+        // "Enchanted creature doesn't untap during its controller's untap step."
+        known_or_fail(
+            p,
+            &[
+                "Event",
+                "ActiveZones",
+                "ValidCard",
+                "ValidStepTurnToController",
+                "Layer",
+            ],
+        )?;
+        let vc = p.get("ValidCard")?;
+        let scope = match vc.as_str() {
+            "Creature.EnchantedBy"
+            | "Card.EnchantedBy"
+            | "Permanent.EnchantedBy"
+            | "Card.AttachedBy"
+            | "Creature.AttachedBy"
+            | "Artifact.EnchantedBy"
+            | "Land.EnchantedBy"
+            | "Creature.EquippedBy" => crate::behavior::BuffScope::Attached,
+            v => crate::behavior::BuffScope::Matching(valid(v)?),
+        };
+        fd.statics.push(StaticDef::NoUntap(scope));
+        return Some(LineStatus::Implemented);
     }
     if p.get("Event").map(|s| s.as_str()) == Some("Untap")
         && p.get("ValidCard").map(|s| s.as_str()) == Some("Card.Self")

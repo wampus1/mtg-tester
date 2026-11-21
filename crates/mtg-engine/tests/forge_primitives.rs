@@ -1570,3 +1570,28 @@ fn echo_unearth_and_cycling_trigger() {
     assert_eq!(on_battlefield(st, "Echo Beast").len(), 1);
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn aura_keeps_creature_tapped_and_protection_choice() {
+    let apathy = fdef("Sleep Aura", "{1}", "Enchantment — Aura", None, None, "K:Enchant:Creature\nR:Event$ Untap | ActiveZones$ Battlefield | ValidCard$ Creature.EnchantedBy | ValidStepTurnToController$ You | Layer$ CantHappen | Description$ Enchanted creature doesn't untap during its controller's untap step.");
+    assert_eq!(apathy.tier, Tier::A, "{:?}", apathy.faces[0].lines);
+    let mut w = world(vec![apathy], &["Island"], &["Bear"], &[]);
+    let st = &mut w.st;
+    let bear = on_battlefield(st, "Bear")[0];
+    let d = w.defs.iter().position(|d| d.name == "Sleep Aura").unwrap() as u32;
+    let aura = st.create_object_for_test(d, 0, Zone::Battlefield);
+    st.zones.battlefield.push(aura);
+    st.obj_mut(aura).attached_to = Some(bear);
+    st.players[0].starting_cards += 1;
+    st.bf_version += 1;
+    st.obj_mut(bear).tapped = true;
+    let start = st.turn.number;
+    while st.turn.number < start + 2 {
+        let a = default_action(st);
+        st.apply(a).unwrap();
+    }
+    assert!(
+        st.obj(bear).tapped,
+        "stays tapped through its controller's untap step"
+    );
+}

@@ -785,6 +785,9 @@ pub struct GameState {
     /// The amount of the event whose triggers are being scanned (scratch).
     #[serde(skip)]
     pub event_amount_ctx: Option<i32>,
+    /// X of the effect being executed (for "mana value X or less" selectors).
+    #[serde(skip)]
+    pub x_ctx: std::cell::Cell<u32>,
     /// Paying for a convoke spell: untapped creatures are mana sources (scratch).
     #[serde(skip)]
     pub convoke_ctx: std::cell::Cell<bool>,
