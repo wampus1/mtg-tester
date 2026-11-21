@@ -203,6 +203,11 @@ pub enum Amount {
     Opponents,
     /// Counters of this kind the controller has (energy).
     YourCounters(String),
+    /// About the objects the previous effect moved/remembered: how many, total mana value,
+    /// total power.
+    PreviousCount,
+    PreviousManaValue,
+    PreviousPower,
     /// The amount in the trigger event ("that much damage", "that much life").
     EventAmount,
     /// `yes` if `amount` compares true against `n`, else `no`.
@@ -509,6 +514,13 @@ pub enum Effect {
     Untap {
         what: ObjRef,
     },
+    /// "Look at / reveal the top N cards of your library": they become the remembered objects
+    /// (only those matching `filter`, if given). Nothing moves.
+    PeekTop {
+        n: Amount,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<Selector>,
+    },
     /// "You get {E}{E}": counters on players (energy, experience, ...).
     PlayerCounters {
         who: PlayerRef,
@@ -613,6 +625,9 @@ pub enum Effect {
         /// The taken cards go onto the battlefield instead of into the hand.
         #[serde(default)]
         to_battlefield: bool,
+        /// As many as possible must be taken ("put all of them into your hand").
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        mandatory: bool,
     },
     /// Return N permanents you control matching the selector to their owner's hand (you choose).
     ReturnChosen {
@@ -1013,6 +1028,9 @@ pub fn describe(e: &Effect) -> String {
         Amount::LifeGainedThisTurn => "the life you gained this turn".into(),
         Amount::Opponents => "the number of opponents".into(),
         Amount::YourCounters(k) => format!("your {} counters", k.to_lowercase()),
+        Amount::PreviousCount => "the number of those cards".into(),
+        Amount::PreviousManaValue => "its mana value".into(),
+        Amount::PreviousPower => "its power".into(),
         Amount::EventAmount => "that much".into(),
         Amount::Compare { yes, no, .. } => format!("{yes} or {no}"),
     };
@@ -1029,6 +1047,7 @@ pub fn describe(e: &Effect) -> String {
         Bounce { what } => format!("return {what:?} to hand"),
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
+        PeekTop { n, .. } => format!("look at the top {} card(s) of your library", amt(n)),
         PlayerCounters { who, counter, n } => {
             format!(
                 "{who:?} gets {} {} counter(s)",

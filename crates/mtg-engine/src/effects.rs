@@ -1384,6 +1384,19 @@ impl GameState {
                 .map(|o| *o.counters.get(&CounterKind::named(k)).unwrap_or(&0))
                 .unwrap_or(0),
             Amount::EventAmount => r.event_amount.unwrap_or(0),
+            Amount::PreviousCount => r.previous.len() as i32,
+            Amount::PreviousManaValue => r
+                .previous
+                .iter()
+                .filter(|&&o| self.try_obj(o).is_some())
+                .map(|&o| self.face_of(o).mana_cost.mana_value() as i32)
+                .sum(),
+            Amount::PreviousPower => r
+                .previous
+                .iter()
+                .filter(|&&o| self.try_obj(o).is_some())
+                .map(|&o| self.chars(o).power.max(0))
+                .sum(),
             other => self.eval_amount(other, r.controller, Some(r.source)),
         }
     }
@@ -1421,7 +1434,10 @@ impl GameState {
                 .unwrap_or(0),
             Amount::YourLife => self.player(me).life,
             Amount::LifeGainedThisTurn => self.player(me).life_gained_this_turn as i32,
-            Amount::EventAmount => 0,
+            Amount::EventAmount
+            | Amount::PreviousCount
+            | Amount::PreviousManaValue
+            | Amount::PreviousPower => 0,
             Amount::YourCounters(k) => *self.player(me).counters.get(k).unwrap_or(&0) as i32,
             Amount::Opponents => self
                 .seats
@@ -2236,6 +2252,22 @@ impl GameState {
                     );
                 }
             }
+            Effect::PeekTop { n, filter } => {
+                let n = self.amount(&n, r).clamp(0, 60) as usize;
+                let me = r.controller;
+                r.previous = self
+                    .library(me)
+                    .iter()
+                    .take(n)
+                    .copied()
+                    .filter(|&c| {
+                        filter
+                            .as_ref()
+                            .map(|f| self.matches(f, me, Some(r.source), c))
+                            .unwrap_or(true)
+                    })
+                    .collect();
+            }
             Effect::PlayerCounters { who, counter, n } => {
                 let n = self.amount(&n, r).max(0) as u32;
                 for p in self.players_of(&who, r, bound) {
@@ -2574,6 +2606,7 @@ impl GameState {
                 filter,
                 rest_to_graveyard,
                 to_battlefield,
+                mandatory,
             } => {
                 let p = r.controller;
                 let cards: Vec<ObjectId> =
@@ -2587,8 +2620,12 @@ impl GameState {
                     r,
                     p,
                     "dig: pick cards to put into your hand",
-                    opts,
-                    0,
+                    opts.clone(),
+                    if mandatory {
+                        take.min(opts.len() as u32)
+                    } else {
+                        0
+                    },
                     take,
                     Awaiting::Dig {
                         player: p,
@@ -2778,13 +2815,16 @@ impl GameState {
                 rest_to_graveyard,
                 to_battlefield,
             }) => {
+                r.previous.clear();
                 for c in &cards {
                     if picked.contains(c) && to_battlefield {
                         let n = self.move_to(*c, Zone::Battlefield, false);
                         self.enter_battlefield(n, player);
                         self.on_enter(n);
+                        r.previous.push(n);
                     } else if picked.contains(c) {
-                        self.move_to(*c, Zone::Hand(player), false);
+                        let n = self.move_to(*c, Zone::Hand(player), false);
+                        r.previous.push(n);
                     } else if rest_to_graveyard {
                         self.move_to(*c, Zone::Graveyard(player), false);
                     } else {

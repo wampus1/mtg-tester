@@ -164,6 +164,8 @@ struct Tx<'a> {
     self_trigger: bool,
     /// The remembered objects are exactly the previous effect's target.
     remembered_target: bool,
+    /// The previous effect looked at exactly the top card of your library (it is remembered).
+    peeked_one: bool,
     /// Translating a "whenever a player casts" trigger ("the triggered spell" is the cast spell).
     cast_trigger: bool,
 }
@@ -545,6 +547,13 @@ impl<'a> Tx<'a> {
             "Remembered$CardPower" | "RememberedLKI$CardPower" if self.remembered_target => {
                 return last.map(Amount::TargetPower)
             }
+            "Remembered$Amount" if self.remembered => return Some(Amount::PreviousCount),
+            "Remembered$CardManaCost" | "RememberedLKI$CardManaCost" if self.remembered => {
+                return Some(Amount::PreviousManaValue)
+            }
+            "Remembered$CardPower" | "RememberedLKI$CardPower" if self.remembered => {
+                return Some(Amount::PreviousPower)
+            }
             _ => {}
         }
         svar_amount(sv)
@@ -686,6 +695,7 @@ impl<'a> Tx<'a> {
                 {
                     ObjRef::Previous
                 }
+                "TopOfLibrary" if self.peeked_one => ObjRef::Previous,
                 "TriggeredCard" | "TriggeredNewCardLKICopy" | "TriggeredCardLKICopy"
                     if self.self_trigger =>
                 {
@@ -741,6 +751,7 @@ impl<'a> Tx<'a> {
         let mut out = vec![];
         let tgt;
         let n_targets_before = self.targets.len();
+        let mut peek_one = false;
         macro_rules! allow {
             ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "RememberChanged", "RememberLKI", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
         }
@@ -868,6 +879,30 @@ impl<'a> Tx<'a> {
                 } else {
                     Effect::Untap { what }
                 });
+            }
+            "PeekAndReveal" => {
+                allow!(
+                    "PeekAmount",
+                    "RememberRevealed",
+                    "RememberPeeked",
+                    "NoPeek",
+                    "NoReveal",
+                    "RevealValid",
+                    "RevealOptional"
+                );
+                if p.get("Defined").map(|d| d != "You").unwrap_or(false)
+                    || p.contains_key("ValidTgts")
+                {
+                    fail("PeekAndReveal of another player");
+                    return None;
+                }
+                let n = self.amount(p.get("PeekAmount"), 1)?;
+                let filter = match p.get("RevealValid") {
+                    Some(v) => Some(valid(v)?),
+                    None => None,
+                };
+                peek_one = n == Amount::N(1);
+                out.push(Effect::PeekTop { n, filter });
             }
             "CopySpellAbility" => {
                 // "Copy target spell" / "copy that spell": the copy keeps the original's targets.
@@ -1372,6 +1407,7 @@ impl<'a> Tx<'a> {
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    peeked_one: false,
                     remembered_target: false,
                 };
                 let effects = t2.effects(&body, depth + 1)?;
@@ -2398,10 +2434,30 @@ impl<'a> Tx<'a> {
                         return None;
                     }
                 };
-                let n: u32 = p.get("DigNum")?.parse().ok()?;
+                if p.get("Defined").map(|d| d != "You").unwrap_or(false) {
+                    fail("Dig of another player's library");
+                    return None;
+                }
+                let Some(n) = p
+                    .get("DigNum")
+                    .map(|s| s.as_str())
+                    .unwrap_or("1")
+                    .parse::<u32>()
+                    .ok()
+                else {
+                    fail("Dig variable number");
+                    return None;
+                };
                 let take: u32 = match p.get("ChangeNum").map(|s| s.as_str()) {
                     None => 1,
-                    Some(x) => x.parse().ok()?,
+                    Some("All") => n,
+                    Some(x) => match x.parse() {
+                        Ok(k) => k,
+                        Err(_) => {
+                            fail("Dig variable number");
+                            return None;
+                        }
+                    },
                 };
                 let filter = match p.get("ChangeValid") {
                     Some(v) => valid(v)?,
@@ -2413,6 +2469,8 @@ impl<'a> Tx<'a> {
                     filter,
                     rest_to_graveyard: rest_gy,
                     to_battlefield: dig_dest == "Battlefield",
+                    mandatory: !p.contains_key("Optional")
+                        && p.get("ChangeNum").map(|s| s == "All").unwrap_or(false),
                 });
             }
             "Charm" => {
@@ -2550,7 +2608,10 @@ impl<'a> Tx<'a> {
         // Objects moved by this effect are "remembered" for the next effect in the chain.
         self.remembered = p.contains_key("RememberChanged")
             || p.contains_key("RememberTargets")
-            || p.contains_key("RememberLKI");
+            || p.contains_key("RememberLKI")
+            || (api == "PeekAndReveal"
+                && (p.contains_key("RememberRevealed") || p.contains_key("RememberPeeked")));
+        self.peeked_one = self.remembered && peek_one;
         self.remembered_target = self.remembered && self.targets.len() > n_targets_before;
         if let Some(sub) = p.get("SubAbility") {
             let body = self.face.svars.get(sub)?.clone();
@@ -3319,6 +3380,7 @@ fn keyword_line(
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    peeked_one: false,
                     remembered_target: false,
                 };
                 let effects = tx.effects(body, 0)?;
@@ -5007,6 +5069,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             iter_player: false,
             self_trigger: false,
             cast_trigger: false,
+            peeked_one: false,
             remembered_target: false,
         };
         let status: Option<LineStatus> = match k.as_str() {
@@ -5227,6 +5290,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            peeked_one: false,
                             remembered_target: false,
                         };
                         let e = t2.effects(ff.svars.get(c.trim())?, 0)?;
@@ -5362,6 +5426,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 iter_player: false,
                                 self_trigger: false,
                                 cast_trigger: false,
+                                peeked_one: false,
                                 remembered_target: false,
                             };
                             let e = t2.effects(ff.svars.get(c)?, 0)?;
@@ -5533,6 +5598,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            peeked_one: false,
                             remembered_target: false,
                         };
                         let body = ff.svars.get(c)?;

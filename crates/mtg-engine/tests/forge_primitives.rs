@@ -1384,3 +1384,21 @@ fn energy_counters_gain_and_pay() {
     assert_eq!(st.player(0).counters.get("ENERGY"), Some(&0));
     assert!(!activate(st, "Spark Cell", 0, |_| true), "no energy left");
 }
+
+#[test]
+fn reveal_top_put_in_hand_lose_its_mana_value() {
+    let bob = fdef("Dark Friend", "{1}{B}", "Creature — Human", Some(("2", "1")), None, "T:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigDig | TriggerDescription$ At the beginning of your upkeep, reveal the top card of your library and put that card into your hand. You lose life equal to its mana value.\nSVar:TrigDig:DB$ Dig | DigNum$ 1 | Reveal$ True | ChangeNum$ All | ChangeValid$ Card | DestinationZone$ Hand | RememberChanged$ True | SubAbility$ DBLose\nSVar:DBLose:DB$ LoseLife | LifeAmount$ X | SubAbility$ DBCleanup\nSVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True\nSVar:X:Remembered$CardManaCost");
+    assert_eq!(bob.tier, Tier::A, "{:?}", bob.faces[0].lines);
+    let mut w = world(vec![bob], &["Dark Friend"], &[], &[]);
+    let st = &mut w.st;
+    // Put a Bear (mana value 2) on top of the library.
+    let d = w.defs.iter().position(|d| d.name == "Bear").unwrap() as u32;
+    let bear = st.create_object_for_test(d, 0, Zone::Library(0));
+    st.zones.library[0].insert(0, bear);
+    st.players[0].starting_cards += 1;
+    let life = st.player(0).life;
+    pass_until(st, Step::Upkeep, 2);
+    resolve(st);
+    assert!(st.hand(0).iter().any(|&c| st.name(c) == "Bear"));
+    assert_eq!(st.player(0).life, life - 2);
+}
