@@ -3859,6 +3859,28 @@ fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Co
             max,
         }));
     }
+    if let (Some(ip), Some(z)) = (p.get("IsPresent"), p.get("PresentZone")) {
+        match z.as_str() {
+            "Battlefield" if ip == "Card.StrictlySelf" => return Some(None),
+            "Hand" | "Graveyard" if !p.contains_key("PresentPlayer") => {
+                // "If you have no cards in hand", "seven or more creature cards in your graveyard".
+                let (min, max) = cmp(p.get("PresentCompare"))?;
+                let mut sel = valid(ip)?;
+                if sel.controller.is_none() {
+                    sel.controller = Some(Who::You);
+                }
+                return Some(Some(Condition::AmountIn {
+                    amount: Amount::CountZone {
+                        zone: z.to_lowercase(),
+                        filter: sel,
+                    },
+                    min,
+                    max,
+                }));
+            }
+            _ => {}
+        }
+    }
     if let Some(ip) = p.get("IsPresent") {
         if p.contains_key("PresentZone") || p.contains_key("PresentPlayer") {
             fail("condition PresentZone");
@@ -3942,6 +3964,11 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                     | "Card.EnchantedBy",
                 ) => TriggerEvent::AttachedDies,
                 (_, "Battlefield", "Card.Self" | "Creature.Self") => TriggerEvent::EntersSelf,
+                (
+                    _,
+                    "Battlefield",
+                    "Card.Self+wasCast" | "Card.Self+wasCastByYou" | "Creature.Self+wasCast",
+                ) => TriggerEvent::EntersSelf,
                 (
                     "Battlefield",
                     "Graveyard",
@@ -5789,11 +5816,22 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "FirstTime",
                         "ValidAttackers",
                         "Alone",
+                        "PresentZone",
                         "CheckSVar",
                         "SVarCompare",
                     ],
                 )?;
                 let mut cond = condition(&p, ff)?;
+                if p.get("ValidCard")
+                    .map(|v| v.contains("+wasCast"))
+                    .unwrap_or(false)
+                {
+                    if cond.is_some() {
+                        fail("wasCast with another condition");
+                        return None;
+                    }
+                    cond = Some(Condition::WasCast);
+                }
                 if let Some(c) = p.get("ActivatorThisTurnCast") {
                     if cond.is_some()
                         || !matches!(
@@ -5857,7 +5895,12 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 }
                 tx.self_trigger = matches!(
                     p.get("ValidCard").map(|s| s.as_str()),
-                    Some("Card.Self") | Some("Creature.Self") | Some("Card.Self+Creature")
+                    Some("Card.Self")
+                        | Some("Creature.Self")
+                        | Some("Card.Self+Creature")
+                        | Some("Card.Self+wasCast")
+                        | Some("Card.Self+wasCastByYou")
+                        | Some("Creature.Self+wasCast")
                 );
                 // Triggers whose "triggered card" is a known object: the cast spell, the entering
                 // permanent, or the card put into a graveyard from the battlefield.

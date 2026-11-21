@@ -866,6 +866,8 @@ pub enum Condition {
     },
     /// The source was cast with its kicker paid.
     Kicked,
+    /// The source was cast (it entered from the stack).
+    WasCast,
     /// A computed amount is within [min, max].
     AmountIn {
         amount: Amount,

@@ -2156,6 +2156,7 @@ impl GameState {
                     self.obj_mut(new).face = o.face;
                     self.obj_mut(new).x = o.x;
                     self.obj_mut(new).kicked = o.kicked;
+                    self.obj_mut(new).was_cast = true;
                     self.enter_battlefield(new, o.controller);
                     if f.type_line.has_sub("Aura") {
                         if let Some(Target::Object(t)) = o.targets.first() {

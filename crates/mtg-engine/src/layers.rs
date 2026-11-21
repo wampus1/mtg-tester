@@ -464,6 +464,10 @@ impl GameState {
                 let n = self.player(me).spells_cast_this_turn;
                 n >= *min && max.map(|m| n <= m).unwrap_or(true)
             }
+            crate::script::Condition::WasCast => src
+                .and_then(|s| self.try_obj(s))
+                .map(|o| o.was_cast)
+                .unwrap_or(false),
             crate::script::Condition::Kicked => src
                 .and_then(|s| self.try_obj(s))
                 .map(|o| o.kicked)
