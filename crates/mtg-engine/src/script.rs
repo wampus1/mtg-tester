@@ -554,6 +554,21 @@ pub enum Effect {
         #[serde(default)]
         chosen: bool,
     },
+    /// Move N matching cards from `who`'s `from` zone ("hand" | "graveyard" | "library") to
+    /// `to` ("exile" | "hand" | "graveyard" | "battlefield" | "library"), picked by a fixed rule
+    /// (highest mana value first when you choose, lowest when they choose). `linked`: exiled
+    /// until the source leaves the battlefield.
+    TakeFromZone {
+        who: PlayerRef,
+        from: String,
+        filter: Selector,
+        n: Amount,
+        to: String,
+        #[serde(default)]
+        they_choose: bool,
+        #[serde(default)]
+        linked: bool,
+    },
     /// Discard chosen by a rule: "you" (the controller picks: highest mana value first),
     /// "random", or "all" matching cards.
     DiscardSelected {
@@ -1178,6 +1193,11 @@ pub fn describe(e: &Effect) -> String {
         FlipCoin { .. } => "flip a coin".into(),
         ChooseForSource { what } => format!("choose a {what}"),
         DamageDivided { n, .. } => format!("{} damage divided among targets", amt(n)),
+        TakeFromZone {
+            who, from, to, n, ..
+        } => {
+            format!("move {} card(s) from {who:?}'s {from} to {to}", amt(n))
+        }
         DiscardSelected { who, n, rule, .. } => {
             format!("{who:?} discards {} ({rule})", amt(n))
         }
@@ -1348,6 +1368,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             Draw { who, .. }
             | Discard { who, .. }
             | DiscardSelected { who, .. }
+            | TakeFromZone { who, .. }
             | GainLife { who, .. }
             | LoseLife { who, .. }
             | DamagePlayers { who, .. }

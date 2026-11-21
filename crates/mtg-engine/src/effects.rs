@@ -2523,6 +2523,64 @@ impl GameState {
                     }
                 }
             }
+            Effect::TakeFromZone {
+                who,
+                from,
+                filter,
+                n,
+                to,
+                they_choose,
+                linked,
+            } => {
+                let n = self.amount(&n, r).max(0) as usize;
+                let me = r.controller;
+                let host_here = self
+                    .try_obj(r.source)
+                    .map(|o| o.zone == Zone::Battlefield)
+                    .unwrap_or(false);
+                if linked && !host_here {
+                    return;
+                }
+                r.previous.clear();
+                for p in self.players_of(&who, r, bound) {
+                    let zone: Vec<ObjectId> = match from.as_str() {
+                        "hand" => self.hand(p).to_vec(),
+                        "graveyard" => self.zones.graveyard[p as usize].clone(),
+                        _ => self.library(p).to_vec(),
+                    };
+                    let mut cards: Vec<ObjectId> = zone
+                        .into_iter()
+                        .filter(|&c| self.matches(&filter, me, Some(r.source), c))
+                        .collect();
+                    cards.sort_by_key(|&c| self.face_of(c).mana_cost.mana_value());
+                    if !they_choose {
+                        cards.reverse();
+                    }
+                    for c in cards.into_iter().take(n) {
+                        let dest = match to.as_str() {
+                            "exile" => Zone::Exile,
+                            "hand" => Zone::Hand(me),
+                            "graveyard" => Zone::Graveyard(self.obj(c).owner),
+                            "library" => Zone::Library(self.obj(c).owner),
+                            _ => Zone::Battlefield,
+                        };
+                        let nid = self.move_to(c, dest, true);
+                        if dest == Zone::Battlefield {
+                            self.enter_battlefield(nid, me);
+                            self.on_enter(nid);
+                        }
+                        if linked {
+                            self.linked_exiles.push((r.source, nid));
+                        }
+                        r.previous.push(nid);
+                    }
+                    if from == "library" {
+                        let mut lib = self.zones.library[p as usize].clone();
+                        self.rng.shuffle(&format!("shuffle/p{p}"), &mut lib);
+                        self.zones.library[p as usize] = lib;
+                    }
+                }
+            }
             Effect::DiscardSelected {
                 who,
                 filter,

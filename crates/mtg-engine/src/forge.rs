@@ -2285,7 +2285,10 @@ impl<'a> Tx<'a> {
                     "DefinedPlayer",
                     "ShuffleNonMandatory",
                     "GainControl",
-                    "Duration"
+                    "Duration",
+                    "Chooser",
+                    "AlreadyRevealed",
+                    "Mandatory"
                 );
                 match p.get("Duration").map(|s| s.as_str()) {
                     None => {}
@@ -2320,6 +2323,87 @@ impl<'a> Tx<'a> {
                 }
                 let origin = p.get("Origin")?.as_str();
                 let dest = p.get("Destination")?.as_str();
+                if let (Some(ch), Some(dp)) = (p.get("Chooser"), p.get("DefinedPlayer")) {
+                    // "Look at target opponent's hand and exile a nonland card from it."
+                    if !matches!(origin, "Hand" | "Graveyard" | "Library")
+                        || !matches!(
+                            dest,
+                            "Exile" | "Hand" | "Graveyard" | "Battlefield" | "Library"
+                        )
+                        || p.keys().any(|k| {
+                            k.starts_with("Condition")
+                                || k == "IsPresent"
+                                || k == "CheckSVar"
+                                || k == "UnlessCost"
+                                || k == "Optional"
+                        })
+                    {
+                        fail(format!("ChangeZone chosen {origin}->{dest}"));
+                        return None;
+                    }
+                    let they_choose = match ch.as_str() {
+                        "You" => false,
+                        "Targeted" | "TargetedPlayer" => true,
+                        c => {
+                            fail(format!("ChangeZone chooser {c}"));
+                            return None;
+                        }
+                    };
+                    let who = match dp.as_str() {
+                        "Targeted" | "TargetedPlayer" => {
+                            PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
+                        }
+                        "You" => PlayerRef::You,
+                        "Player" => PlayerRef::EachPlayer,
+                        "Opponent" | "Player.Opponent" => PlayerRef::EachOpponent,
+                        d => {
+                            fail(format!("ChangeZone chosen from {d}"));
+                            return None;
+                        }
+                    };
+                    let ct = p
+                        .get("ChangeType")
+                        .map(|s| {
+                            s.replace("+TargetedPlayerCtrl", "")
+                                .replace(".TargetedPlayerCtrl", "")
+                        })
+                        .unwrap_or_else(|| "Card".into());
+                    let linked = match p.get("Duration").map(|s| s.as_str()) {
+                        None => false,
+                        Some("UntilHostLeavesPlay") if dest == "Exile" => true,
+                        Some(d) => {
+                            fail(format!("ChangeZone duration {d}"));
+                            return None;
+                        }
+                    };
+                    let n = match p.get("ChangeNum").map(|s| s.as_str()) {
+                        None => Amount::N(1),
+                        Some(x) => self.amount(Some(&x.to_string()), 1)?,
+                    };
+                    if !they_choose {
+                        self.notes
+                            .push("the card is chosen by a fixed rule: highest mana value".into());
+                    } else {
+                        self.notes.push(
+                            "the other player's choice uses a fixed rule: lowest mana value".into(),
+                        );
+                    }
+                    out.push(Effect::TakeFromZone {
+                        who,
+                        from: origin.to_lowercase(),
+                        filter: valid(&ct)?,
+                        n,
+                        to: dest.to_lowercase(),
+                        they_choose,
+                        linked,
+                    });
+                    if let Some(sub) = p.get("SubAbility") {
+                        let body = self.face.svars.get(sub)?.clone();
+                        self.remembered = p.contains_key("RememberChanged");
+                        out.extend(self.effects(&body, depth + 1)?);
+                    }
+                    return Some(out);
+                }
                 if origin == "Battlefield"
                     && dest == "Hand"
                     && p.contains_key("ChangeType")
