@@ -8,6 +8,11 @@ fn main() {
     mtg_sim::scripts::install_subtypes(&db);
     let idx = mtg_sim::scripts::ForgeIndex::load(std::path::Path::new(&a[2])).unwrap();
     let show = a.get(3).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+    // Samples only from cards at least this popular (MINW=0 shows any card).
+    let minw: f64 = std::env::var("MINW")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(0.001);
     let mut reasons: BTreeMap<String, (usize, f64, usize, Vec<String>)> = BTreeMap::new();
     let mut hist: BTreeMap<usize, usize> = BTreeMap::new();
     for c in db
@@ -35,7 +40,7 @@ fn main() {
             let e = reasons.entry(why.clone()).or_default();
             e.0 += 1;
             e.1 += w;
-            if e.3.len() < show && w > 0.001 {
+            if e.3.len() < show && w >= minw {
                 let raw = fc
                     .faces
                     .get(*fi)

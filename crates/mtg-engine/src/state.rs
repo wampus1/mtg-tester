@@ -275,6 +275,9 @@ pub struct Player {
     pub kind: PlayerKind,
     pub life: i32,
     pub poison: u32,
+    /// Player counters other than poison (energy, experience, ...), by Forge name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub counters: std::collections::BTreeMap<String, u32>,
     pub pool: ManaPool,
     pub lands_played: u32,
     pub land_plays_allowed: u32,

@@ -436,6 +436,9 @@ fn svar_amount(sv: &str) -> Option<Amount> {
     if sv == "TriggerCount$DamageAmount" || sv == "TriggerCount$LifeAmount" {
         return Some(Amount::EventAmount);
     }
+    if let Some(k) = sv.strip_prefix("Count$YourCounters") {
+        return Some(Amount::YourCounters(k.to_ascii_uppercase()));
+    }
     if let Some(v) = sv.strip_prefix("Count$Valid ") {
         return Some(Amount::Count(valid(v)?));
     }
@@ -1020,6 +1023,31 @@ impl<'a> Tx<'a> {
                     who: self.player(&p, tgt)?,
                     filter: valid(sv)?,
                     n: self.amount(p.get("Amount"), 1)?,
+                });
+            }
+            "PutCounter"
+                if matches!(
+                    p.get("CounterType").map(|s| s.as_str()),
+                    Some("ENERGY") | Some("EXPERIENCE") | Some("TICKET") | Some("RAD")
+                ) =>
+            {
+                // "You get {E}{E}": counters on a player.
+                allow!("CounterType", "CounterNum");
+                tgt = self.add_target(&p)?;
+                let who = match (tgt, p.get("Defined").map(|s| s.as_str())) {
+                    (Some(_), _) => self.player(&p, tgt)?,
+                    (None, None) | (None, Some("You")) => PlayerRef::You,
+                    (None, Some("Player")) => PlayerRef::EachPlayer,
+                    (None, Some("Opponent")) => PlayerRef::EachOpponent,
+                    (None, Some(d)) => {
+                        fail(format!("player counters for {d}"));
+                        return None;
+                    }
+                };
+                out.push(Effect::PlayerCounters {
+                    who,
+                    counter: p.get("CounterType")?.clone(),
+                    n: self.amount(p.get("CounterNum"), 1)?,
                 });
             }
             "PutCounter"
@@ -2714,6 +2742,11 @@ fn cost_def(s: &str) -> Option<CostDef> {
             c.discard_self = true;
         } else if let Some(n) = t.strip_prefix("PayLife<").and_then(|x| x.strip_suffix('>')) {
             c.pay_life = n.parse().ok()?;
+        } else if let Some(n) = t
+            .strip_prefix("PayEnergy<")
+            .and_then(|x| x.strip_suffix('>'))
+        {
+            c.pay_energy = n.parse().ok()?;
         } else if let Some(x) = t
             .strip_prefix("AddCounter<")
             .and_then(|x| x.strip_suffix('>'))
@@ -2834,6 +2867,7 @@ fn mana_ability(
         _ => None,
     };
     if c.discard_self
+        || c.pay_energy > 0
         || (c.sacrifice_other.is_some() && sac_other.is_none())
         || c.loyalty.is_some()
         || c.discard_cards > 0

@@ -201,6 +201,8 @@ pub enum Amount {
     LifeGainedThisTurn,
     /// Number of opponents still in the game.
     Opponents,
+    /// Counters of this kind the controller has (energy).
+    YourCounters(String),
     /// The amount in the trigger event ("that much damage", "that much life").
     EventAmount,
     /// `yes` if `amount` compares true against `n`, else `no`.
@@ -507,6 +509,12 @@ pub enum Effect {
     Untap {
         what: ObjRef,
     },
+    /// "You get {E}{E}": counters on players (energy, experience, ...).
+    PlayerCounters {
+        who: PlayerRef,
+        counter: String,
+        n: Amount,
+    },
     /// "You may pay {cost}. If you do, ...": the controller decides.
     PayThen {
         cost: ManaCost,
@@ -784,6 +792,9 @@ pub struct CostDef {
     pub tap: bool,
     pub sacrifice_self: bool,
     pub pay_life: u32,
+    /// Pay N energy counters ({E}).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub pay_energy: u32,
     pub discard_self: bool,
     /// Tap N untapped permanents you control matching the selector (not {T}).
     pub tap_others: Option<(u32, Selector)>,
@@ -1001,6 +1012,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::IfKicked(a, b) => format!("{a} if kicked, else {b}"),
         Amount::LifeGainedThisTurn => "the life you gained this turn".into(),
         Amount::Opponents => "the number of opponents".into(),
+        Amount::YourCounters(k) => format!("your {} counters", k.to_lowercase()),
         Amount::EventAmount => "that much".into(),
         Amount::Compare { yes, no, .. } => format!("{yes} or {no}"),
     };
@@ -1017,6 +1029,13 @@ pub fn describe(e: &Effect) -> String {
         Bounce { what } => format!("return {what:?} to hand"),
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
+        PlayerCounters { who, counter, n } => {
+            format!(
+                "{who:?} gets {} {} counter(s)",
+                amt(n),
+                counter.to_lowercase()
+            )
+        }
         PayThen { cost, effects } => format!(
             "you may pay {cost}; if you do: {}",
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")

@@ -1363,3 +1363,24 @@ fn dies_trigger_returns_that_card() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn energy_counters_gain_and_pay() {
+    let cell = fdef("Spark Cell", "{1}", "Artifact", None, None, "T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ TrigEnergy | TriggerDescription$ When CARDNAME enters, you get {E}{E}.\nSVar:TrigEnergy:DB$ PutCounter | Defined$ You | CounterType$ ENERGY | CounterNum$ 2\nA:AB$ Draw | Cost$ PayEnergy<2> | NumCards$ 1 | SpellDescription$ Draw a card.");
+    assert_eq!(cell.tier, Tier::A, "{:?}", cell.faces[0].lines);
+    let mut w = world(vec![cell], &["Island"], &[], &["Spark Cell"]);
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Spark Cell"))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(st.player(0).counters.get("ENERGY"), Some(&2));
+    let h = st.hand(0).len();
+    assert!(activate(st, "Spark Cell", 0, |_| true));
+    assert_eq!(st.hand(0).len(), h + 1);
+    assert_eq!(st.player(0).counters.get("ENERGY"), Some(&0));
+    assert!(!activate(st, "Spark Cell", 0, |_| true), "no energy left");
+}

@@ -1422,6 +1422,7 @@ impl GameState {
             Amount::YourLife => self.player(me).life,
             Amount::LifeGainedThisTurn => self.player(me).life_gained_this_turn as i32,
             Amount::EventAmount => 0,
+            Amount::YourCounters(k) => *self.player(me).counters.get(k).unwrap_or(&0) as i32,
             Amount::Opponents => self
                 .seats
                 .iter()
@@ -2233,6 +2234,16 @@ impl GameState {
                         n,
                         Awaiting::Sacrifice { player: p },
                     );
+                }
+            }
+            Effect::PlayerCounters { who, counter, n } => {
+                let n = self.amount(&n, r).max(0) as u32;
+                for p in self.players_of(&who, r, bound) {
+                    *self
+                        .player_mut(p)
+                        .counters
+                        .entry(counter.clone())
+                        .or_insert(0) += n;
                 }
             }
             Effect::UntapUpTo { filter, n } => {

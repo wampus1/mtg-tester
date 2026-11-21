@@ -86,6 +86,7 @@ impl GameState {
                 kind: s.kind,
                 life: st.config.starting_life,
                 poison: 0,
+                counters: Default::default(),
                 pool: Default::default(),
                 lands_played: 0,
                 land_plays_allowed: 1,

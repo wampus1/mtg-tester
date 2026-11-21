@@ -1161,6 +1161,11 @@ impl GameState {
         if a.cost.pay_life > 0 && self.player(p).life < a.cost.pay_life as i32 {
             return None;
         }
+        if a.cost.pay_energy > 0
+            && *self.player(p).counters.get("ENERGY").unwrap_or(&0) < a.cost.pay_energy
+        {
+            return None;
+        }
         if a.cost.untap_self && !o.tapped {
             return None;
         }
@@ -1674,6 +1679,14 @@ impl GameState {
                         }
                         if ab.cost.pay_life > 0 {
                             self.change_life(p, -(ab.cost.pay_life as i32), "paid life");
+                        }
+                        if ab.cost.pay_energy > 0 {
+                            let e = self
+                                .player_mut(p)
+                                .counters
+                                .entry("ENERGY".into())
+                                .or_insert(0);
+                            *e = e.saturating_sub(ab.cost.pay_energy);
                         }
                         if ab.cost.remove_plus_counters > 0 {
                             *self
