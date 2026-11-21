@@ -621,6 +621,7 @@ fn effect(s: &str, cx: &mut Ctx) -> Option<Vec<Effect>> {
         return Some(vec![Effect::CounterSpell {
             target: t,
             unless: None,
+            exile: false,
         }]);
     }
     if let Some(c) = RETURN_GY.captures(s) {

@@ -532,6 +532,9 @@ pub enum Effect {
         /// "Counter target spell unless its controller pays {N}": the controller pays whenever able.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unless: Option<ManaCost>,
+        /// The countered spell is exiled instead of going to the graveyard.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exile: bool,
     },
     CreateToken {
         token: TokenSpec,

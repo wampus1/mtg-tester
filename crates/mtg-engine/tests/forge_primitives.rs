@@ -1336,3 +1336,30 @@ fn damage_triggers_with_that_much() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn dies_trigger_returns_that_card() {
+    let ward = fdef("Grave Keeper", "{3}", "Enchantment", None, None, "T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.YouCtrl+nonToken | TriggerZones$ Battlefield | Execute$ TrigReturn | TriggerDescription$ Whenever a nontoken creature you control dies, return that card to its owner's hand.\nSVar:TrigReturn:DB$ ChangeZone | Defined$ TriggeredNewCardLKICopy | Origin$ Graveyard | Destination$ Hand");
+    let zap = fdef("Zap", "{1}", "Instant", None, None, "A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ Zap deals 3 damage to any target.");
+    assert_eq!(ward.tier, Tier::A, "{:?}", ward.faces[0].lines);
+    let mut w = world(
+        vec![ward, zap],
+        &["Island", "Grave Keeper", "Bear"],
+        &[],
+        &["Zap"],
+    );
+    let st = &mut w.st;
+    let bear = on_battlefield(st, "Bear")[0];
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Zap" && targets == &[Target::Object(bear)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert!(
+        st.hand(0).iter().any(|&c| st.name(c) == "Bear"),
+        "the bear came back to hand"
+    );
+    assert!(st.check_invariants().is_empty());
+}

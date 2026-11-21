@@ -688,7 +688,10 @@ impl<'a> Tx<'a> {
                 {
                     ObjRef::This
                 }
-                "TriggeredCard" | "TriggeredSpellAbility" | "TriggeredCardLKICopy"
+                "TriggeredCard"
+                | "TriggeredSpellAbility"
+                | "TriggeredCardLKICopy"
+                | "TriggeredNewCardLKICopy"
                     if self.cast_trigger =>
                 {
                     ObjRef::EventObject
@@ -908,7 +911,15 @@ impl<'a> Tx<'a> {
                 });
             }
             "Counter" => {
-                allow!("UnlessCost");
+                allow!("UnlessCost", "Destination");
+                let exile = match p.get("Destination").map(|s| s.as_str()) {
+                    None | Some("Graveyard") => false,
+                    Some("Exile") => true,
+                    Some(d) => {
+                        fail(format!("counter to {d}"));
+                        return None;
+                    }
+                };
                 let unless = match p.get("UnlessCost") {
                     Some(u) => {
                         let c = mana_cost(u).filter(|_| {
@@ -933,7 +944,11 @@ impl<'a> Tx<'a> {
                         "'unless its controller pays': the controller pays whenever able".into(),
                     );
                 }
-                out.push(Effect::CounterSpell { target: t, unless });
+                out.push(Effect::CounterSpell {
+                    target: t,
+                    unless,
+                    exile,
+                });
             }
             "Mill" => {
                 allow!("NumCards");
@@ -5142,7 +5157,20 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     p.get("ValidCard").map(|s| s.as_str()),
                     Some("Card.Self") | Some("Creature.Self") | Some("Card.Self+Creature")
                 );
-                tx.cast_trigger = p.get("Mode").map(|s| s == "SpellCast").unwrap_or(false);
+                // Triggers whose "triggered card" is a known object: the cast spell, the entering
+                // permanent, or the card put into a graveyard from the battlefield.
+                tx.cast_trigger = !tx.self_trigger
+                    && match p.get("Mode").map(|s| s.as_str()) {
+                        Some("SpellCast") => true,
+                        Some("ChangesZone") => matches!(
+                            (
+                                p.get("Origin").map(|s| s.as_str()),
+                                p.get("Destination").map(|s| s.as_str())
+                            ),
+                            (_, Some("Battlefield")) | (Some("Battlefield"), Some("Graveyard"))
+                        ),
+                        _ => false,
+                    };
                 let exec_body = ff.svars.get(p.get("Execute")?)?;
                 let ep = params(exec_body);
                 let mut trig_modes: Vec<(Vec<TargetSpec>, Vec<Effect>)> = vec![];

@@ -887,6 +887,7 @@ impl GameState {
         let tl = face.type_line.clone();
         let ctrl = old.controller;
         let is_token = old.is_token;
+        let prev = self.event_object_ctx.replace(new_id);
         self.scan_triggers_ctx(
             |st, src, ev| match ev {
                 TriggerEvent::Dies(sel) => {
@@ -906,6 +907,7 @@ impl GameState {
             },
             Some(ctrl),
         );
+        self.event_object_ctx = prev;
     }
 
     pub(crate) fn on_cast(&mut self, caster: PlayerId, spell: ObjectId) {
@@ -2278,7 +2280,11 @@ impl GameState {
                     }
                 }
             }
-            Effect::CounterSpell { target, unless } => {
+            Effect::CounterSpell {
+                target,
+                unless,
+                exile,
+            } => {
                 if let Some(Target::Object(o)) = r.targets.get(target as usize).copied() {
                     if self
                         .try_obj(o)
@@ -2299,7 +2305,11 @@ impl GameState {
                         .map(|x| x.zone == Zone::Stack)
                         .unwrap_or(false)
                     {
-                        let z = self.spell_exit_zone(o);
+                        let z = if exile {
+                            Zone::Exile
+                        } else {
+                            self.spell_exit_zone(o)
+                        };
                         self.move_to(o, z, false);
                     }
                 }
