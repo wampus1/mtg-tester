@@ -853,6 +853,21 @@ impl<'a> Tx<'a> {
                 };
                 out.push(Effect::DamageFrom { from, to, n });
             }
+            "DealDamage" if p.contains_key("DividedAsYouChoose") => {
+                allow!("NumDmg", "DividedAsYouChoose");
+                tgt = self.add_target(&p)?;
+                let n = self.amount(p.get("NumDmg"), 1)?;
+                let Some(t) = tgt else {
+                    fail("divided damage without targets");
+                    return None;
+                };
+                let count = self.multi.max(1) as u8;
+                self.multi = 0;
+                self.notes.push(
+                    "divided damage is assigned by a fixed rule: lethal damage to creatures in order, the rest to the last target".into(),
+                );
+                out.push(Effect::DamageDivided { first: t, count, n });
+            }
             "DealDamage" => {
                 allow!("NumDmg");
                 tgt = self.add_target(&p)?;
@@ -1342,6 +1357,30 @@ impl<'a> Tx<'a> {
                 out.push(Effect::AddNamedCounters {
                     what: self.obj(&p, tgt)?,
                     counter: p.get("CounterType")?.to_lowercase(),
+                    n: self.amount(p.get("CounterNum"), 1)?,
+                });
+            }
+            "PutCounter" if p.contains_key("DividedAsYouChoose") => {
+                allow!("CounterType", "CounterNum", "DividedAsYouChoose");
+                let kind = match p.get("CounterType").map(|s| s.as_str()) {
+                    Some("P1P1") => CounterKind::PlusOne,
+                    Some("M1M1") => CounterKind::MinusOne,
+                    _ => {
+                        fail("divided counters type");
+                        return None;
+                    }
+                };
+                tgt = self.add_target(&p)?;
+                let Some(t) = tgt else {
+                    fail("divided counters without targets");
+                    return None;
+                };
+                self.multi = 0;
+                self.notes
+                    .push("divided counters all go on the first target (fixed rule)".into());
+                out.push(Effect::AddCounters {
+                    what: ObjRef::Target(t),
+                    kind,
                     n: self.amount(p.get("CounterNum"), 1)?,
                 });
             }

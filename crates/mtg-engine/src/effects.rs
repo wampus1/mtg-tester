@@ -2523,6 +2523,48 @@ impl GameState {
                     }
                 }
             }
+            Effect::DamageDivided { first, count, n } => {
+                let mut left = self.amount(&n, r).max(0);
+                let mut ts: Vec<Target> = (first..first.saturating_add(count))
+                    .filter_map(|i| r.targets.get(i as usize).copied())
+                    .filter(|t| match t {
+                        Target::Object(o) => self
+                            .try_obj(*o)
+                            .map(|x| x.zone == Zone::Battlefield)
+                            .unwrap_or(false),
+                        Target::Player(p) => !self.player(*p).lost,
+                        _ => false,
+                    })
+                    .collect();
+                // Creatures first, players last.
+                ts.sort_by_key(|t| matches!(t, Target::Player(_)));
+                let k = ts.len();
+                for (i, t) in ts.into_iter().enumerate() {
+                    if left <= 0 {
+                        break;
+                    }
+                    let must_leave = (k - i - 1) as i32;
+                    let give = if i + 1 == k {
+                        left
+                    } else {
+                        let lethal = match t {
+                            Target::Object(o) => {
+                                (self.chars(o).toughness - self.obj(o).damage).max(1)
+                            }
+                            _ => left,
+                        };
+                        lethal.min(left - must_leave).max(1)
+                    };
+                    left -= give;
+                    let dt = match t {
+                        Target::Object(o) => DamageTarget::Object(o),
+                        Target::Player(p) => DamageTarget::Player(p),
+                        _ => continue,
+                    };
+                    let src = r.source;
+                    self.deal_damage(src, dt, give, false);
+                }
+            }
             Effect::ChooseForSource { what } => {
                 let (t, c) = self.prominent_type_and_color(r.controller);
                 if let Some(o) = self.objects.get_mut(&r.source) {

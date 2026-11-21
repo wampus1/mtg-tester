@@ -1648,3 +1648,28 @@ fn leaves_the_battlefield_triggers() {
     assert_eq!(st.player(0).life, life + 1);
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn divided_damage_assigns_lethal_first() {
+    let volley = fdef("Split Volley", "{1}", "Instant", None, None, "A:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 4 | TargetMin$ 1 | TargetMax$ 2 | DividedAsYouChoose$ 4 | SpellDescription$ 4 damage divided as you choose among one or two target creatures.");
+    assert_eq!(volley.tier, Tier::B, "{:?}", volley.faces[0].lines);
+    let mut w = world(
+        vec![volley],
+        &["Island"],
+        &["Bear", "Bear"],
+        &["Split Volley"],
+    );
+    let st = &mut w.st;
+    let bears = on_battlefield(st, "Bear");
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Split Volley" && targets.len() == 2 && targets.contains(&Target::Object(bears[0])) && targets.contains(&Target::Object(bears[1]))))
+        .expect("two targets");
+    st.apply(a).unwrap();
+    resolve(st);
+    assert!(
+        on_battlefield(st, "Bear").is_empty(),
+        "2 + 2 kills both 2/2s"
+    );
+}

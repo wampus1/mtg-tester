@@ -554,6 +554,13 @@ pub enum Effect {
         #[serde(default)]
         chosen: bool,
     },
+    /// "N damage divided as you choose among targets `first`..`first+count`": by a fixed rule,
+    /// creatures get lethal damage in order and the last target gets the rest.
+    DamageDivided {
+        first: u8,
+        count: u8,
+        n: Amount,
+    },
     /// "Choose a color" / "choose a creature type" for the source (fixed rule: the most common
     /// among the controller's cards).
     ChooseForSource {
@@ -1162,6 +1169,7 @@ pub fn describe(e: &Effect) -> String {
         Echo { cost } => format!("echo {cost}"),
         FlipCoin { .. } => "flip a coin".into(),
         ChooseForSource { what } => format!("choose a {what}"),
+        DamageDivided { n, .. } => format!("{} damage divided among targets", amt(n)),
         GainProtection { what, .. } => format!("{what:?} gains protection from a color"),
         SkipNextUntap { what } => format!("{what:?} doesn't untap next untap step"),
         RevealHand { who } => format!("{who:?} reveals their hand"),
@@ -1334,7 +1342,8 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Sacrifice { who, .. }
             | Mill { who, .. }
             | Search { who, .. } => pl(who, k),
-            DamageTarget { target, .. }
+            DamageDivided { first: target, .. }
+            | DamageTarget { target, .. }
             | PreventNext { target, .. }
             | CounterSpell { target, .. }
             | ReturnFromGraveyard { target, .. } => *target += k,
