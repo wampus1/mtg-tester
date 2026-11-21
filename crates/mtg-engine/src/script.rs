@@ -898,6 +898,8 @@ pub enum Condition {
     Kicked,
     /// The source was cast (it entered from the stack).
     WasCast,
+    /// X of the resolving spell or ability is at least N (for "X target creatures").
+    XAtLeast(u32),
     /// A computed amount is within [min, max].
     AmountIn {
         amount: Amount,

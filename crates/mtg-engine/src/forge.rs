@@ -154,6 +154,8 @@ struct Tx<'a> {
     /// Number of targets of the API call being translated (multi-target spells).
     multi: usize,
     multi_min: usize,
+    /// The number of targets is X: the j-th target's effects need X >= j+1.
+    multi_x: bool,
     /// A translated construct is a declared approximation (line becomes tier B).
     approx: bool,
     /// The previous effect remembered the objects it moved ("Defined$ Remembered" refers to them).
@@ -596,17 +598,54 @@ impl<'a> Tx<'a> {
         let Some(vt) = p.get("ValidTgts") else {
             return Some(None);
         };
-        let min: usize = match p.get("TargetMin").map(|s| s.parse::<usize>()) {
+        let is_xpaid = |k: &str| {
+            k == "X"
+                && self
+                    .face
+                    .svars
+                    .get("X")
+                    .map(|x| x == "Count$xPaid")
+                    .unwrap_or(false)
+        };
+        let tmin = p.get("TargetMin").map(|s| s.as_str());
+        let tmax = p.get("TargetMax").map(|s| s.as_str());
+        let mut min: usize = match tmin.map(|s| s.parse::<usize>()) {
             None => 1,
             Some(Ok(n)) => n,
+            Some(Err(_)) if tmin.map(is_xpaid).unwrap_or(false) => 0,
             Some(Err(_)) => {
                 fail("variable number of targets");
                 return None;
             }
         };
-        let max: usize = match p.get("TargetMax").map(|s| s.parse::<usize>()) {
+        let max: usize = match tmax.map(|s| s.parse::<usize>()) {
             None => 1,
             Some(Ok(n)) if n <= 5 => n,
+            Some(Ok(n)) if n > 5 => {
+                self.notes.push(format!(
+                    "at most five targets are chosen (up to {n} allowed)"
+                ));
+                5
+            }
+            _ if tmax.map(is_xpaid).unwrap_or(false) => {
+                // "X target creatures": up to five targets; effects apply to the first X.
+                self.multi_x = true;
+                min = 0;
+                self.notes
+                    .push("at most five targets are chosen for X".into());
+                5
+            }
+            _ if min == 0
+                && tmax
+                    .and_then(|k| self.face.svars.get(k))
+                    .map(|v| v.starts_with("Count$Valid") || v.starts_with("Count$"))
+                    .unwrap_or(false) =>
+            {
+                // "Any number of target creatures": up to five.
+                self.notes
+                    .push("'any number of targets': at most five are chosen".into());
+                5
+            }
             _ => {
                 fail("variable or large number of targets");
                 return None;
@@ -1735,6 +1774,7 @@ impl<'a> Tx<'a> {
                     notes: vec![],
                     multi: 0,
                     multi_min: 0,
+                    multi_x: false,
                     approx: false,
                     remembered: remember.is_some(),
                     iter_player: false,
@@ -3002,12 +3042,25 @@ impl<'a> Tx<'a> {
         if self.multi > 1 {
             // Apply the same effect to each additional target.
             let base = out.clone();
+            let gate = |e: Vec<Effect>, j: usize, x: bool| -> Vec<Effect> {
+                if x {
+                    vec![Effect::If {
+                        condition: Condition::XAtLeast(j as u32 + 1),
+                        effects: e,
+                        otherwise: vec![],
+                    }]
+                } else {
+                    e
+                }
+            };
+            out = gate(base.clone(), 0, self.multi_x);
             for j in 1..self.multi {
                 let mut e = base.clone();
                 offset_targets(&mut e, j as u8);
-                out.extend(e);
+                out.extend(gate(e, j, self.multi_x));
             }
             self.multi = 0;
+            self.multi_x = false;
         }
         if p.get("OptionalDecider")
             .map(|s| s == "You")
@@ -3910,6 +3963,7 @@ fn keyword_line(
                     notes: vec![],
                     multi: 0,
                     multi_min: 0,
+                    multi_x: false,
                     approx: false,
                     remembered: false,
                     iter_player: false,
@@ -5849,6 +5903,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             notes: vec![],
             multi: 0,
             multi_min: 0,
+            multi_x: false,
             approx: false,
             remembered: false,
             iter_player: false,
@@ -6104,6 +6159,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             notes: vec![],
                             multi: 0,
                             multi_min: 0,
+                            multi_x: false,
                             approx: false,
                             remembered: false,
                             iter_player: false,
@@ -6244,6 +6300,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 notes: vec![],
                                 multi: 0,
                                 multi_min: 0,
+                                multi_x: false,
                                 approx: false,
                                 remembered: false,
                                 iter_player: false,
@@ -6446,6 +6503,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             notes: vec![],
                             multi: 0,
                             multi_min: 0,
+                            multi_x: false,
                             approx: false,
                             remembered: false,
                             iter_player: false,
