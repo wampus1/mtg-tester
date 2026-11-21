@@ -1615,3 +1615,36 @@ fn granted_activated_ability_and_enchanted_land_mana() {
     assert_eq!(st.hand(0).len(), h + 1);
     assert!(st.obj(bear).tapped);
 }
+
+#[test]
+fn leaves_the_battlefield_triggers() {
+    let gift = fdef("Parting Gift", "{1}", "Creature — Human", Some(("1", "1")), None, "T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When CARDNAME leaves the battlefield, draw a card.\nSVar:TrigDraw:DB$ Draw | NumCards$ 1");
+    let watcher = fdef("Token Mourner", "{1}", "Enchantment", None, None, "T:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Creature.YouCtrl+Other | TriggerZones$ Battlefield | Execute$ TrigGain | TriggerDescription$ Whenever another creature you control leaves the battlefield, you gain 1 life.\nSVar:TrigGain:DB$ GainLife | LifeAmount$ 1");
+    let bounce = fdef("Send Back", "{1}", "Instant", None, None, "A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Hand | SpellDescription$ Return target creature to its owner's hand.");
+    for d in [&gift, &watcher] {
+        assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.faces[0].lines);
+    }
+    let mut w = world(
+        vec![gift, watcher, bounce],
+        &["Island", "Parting Gift", "Token Mourner"],
+        &[],
+        &["Send Back"],
+    );
+    let st = &mut w.st;
+    let g = on_battlefield(st, "Parting Gift")[0];
+    let (h, life) = (st.hand(0).len(), st.player(0).life);
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Send Back" && targets == &[Target::Object(g)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(
+        st.hand(0).len(),
+        h - 1 + 1 + 1,
+        "cast one, bounced card back, drew one"
+    );
+    assert_eq!(st.player(0).life, life + 1);
+    assert!(st.check_invariants().is_empty());
+}

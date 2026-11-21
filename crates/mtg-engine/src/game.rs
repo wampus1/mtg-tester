@@ -482,6 +482,9 @@ impl GameState {
         if from == Zone::Battlefield && matches!(to, Zone::Graveyard(_)) {
             self.on_dies(&old, new, &attached_lki);
         }
+        if from == Zone::Battlefield && to != Zone::Removed {
+            self.on_leaves(&old, new, to);
+        }
         if from == Zone::Battlefield && self.linked_exiles.iter().any(|l| l.0 == id) {
             // "Until this leaves the battlefield": the exiled cards return.
             let back: Vec<ObjectId> = self

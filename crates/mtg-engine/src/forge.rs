@@ -3962,6 +3962,24 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                         TriggerEvent::Enters(s)
                     }
                 }
+                ("Battlefield", d, v) if d != "Battlefield" => {
+                    let to = match d {
+                        "Any" => None,
+                        "Exile" | "Hand" | "Library" | "Graveyard" => Some(d.to_lowercase()),
+                        _ => {
+                            fail(format!("trigger leaves to {d}"));
+                            return None;
+                        }
+                    };
+                    if matches!(v, "Card.Self" | "Creature.Self" | "Permanent.Self") {
+                        TriggerEvent::LeavesSelf(to)
+                    } else {
+                        TriggerEvent::Leaves {
+                            filter: valid(v)?,
+                            to,
+                        }
+                    }
+                }
                 (o, d, v) => {
                     fail(format!(
                         "trigger ChangesZone {o}->{d} {}",
@@ -5834,7 +5852,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 p.get("Origin").map(|s| s.as_str()),
                                 p.get("Destination").map(|s| s.as_str())
                             ),
-                            (_, Some("Battlefield")) | (Some("Battlefield"), Some("Graveyard"))
+                            (_, Some("Battlefield")) | (Some("Battlefield"), Some(_))
                         ),
                         _ => false,
                     };

@@ -804,6 +804,15 @@ pub enum TriggerEvent {
     },
     /// Whenever this becomes tapped.
     BecomesTappedSelf,
+    /// When this leaves the battlefield (to the named zone: "exile", "hand", "library",
+    /// "graveyard"; None = anywhere).
+    LeavesSelf(Option<String>),
+    /// Whenever a matching permanent leaves the battlefield (to the named zone, or anywhere).
+    Leaves {
+        filter: Selector,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
     /// When you cycle this card (it triggers from the graveyard).
     CycledSelf,
     /// Whenever you cast a spell that targets this (heroic).

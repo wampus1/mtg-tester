@@ -881,6 +881,65 @@ impl GameState {
         n.min(8)
     }
 
+    /// A permanent left the battlefield (to any zone).
+    pub(crate) fn on_leaves(&mut self, old: &GameObject, new_id: ObjectId, to: Zone) {
+        let zname = match to {
+            Zone::Exile => "exile",
+            Zone::Hand(_) => "hand",
+            Zone::Library(_) => "library",
+            Zone::Graveyard(_) => "graveyard",
+            _ => "other",
+        };
+        let zone_ok = |want: &Option<String>| want.as_deref().map(|w| w == zname).unwrap_or(true);
+        let defs = self.defs.clone();
+        let def = &defs[old.def as usize];
+        let face = &def.faces[(old.face as usize).min(def.faces.len() - 1)];
+        let own: Vec<usize> = face
+            .triggers
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| matches!(&t.event, TriggerEvent::LeavesSelf(w) if zone_ok(w)))
+            .map(|(i, _)| i)
+            .collect();
+        let prev = self.event_object_ctx.replace(new_id);
+        for i in own {
+            self.queue_trigger_ctx(
+                new_id,
+                old.def,
+                old.face,
+                old.controller,
+                i,
+                Some(old.controller),
+            );
+        }
+        if self.try_obj(new_id).is_some() {
+            let ctrl = old.controller;
+            self.scan_triggers_ctx(
+                |st, src, ev| match ev {
+                    TriggerEvent::Leaves { filter, to: w } => {
+                        zone_ok(w) && {
+                            let me = st.obj(src).controller;
+                            // Controller at the time it left.
+                            let ctrl_ok = match filter.controller {
+                                Some(Who::You) => ctrl == me,
+                                Some(Who::Opponents) => ctrl != me,
+                                _ => true,
+                            };
+                            let f2 = crate::script::Selector {
+                                controller: None,
+                                ..filter.clone()
+                            };
+                            ctrl_ok && src != new_id && st.matches(&f2, me, Some(src), new_id)
+                        }
+                    }
+                    _ => false,
+                },
+                Some(ctrl),
+            );
+        }
+        self.event_object_ctx = prev;
+    }
+
     /// A permanent left the battlefield to its owner's graveyard ("dies" if it was a creature).
     pub(crate) fn on_dies(&mut self, old: &GameObject, new_id: ObjectId, attachments: &[ObjectId]) {
         // "Whenever equipped/enchanted creature dies" on the attachments (still on the battlefield).
