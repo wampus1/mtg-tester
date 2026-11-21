@@ -1077,6 +1077,19 @@ impl GameState {
         });
     }
 
+    /// Tap a permanent; "whenever this becomes tapped" triggers if it was untapped.
+    pub(crate) fn tap_permanent(&mut self, id: ObjectId) {
+        if self.obj(id).tapped {
+            return;
+        }
+        self.obj_mut(id).tapped = true;
+        if self.obj(id).zone == Zone::Battlefield {
+            self.scan_triggers(|_, src, ev| {
+                matches!(ev, TriggerEvent::BecomesTappedSelf) && src == id
+            });
+        }
+    }
+
     /// "When you cycle this card": its own triggers, from the graveyard.
     pub(crate) fn on_cycled(&mut self, card: ObjectId) {
         let Some(o) = self.try_obj(card) else {
@@ -1553,6 +1566,7 @@ impl GameState {
             | Amount::PreviousManaValue
             | Amount::PreviousPower => 0,
             Amount::YourCounters(k) => *self.player(me).counters.get(k).unwrap_or(&0) as i32,
+            Amount::AttackersThisTurn => self.player(me).attackers_this_turn as i32,
             Amount::Opponents => self
                 .seats
                 .iter()
@@ -2356,7 +2370,7 @@ impl GameState {
             }
             Effect::Tap { what } => {
                 for o in self.objects_of(&what, r) {
-                    self.obj_mut(o).tapped = true;
+                    self.tap_permanent(o);
                 }
             }
             Effect::Untap { what } => {
@@ -2380,6 +2394,28 @@ impl GameState {
                         n,
                         Awaiting::Sacrifice { player: p },
                     );
+                }
+            }
+            Effect::ChooseForSource { what } => {
+                let (t, c) = self.prominent_type_and_color(r.controller);
+                if let Some(o) = self.objects.get_mut(&r.source) {
+                    if what == "type" {
+                        o.chosen_type = t;
+                    } else {
+                        o.chosen_color = c;
+                    }
+                }
+            }
+            Effect::FlipCoin { win, lose } => {
+                use rand::Rng;
+                let won = self.rng.stream("coin").gen_bool(0.5);
+                let source_name = self.defs[r.def as usize].name.clone();
+                self.emit(EventKind::EffectApplied {
+                    source_name,
+                    effect: format!("coin flip: {}", if won { "won" } else { "lost" }),
+                });
+                for e in (if won { win } else { lose }).into_iter().rev() {
+                    r.queue.push((e, bound));
                 }
             }
             Effect::Echo { cost } => {
@@ -3099,6 +3135,10 @@ fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
         match e {
             Effect::CreateToken { token, .. } | Effect::Amass { token, .. } => {
                 out.push(token.clone())
+            }
+            Effect::FlipCoin { win, lose } => {
+                collect_tokens(&win.iter().collect::<Vec<_>>(), out);
+                collect_tokens(&lose.iter().collect::<Vec<_>>(), out)
             }
             Effect::If { otherwise, .. } if !otherwise.is_empty() => {
                 if let Effect::If { effects, .. } = e {

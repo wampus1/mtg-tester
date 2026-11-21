@@ -454,6 +454,9 @@ fn svar_amount(sv: &str) -> Option<Amount> {
     if sv == "TriggerCount$DamageAmount" || sv == "TriggerCount$LifeAmount" {
         return Some(Amount::EventAmount);
     }
+    if sv == "Count$AttackersDeclared" {
+        return Some(Amount::AttackersThisTurn);
+    }
     if let Some(k) = sv.strip_prefix("Count$YourCounters") {
         return Some(Amount::YourCounters(k.to_ascii_uppercase()));
     }
@@ -944,6 +947,48 @@ impl<'a> Tx<'a> {
                     }
                 };
                 out.push(Effect::RevealHand { who });
+            }
+            "ChooseColor" | "ChooseType" => {
+                allow!("Type", "AILogic");
+                if p.get("Defined").map(|d| d != "You").unwrap_or(false)
+                    || (api == "ChooseType"
+                        && p.get("Type").map(|t| t != "Creature").unwrap_or(true))
+                {
+                    fail(format!("api {api}"));
+                    return None;
+                }
+                self.notes.push(format!(
+                    "the {} is chosen by a fixed rule: the most common one among your cards",
+                    if api == "ChooseType" {
+                        "creature type"
+                    } else {
+                        "color"
+                    }
+                ));
+                out.push(Effect::ChooseForSource {
+                    what: if api == "ChooseType" { "type" } else { "color" }.into(),
+                });
+            }
+            "FlipCoin" => {
+                allow!("WinSubAbility", "LoseSubAbility");
+                if p.get("Defined").map(|d| d != "You").unwrap_or(false) {
+                    fail("coin flip by another player");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let _ = tgt;
+                let branch = |me: &mut Self, key: &str| -> Option<Vec<Effect>> {
+                    match p.get(key) {
+                        None => Some(vec![]),
+                        Some(n) => {
+                            let body = me.face.svars.get(n)?.clone();
+                            me.effects(&body, depth + 1)
+                        }
+                    }
+                };
+                let win = branch(self, "WinSubAbility")?;
+                let lose = branch(self, "LoseSubAbility")?;
+                out.push(Effect::FlipCoin { win, lose });
             }
             "Branch" => {
                 // "If <condition>, A. Otherwise, B."
@@ -3896,6 +3941,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             TriggerEvent::YouCastTargetingSelf(valid(vc.unwrap_or("Card"))?)
         }
         "Cycled" if vc == Some("Card.Self") => TriggerEvent::CycledSelf,
+        "Taps" if vc == Some("Card.Self") => TriggerEvent::BecomesTappedSelf,
         "BecomesTarget"
             if p.get("ValidTarget")
                 .map(|t| t == "Card.Self")

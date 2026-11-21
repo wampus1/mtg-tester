@@ -306,6 +306,9 @@ pub struct Player {
     #[serde(default)]
     pub life_gained_this_turn: u32,
     pub spells_cast_this_turn: u32,
+    /// Creatures this player attacked with this turn (raid).
+    #[serde(default)]
+    pub attackers_this_turn: u32,
     /// Starting card count (for conservation checks).
     pub starting_cards: u32,
     /// Sum of all life changes (for ledger consistency checks).

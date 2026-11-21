@@ -105,6 +105,7 @@ impl GameState {
                 cards_drawn_this_turn: 0,
                 life_gained_this_turn: 0,
                 spells_cast_this_turn: 0,
+                attackers_this_turn: 0,
                 starting_cards: (s.commanders.len() + s.library.len()) as u32,
                 life_ledger: 0,
             });
@@ -730,6 +731,7 @@ impl GameState {
             pl.cards_drawn_this_turn = 0;
             pl.life_gained_this_turn = 0;
             pl.spells_cast_this_turn = 0;
+            pl.attackers_this_turn = 0;
         }
         self.player_mut(p).turns_taken += 1;
         let pt = self.player(p).turns_taken;

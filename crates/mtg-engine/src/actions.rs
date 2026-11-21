@@ -763,7 +763,7 @@ impl GameState {
                 .and_then(|i| meta[i].get(a.option).copied())
                 .unwrap_or((false, true));
             if tap {
-                self.obj_mut(id).tapped = true;
+                self.tap_permanent(id);
             }
             if sac {
                 sacrifice.push(id);
@@ -1679,10 +1679,10 @@ impl GameState {
                             self.pay_excluding(p, &pay, &excl);
                         }
                         if ab.cost.tap {
-                            self.obj_mut(source).tapped = true;
+                            self.tap_permanent(source);
                         }
                         for t in taps {
-                            self.obj_mut(t).tapped = true;
+                            self.tap_permanent(t);
                         }
                         if ab.cost.pay_life > 0 {
                             self.change_life(p, -(ab.cost.pay_life as i32), "paid life");
@@ -1799,6 +1799,7 @@ impl GameState {
                 self.turn.passes = 0;
             }
             (Pending::DeclareAttackers { .. }, Action::Attack { attacker, target }) => {
+                self.player_mut(p).attackers_this_turn += 1;
                 let tax = self.attack_tax(target);
                 if tax > 0 {
                     if let Some(pay) = self.find_payment(p, &ManaCost::generic(tax)) {
@@ -1806,7 +1807,7 @@ impl GameState {
                     }
                 }
                 if !self.has_kw(attacker, Keyword::Vigilance) {
-                    self.obj_mut(attacker).tapped = true;
+                    self.tap_permanent(attacker);
                 }
                 let name = self.name(attacker);
                 let tname = match target {

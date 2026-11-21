@@ -209,6 +209,8 @@ pub enum Amount {
     Opponents,
     /// Counters of this kind the controller has (energy).
     YourCounters(String),
+    /// Creatures the controller attacked with this turn (raid).
+    AttackersThisTurn,
     /// About the objects the previous effect moved/remembered: how many, total mana value,
     /// total power.
     PreviousCount,
@@ -536,6 +538,19 @@ pub enum Effect {
         filter: Option<Selector>,
     },
     /// "It doesn't untap during its controller's next untap step."
+    /// "Choose a color" / "choose a creature type" for the source (fixed rule: the most common
+    /// among the controller's cards).
+    ChooseForSource {
+        /// "color" | "type"
+        what: String,
+    },
+    /// Flip a coin: `win` effects if the controller wins the flip, else `lose`.
+    FlipCoin {
+        #[serde(default)]
+        win: Vec<Effect>,
+        #[serde(default)]
+        lose: Vec<Effect>,
+    },
     /// Echo: the first time this resolves for the permanent, sacrifice it unless its
     /// controller pays the cost.
     Echo {
@@ -771,6 +786,8 @@ pub enum TriggerEvent {
         #[serde(default)]
         spells_only: bool,
     },
+    /// Whenever this becomes tapped.
+    BecomesTappedSelf,
     /// When you cycle this card (it triggers from the graveyard).
     CycledSelf,
     /// Whenever you cast a spell that targets this (heroic).
@@ -1087,6 +1104,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::Opponents => "the number of opponents".into(),
         Amount::YourCounters(k) => format!("your {} counters", k.to_lowercase()),
         Amount::PreviousCount => "the number of those cards".into(),
+        Amount::AttackersThisTurn => "the creatures you attacked with this turn".into(),
         Amount::PreviousManaValue => "its mana value".into(),
         Amount::PreviousPower => "its power".into(),
         Amount::EventAmount => "that much".into(),
@@ -1106,6 +1124,8 @@ pub fn describe(e: &Effect) -> String {
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
         Echo { cost } => format!("echo {cost}"),
+        FlipCoin { .. } => "flip a coin".into(),
+        ChooseForSource { what } => format!("choose a {what}"),
         SkipNextUntap { what } => format!("{what:?} doesn't untap next untap step"),
         RevealHand { who } => format!("{who:?} reveals their hand"),
         Amass { token, n } => format!("amass {} {}", token.name, amt(n)),
@@ -1320,6 +1340,10 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             } => obj(what, k),
             If {
                 effects, otherwise, ..
+            }
+            | FlipCoin {
+                win: effects,
+                lose: otherwise,
             } => {
                 offset_targets(effects, k);
                 offset_targets(otherwise, k);
