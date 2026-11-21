@@ -205,7 +205,38 @@ impl GameState {
                     extra,
                 } = st
                 {
-                    boosts.push((s, *attached, filter.clone(), *you_only, extra.clone()));
+                    let c = self.obj(s).controller;
+                    boosts.push((
+                        Some(s),
+                        c,
+                        *attached,
+                        filter.clone(),
+                        *you_only,
+                        extra.clone(),
+                    ));
+                }
+            }
+        }
+        for te in &self.temp_effects {
+            for st in &te.statics {
+                if let StaticDef::ManaBoost {
+                    filter,
+                    you_only,
+                    extra,
+                    ..
+                } = st
+                {
+                    let src = self.try_obj(te.source).map(|_| te.source);
+                    for _ in 0..te.count {
+                        boosts.push((
+                            src,
+                            te.controller,
+                            false,
+                            filter.clone(),
+                            *you_only,
+                            extra.clone(),
+                        ));
+                    }
                 }
             }
         }
@@ -421,12 +452,12 @@ impl GameState {
                 }
             }
             // Mana boosts (Wild Growth, Mana Flare): extra units when this is tapped for mana.
-            for (bsrc, attached, filter, you_only, extra) in &boosts {
+            for (bsrc, bctrl, attached, filter, you_only, extra) in &boosts {
                 let ok = if *attached {
-                    self.obj(*bsrc).attached_to == Some(id)
+                    bsrc.map(|s| self.obj(s).attached_to == Some(id))
+                        .unwrap_or(false)
                 } else {
-                    (!*you_only || self.obj(*bsrc).controller == p)
-                        && self.matches(filter, self.obj(*bsrc).controller, Some(*bsrc), id)
+                    (!*you_only || *bctrl == p) && self.matches(filter, *bctrl, *bsrc, id)
                 };
                 if !ok {
                     continue;
@@ -462,7 +493,7 @@ impl GameState {
                     }
                     match extra.as_str() {
                         "chosen" => {
-                            if let Some(c) = self.obj(*bsrc).chosen_color {
+                            if let Some(c) = bsrc.and_then(|s| self.obj(s).chosen_color) {
                                 opt.slots.push(OutputSlot {
                                     choices: ManaTypeSet::of(&[ManaType::from_color(c)]),
                                 });
@@ -584,6 +615,62 @@ impl GameState {
             }
         }
         out
+    }
+
+    fn alt_exile_choice(
+        &self,
+        p: PlayerId,
+        card: ObjectId,
+        sel: &crate::script::Selector,
+    ) -> Option<ObjectId> {
+        self.hand(p)
+            .iter()
+            .copied()
+            .filter(|&c| c != card && self.matches(sel, p, Some(card), c))
+            .min_by_key(|&c| self.face_of(c).mana_cost.mana_value())
+    }
+
+    fn alt_sac_choice(
+        &self,
+        p: PlayerId,
+        card: ObjectId,
+        sel: &crate::script::Selector,
+    ) -> Option<ObjectId> {
+        self.battlefield_of(p)
+            .filter(|&c| self.matches(sel, p, Some(card), c))
+            .min_by_key(|&c| self.face_of(c).mana_cost.mana_value())
+    }
+
+    /// Non-mana parts of an alternative cost (life, exiling a card, sacrificing) can be paid.
+    fn alt_extras_payable(&self, p: PlayerId, card: ObjectId, ac: &crate::script::AltCost) -> bool {
+        (ac.life == 0 || self.player(p).life > ac.life as i32)
+            && ac
+                .exile_from_hand
+                .as_ref()
+                .map(|s| self.alt_exile_choice(p, card, s).is_some())
+                .unwrap_or(true)
+            && ac
+                .sacrifice
+                .as_ref()
+                .map(|s| self.alt_sac_choice(p, card, s).is_some())
+                .unwrap_or(true)
+    }
+
+    fn pay_alt_extras(&mut self, p: PlayerId, card: ObjectId, ac: &crate::script::AltCost) {
+        if ac.life > 0 {
+            self.change_life(p, -(ac.life as i32), "paid life");
+        }
+        if let Some(s) = &ac.exile_from_hand {
+            if let Some(c) = self.alt_exile_choice(p, card, s) {
+                self.move_to(c, Zone::Exile, false);
+            }
+        }
+        if let Some(s) = &ac.sacrifice {
+            if let Some(c) = self.alt_sac_choice(p, card, s) {
+                let owner = self.obj(c).owner;
+                self.move_to(c, Zone::Graveyard(owner), false);
+            }
+        }
     }
 
     /// Run `f` with convoke payment (untapped creatures as mana sources) on or off.
@@ -867,7 +954,10 @@ impl GameState {
                 if f.type_line.has_sub("Aura") && f.enchant.is_none() {
                     continue;
                 }
-                let base_mv = self.spell_cost(p, card, face, 0).mana_value();
+                let base_mv = (0..=f.alt_costs.len() as u8)
+                    .map(|alt| self.spell_cost_alt(p, card, face, 0, alt).mana_value())
+                    .min()
+                    .unwrap_or(0);
                 let avail = if f.convoke {
                     self.with_convoke(true, || self.mana_available(p))
                 } else {
@@ -891,6 +981,7 @@ impl GameState {
                             .as_ref()
                             .map(|c| self.condition_holds(c, p, None))
                             .unwrap_or(true)
+                            && self.alt_extras_payable(p, card, ac)
                         {
                             alts.push(k as u8 + 1);
                         }
@@ -1912,6 +2003,12 @@ impl GameState {
         self.convoke_ctx.set(convoke);
         self.pay(p, &pay);
         self.convoke_ctx.set(false);
+        if alt > 0 {
+            let ac = self.defs[self.obj(new).def as usize].faces[face as usize].alt_costs
+                [(alt - 1) as usize]
+                .clone();
+            self.pay_alt_extras(p, new, &ac);
+        }
         self.player_mut(p).spells_cast_this_turn += 1;
         self.emit(EventKind::SpellCast {
             player: p,

@@ -729,8 +729,32 @@ impl GameState {
                 }
             }
         }
+        // Triggered abilities of temporary effects (their source is the spell card).
+        let mut effect_hits = vec![];
+        for te in &self.temp_effects {
+            let Some(so) = self.try_obj(te.source) else {
+                continue;
+            };
+            for (k, st) in te.statics.iter().enumerate() {
+                if let crate::behavior::StaticDef::EffectTrigger(t) = st {
+                    if pred(self, te.source, &t.event) {
+                        effect_hits.push((
+                            te.source,
+                            so.def,
+                            so.face,
+                            te.controller,
+                            3000 + k,
+                            t.clone(),
+                        ));
+                    }
+                }
+            }
+        }
         for (id, d, f, c, i) in hits {
             self.queue_trigger_ctx(id, d, f, c, i, event_player);
+        }
+        for (id, d, f, c, i, t) in effect_hits {
+            self.queue_trigger_full(id, d, f, c, i, event_player, Some(t));
         }
         for (id, d, f, c, i, t) in granted_hits {
             self.queue_trigger_full(id, d, f, c, i, event_player, Some(t));
@@ -1478,7 +1502,13 @@ impl GameState {
                         .unwrap_or(false)
                     {
                         let z = self.spell_exit_zone(sp);
-                        self.move_to(sp, z, false);
+                        let new = self.move_to(sp, z, false);
+                        // Temporary effects of this spell keep a living source object.
+                        for te in self.temp_effects.iter_mut() {
+                            if te.source == sp {
+                                te.source = new;
+                            }
+                        }
                     }
                 }
                 return;

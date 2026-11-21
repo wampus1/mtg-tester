@@ -1247,3 +1247,69 @@ fn land_mana_boosts() {
     assert!(ok("{U}{U}{G}"), "Island + flare U + sprout G");
     assert!(!ok("{U}{U}{U}"));
 }
+
+#[test]
+fn alternative_cost_life_and_exile() {
+    let force = fdef("Will Force", "{3}{U}{U}", "Instant", None, None, "A:SP$ Draw | NumCards$ 1 | SpellDescription$ Draw a card.\nS:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ PayLife<1> ExileFromHand<1/Card.Blue+Other> | Description$ You may pay 1 life and exile a blue card from your hand rather than pay this spell's mana cost.");
+    assert_eq!(force.tier, Tier::B, "{:?}", force.faces[0].lines);
+    let blue = mtg_engine::behavior::compile(&card(
+        "Blue Thing",
+        "{U}",
+        "Creature — Human",
+        "",
+        Some(("1", "1")),
+    ));
+    let mut w = world(
+        vec![force, blue],
+        &[],
+        &[],
+        &["Will Force", "Blue Thing", "Bear"],
+    );
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, alt, .. } if st.name(*card) == "Will Force" && *alt > 0))
+        .expect("castable for its alternative cost with no lands");
+    st.apply(a).unwrap();
+    assert_eq!(st.player(0).life, 39);
+    assert!(st.zones.exile.iter().any(|&c| st.name(c) == "Blue Thing"));
+    resolve(st);
+    assert!(st.check_invariants().is_empty());
+}
+
+#[test]
+fn temporary_effect_triggers() {
+    let tide = fdef("High Water", "{U}", "Instant", None, None, "A:SP$ Effect | Triggers$ IslandTrigger | SpellDescription$ Until end of turn, whenever a player taps an Island for mana, that player adds an additional {U}.\nSVar:IslandTrigger:Mode$ TapsForMana | ValidCard$ Island | Execute$ TrigMana | Static$ True | TriggerDescription$ Whenever a player taps an Island for mana, that player adds an additional {U}.\nSVar:TrigMana:DB$ Mana | Produced$ U | Amount$ 1 | Defined$ TriggeredActivator");
+    let rite = fdef("Spell Echo", "{1}", "Sorcery", None, None, "A:SP$ Effect | Triggers$ TrigCast | SpellDescription$ Until end of turn, whenever you cast an instant or sorcery spell, draw a card.\nSVar:TrigCast:Mode$ SpellCast | ValidCard$ Instant,Sorcery | ValidActivatingPlayer$ You | Execute$ TrigDraw | TriggerDescription$ Whenever you cast an instant or sorcery spell, draw a card.\nSVar:TrigDraw:DB$ Draw | NumCards$ 1");
+    assert_eq!(tide.tier, Tier::A, "{:?}", tide.faces[0].lines);
+    assert_eq!(rite.tier, Tier::A, "{:?}", rite.faces[0].lines);
+    let mut w = world(
+        vec![tide, rite],
+        &["Island", "Island", "Island"],
+        &[],
+        &["High Water", "Spell Echo", "Spell Echo"],
+    );
+    let st = &mut w.st;
+    let cast = |st: &mut GameState, n: &str| {
+        let a = st
+            .legal_actions()
+            .into_iter()
+            .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == n))
+            .unwrap_or_else(|| panic!("{n} castable"));
+        st.apply(a).unwrap();
+        resolve(st);
+    };
+    cast(st, "High Water");
+    let mv = st.mana_available(0);
+    assert_eq!(mv, 4, "two untapped Islands now make two each");
+    let h = st.hand(0).len();
+    cast(st, "Spell Echo");
+    cast(st, "Spell Echo");
+    assert_eq!(
+        st.hand(0).len(),
+        h - 2 + 1,
+        "the first effect draws when the second spell is cast"
+    );
+    assert!(st.check_invariants().is_empty());
+}

@@ -288,6 +288,8 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// A triggered ability of a temporary effect itself ("until end of turn, whenever ...").
+    EffectTrigger(Box<crate::script::TriggerDef>),
     /// "Whenever enchanted land / a land you control is tapped for mana, add an additional ..."
     /// (Wild Growth, Mana Flare): extra output on the tapped permanent's mana abilities.
     ManaBoost {

@@ -785,6 +785,10 @@ impl HeuristicPilot {
                                 if ac.label == "kicker" {
                                     mv = ac.cost.mana_value() as i32 + *x as i32;
                                 }
+                                // Card and life costs: prefer the normal cost when both work.
+                                mv -= ac.life as i32 / 2
+                                    + 3 * ac.exile_from_hand.is_some() as i32
+                                    + 3 * ac.sacrifice.is_some() as i32;
                             }
                         }
                     }

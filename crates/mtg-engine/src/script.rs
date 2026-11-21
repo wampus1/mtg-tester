@@ -732,6 +732,8 @@ pub enum Condition {
     },
     /// It is the controller's turn.
     YourTurn,
+    /// It is not the controller's turn.
+    NotYourTurn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -832,7 +834,7 @@ pub struct SpellDef {
 }
 
 /// An alternative way to cast a spell (overload, "you may pay {0} rather than ... if you control a commander").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AltCost {
     pub cost: ManaCost,
@@ -842,6 +844,19 @@ pub struct AltCost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell: Option<SpellDef>,
     pub label: String,
+    /// Life paid as part of the cost (Force of Will, Snuff Out).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub life: u32,
+    /// Exile another card from your hand matching this (Force of Will: a blue card).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exile_from_hand: Option<Selector>,
+    /// Sacrifice a permanent matching this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sacrifice: Option<Selector>,
+}
+
+fn is_zero_u32(x: &u32) -> bool {
+    *x == 0
 }
 
 /// Turn a targeted spell into its overloaded version: each target spec becomes "each" matching.

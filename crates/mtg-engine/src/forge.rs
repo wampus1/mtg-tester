@@ -28,6 +28,15 @@ fn fail(reason: impl Into<String>) {
 }
 
 thread_local! {
+    /// An approximation note from the static line being translated.
+    static STATIC_NOTE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn set_static_note(n: &str) {
+    STATIC_NOTE.with(|s| *s.borrow_mut() = Some(n.to_string()));
+}
+
+thread_local! {
     /// Per-line failure reasons of the last `translate` call: (face, line index, reason).
     pub static LINE_REASONS: std::cell::RefCell<Vec<(usize, usize, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -1039,6 +1048,8 @@ impl<'a> Tx<'a> {
                 // Temporary (until end of turn) or permanent (emblem) continuous effects.
                 allow!(
                     "StaticAbilities",
+                    "ReplacementEffects",
+                    "Triggers",
                     "Duration",
                     "RememberObjects",
                     "ExileOnMoved",
@@ -1079,6 +1090,15 @@ impl<'a> Tx<'a> {
                     }
                 };
                 let mut statics = vec![];
+                for name in p
+                    .get("Triggers")
+                    .map(|s| s.as_str())
+                    .unwrap_or("")
+                    .split(',')
+                    .filter(|x| !x.is_empty())
+                {
+                    statics.push(translate_effect_trigger(self.face, name.trim())?);
+                }
                 for name in p
                     .get("ReplacementEffects")
                     .map(|s| s.as_str())
@@ -3121,6 +3141,7 @@ fn keyword_line(
                 condition: None,
                 spell: None,
                 label: "kicker".into(),
+                ..Default::default()
             });
         }
         "Overload" => {
@@ -3130,6 +3151,7 @@ fn keyword_line(
                 condition: None,
                 spell: None,
                 label: "overload".into(),
+                ..Default::default()
             });
             return Some(LineStatus::Implemented);
         }
@@ -3388,6 +3410,9 @@ fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Co
     if let Some(c) = p.get("Condition") {
         if c == "PlayerTurn" {
             return Some(Some(Condition::YourTurn));
+        }
+        if c == "NotPlayerTurn" {
+            return Some(Some(Condition::NotYourTurn));
         }
         fail(format!("condition {c}"));
         return None;
@@ -3686,6 +3711,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                     "EffectZone",
                     "IsPresent",
                     "PresentCompare",
+                    "Condition",
                 ],
             )?;
             let self_spell = p.get("ValidSA").map(|s| s == "Spell.Self").unwrap_or(false)
@@ -3697,16 +3723,73 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 return None;
             }
             let cs = p.get("Cost")?;
-            let Some(cost) = mana_cost(cs).filter(|_| !cs.contains('<')) else {
-                fail("AlternativeCost with non-mana cost");
-                return None;
+            // Mana part plus PayLife<N>, ExileFromHand<1/Valid>, Sac<1/Valid/desc>.
+            let (mut life, mut exile, mut sac) = (0u32, None, None);
+            let mut mana_parts = vec![];
+            for t in cs.split_whitespace() {
+                if let Some(x) = t.strip_prefix("PayLife<").and_then(|x| x.strip_suffix('>')) {
+                    life = x.parse().ok()?;
+                } else if let Some(x) = t
+                    .strip_prefix("ExileFromHand<")
+                    .and_then(|x| x.strip_suffix('>'))
+                {
+                    let mut it = x.split('/');
+                    if it.next() != Some("1") {
+                        fail("AlternativeCost with non-mana cost");
+                        return None;
+                    }
+                    exile = Some(valid(
+                        it.next()?
+                            .trim_end_matches("+Other")
+                            .replace(".Other", "")
+                            .as_str(),
+                    )?);
+                } else if let Some(x) = t.strip_prefix("Sac<").and_then(|x| x.strip_suffix('>')) {
+                    let mut it = x.split('/');
+                    if it.next() != Some("1") {
+                        fail("AlternativeCost with non-mana cost");
+                        return None;
+                    }
+                    sac = Some(Selector {
+                        controller: Some(Who::You),
+                        ..valid(it.next()?)?
+                    });
+                } else if t.contains('<') {
+                    fail("AlternativeCost with non-mana cost");
+                    return None;
+                } else {
+                    mana_parts.push(t);
+                }
+            }
+            let cost = if mana_parts.is_empty() {
+                ManaCost::generic(0)
+            } else {
+                mana_cost(&mana_parts.join(" "))?
             };
-            let cond = condition(p, face)?;
+            if exile.is_some() || sac.is_some() {
+                set_static_note("the card exiled or permanent sacrificed for the alternative cost is chosen by a fixed rule (lowest mana value)");
+            }
+            let mut q = p.clone();
+            q.remove("Condition");
+            let mut cond = condition(&q, face)?;
+            if let Some(c) = p.get("Condition") {
+                let mut q2 = BTreeMap::new();
+                q2.insert("Condition".to_string(), c.clone());
+                let c2 = condition(&q2, face)?;
+                if cond.is_some() && c2.is_some() {
+                    fail("several alternative cost conditions");
+                    return None;
+                }
+                cond = cond.or(c2);
+            }
             fd.alt_costs.push(AltCost {
                 cost,
                 condition: cond,
                 spell: None,
                 label: "alternative cost".into(),
+                life,
+                exile_from_hand: exile,
+                sacrifice: sac,
             });
         }
         "CantBlockBy" => {
@@ -4691,6 +4774,42 @@ thread_local! {
 /// Translate one face. `base` comes from the Scryfall card (names, costs, types, P/T).
 /// Translate a granted trigger (an SVar holding a "Mode$ ..." trigger line) with the normal
 /// trigger translation. Diagnostics of the card being translated are left untouched.
+/// A temporary effect's trigger: a triggered ability, or a mana boost for "whenever a land is
+/// tapped for mana" (High Tide).
+fn translate_effect_trigger(ff: &ForgeFace, name: &str) -> Option<StaticDef> {
+    let line = ff.svars.get(name)?.clone();
+    if params(&line)
+        .get("Mode")
+        .map(|m| m == "TapsForMana")
+        .unwrap_or(false)
+    {
+        let mini = ForgeFace {
+            name: ff.name.clone(),
+            lines: vec![("T".to_string(), line)],
+            svars: ff.svars.clone(),
+        };
+        let saved = LINE_REASONS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+        let mut notes = vec![];
+        let fd = translate_face(&mini, FaceDef::default(), &mut notes);
+        let reasons = LINE_REASONS.with(|r| std::mem::replace(&mut *r.borrow_mut(), saved));
+        SVAR_CTX.with(|c| *c.borrow_mut() = ff.svars.clone());
+        if let Some(r) = reasons.first() {
+            fail(format!("effect trigger: {}", r.2));
+            return None;
+        }
+        return match fd.statics.as_slice() {
+            [st @ StaticDef::ManaBoost { .. }] => Some(st.clone()),
+            _ => {
+                fail("effect trigger TapsForMana");
+                None
+            }
+        };
+    }
+    Some(StaticDef::EffectTrigger(Box::new(translate_trigger_svar(
+        ff, name,
+    )?)))
+}
+
 fn translate_trigger_svar(ff: &ForgeFace, name: &str) -> Option<TriggerDef> {
     let line = ff.svars.get(name)?.clone();
     let mini = ForgeFace {
@@ -4796,7 +4915,15 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
         let status: Option<LineStatus> = match k.as_str() {
             "K" => keyword_line(v, &mut fd, &ff.svars),
             "R" => replacement_line(&p, ff, &mut fd),
-            "S" => static_line(&p, ff, &mut fd).map(|_| LineStatus::Implemented),
+            "S" => {
+                STATIC_NOTE.with(|s| *s.borrow_mut() = None);
+                static_line(&p, ff, &mut fd).map(|_| {
+                    match STATIC_NOTE.with(|s| s.borrow_mut().take()) {
+                        Some(n) => LineStatus::Approximated(n),
+                        None => LineStatus::Implemented,
+                    }
+                })
+            }
             "T" if p.get("Mode").map(|s| s == "TapsForMana").unwrap_or(false)
                 && p.get("Static").map(|s| s == "True").unwrap_or(false) =>
             {

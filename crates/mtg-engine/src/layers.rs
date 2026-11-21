@@ -98,6 +98,7 @@ impl GameState {
             }
             StaticDef::GrantMana { .. }
             | StaticDef::NoMaxHandSize
+            | StaticDef::EffectTrigger(_)
             | StaticDef::ManaBoost { .. }
             | StaticDef::AttackTax { .. }
             | StaticDef::EntersTapped(_)
@@ -455,6 +456,7 @@ impl GameState {
                 n >= *min && max.map(|m| n <= m).unwrap_or(true)
             }
             crate::script::Condition::YourTurn => self.turn.active == me,
+            crate::script::Condition::NotYourTurn => self.turn.active != me,
             crate::script::Condition::DefinedMatches { .. } => false,
             crate::script::Condition::CasterSpellCount { min, max } => {
                 let n = self.player(me).spells_cast_this_turn;
