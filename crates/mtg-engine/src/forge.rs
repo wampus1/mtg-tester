@@ -164,6 +164,10 @@ struct Tx<'a> {
     self_trigger: bool,
     /// The remembered objects are exactly the previous effect's target.
     remembered_target: bool,
+    /// Translating an "attacker blocked by creature" trigger.
+    block_trigger: bool,
+    /// ... where this permanent is the blocker.
+    blocker_self: bool,
     /// The previous effect looked at exactly the top card of your library (it is remembered).
     peeked_one: bool,
     /// Translating a "whenever a player casts" trigger ("the triggered spell" is the cast spell).
@@ -702,6 +706,21 @@ impl<'a> Tx<'a> {
                     ObjRef::Previous
                 }
                 "TopOfLibrary" if self.peeked_one => ObjRef::Previous,
+                // Block triggers: the creature that is not this one is the triggering object.
+                "TriggeredAttacker" | "TriggeredAttackerLKICopy" if self.block_trigger => {
+                    if self.self_trigger {
+                        ObjRef::This
+                    } else {
+                        ObjRef::EventObject
+                    }
+                }
+                "TriggeredBlocker" | "TriggeredBlockerLKICopy" if self.block_trigger => {
+                    if self.blocker_self {
+                        ObjRef::This
+                    } else {
+                        ObjRef::EventObject
+                    }
+                }
                 "TriggeredCard" | "TriggeredNewCardLKICopy" | "TriggeredCardLKICopy"
                     if self.self_trigger =>
                 {
@@ -759,7 +778,7 @@ impl<'a> Tx<'a> {
         let n_targets_before = self.targets.len();
         let mut peek_one = false;
         macro_rules! allow {
-            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "ActivationPhases", "RememberChanged", "RememberLKI", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer"])? };
+            ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "ActivationPhases", "RememberChanged", "RememberLKI", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer", "UnlessSwitched"])? };
         }
         match api.as_str() {
             "Draw" => {
@@ -814,8 +833,27 @@ impl<'a> Tx<'a> {
                 allow!("NumDmg");
                 tgt = self.add_target(&p)?;
                 let n = self.amount(p.get("NumDmg"), 1)?;
+                let defined_obj = matches!(
+                    p.get("Defined").map(|s| s.as_str()),
+                    Some(
+                        "TriggeredAttacker"
+                            | "TriggeredBlocker"
+                            | "TriggeredAttackerLKICopy"
+                            | "TriggeredBlockerLKICopy"
+                            | "TriggeredCard"
+                            | "TriggeredCardLKICopy"
+                            | "Remembered"
+                            | "Enchanted"
+                            | "Equipped"
+                    )
+                );
                 match tgt {
                     Some(t) => out.push(Effect::DamageTarget { target: t, n }),
+                    None if defined_obj => out.push(Effect::DamageFrom {
+                        from: ObjRef::This,
+                        to: crate::script::DamageTo::Objects(self.obj(&p, None)?),
+                        n,
+                    }),
                     None => out.push(Effect::DamagePlayers {
                         who: self.player(&p, None)?,
                         n,
@@ -1457,6 +1495,8 @@ impl<'a> Tx<'a> {
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    block_trigger: false,
+                    blocker_self: false,
                     peeked_one: false,
                     remembered_target: false,
                 };
@@ -2577,7 +2617,29 @@ impl<'a> Tx<'a> {
                 return None;
             }
         }
-        if let (Some(uc), false) = (p.get("UnlessCost"), api == "Counter") {
+        if let (Some(uc), true, true) = (
+            p.get("UnlessCost"),
+            p.get("UnlessSwitched")
+                .map(|s| s == "True")
+                .unwrap_or(false),
+            matches!(p.get("UnlessPayer").map(|s| s.as_str()), None | Some("You")),
+        ) {
+            // "You may pay {N}. If you do, ...".
+            let Some(cost) = mana_cost(uc).filter(|_| {
+                uc.split_whitespace().all(|t| {
+                    t.chars()
+                        .all(|ch| ch.is_ascii_digit() || "WUBRGC".contains(ch))
+                })
+            }) else {
+                fail("UnlessCost (non-mana or variable)");
+                return None;
+            };
+            out = vec![Effect::PayThen { cost, effects: out }];
+        } else if let (Some(uc), false) = (p.get("UnlessCost"), api == "Counter") {
+            if p.contains_key("UnlessSwitched") {
+                fail("param UnlessSwitched");
+                return None;
+            }
             let payer = match p.get("UnlessPayer").map(|s| s.as_str()) {
                 Some("TriggeredActivator")
                 | Some("TriggeredCardController")
@@ -3474,6 +3536,8 @@ fn keyword_line(
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    block_trigger: false,
+                    blocker_self: false,
                     peeked_one: false,
                     remembered_target: false,
                 };
@@ -3691,6 +3755,24 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                 }
             }
         }
+        "SpellCast"
+            if p.get("TargetsValid")
+                .map(|s| s == "Card.Self")
+                .unwrap_or(false)
+                && p.get("ValidActivatingPlayer")
+                    .map(|s| s == "You")
+                    .unwrap_or(false) =>
+        {
+            TriggerEvent::YouCastTargetingSelf(valid(vc.unwrap_or("Card"))?)
+        }
+        "AttackerBlockedByCreature" => TriggerEvent::BlockPair {
+            attacker: valid(vc.unwrap_or("Creature"))?,
+            blocker: valid(
+                p.get("ValidBlocker")
+                    .map(|s| s.as_str())
+                    .unwrap_or("Creature"),
+            )?,
+        },
         "SpellCast" | "SpellCastOrCopy" => match p.get("ValidActivatingPlayer").map(|s| s.as_str())
         {
             Some("You") => TriggerEvent::YouCast(valid(vc.unwrap_or("Card"))?),
@@ -5163,6 +5245,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             iter_player: false,
             self_trigger: false,
             cast_trigger: false,
+            block_trigger: false,
+            blocker_self: false,
             peeked_one: false,
             remembered_target: false,
         };
@@ -5278,6 +5362,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "IsPresent",
                         "PresentCompare",
                         "PresentDefined",
+                        "TargetsValid",
+                        "ValidBlocker",
                         "CheckSVar",
                         "SVarCompare",
                     ],
@@ -5350,9 +5436,17 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 );
                 // Triggers whose "triggered card" is a known object: the cast spell, the entering
                 // permanent, or the card put into a graveyard from the battlefield.
+                tx.block_trigger = p
+                    .get("Mode")
+                    .map(|m| m == "AttackerBlockedByCreature")
+                    .unwrap_or(false);
+                tx.blocker_self = tx.block_trigger
+                    && p.get("ValidBlocker")
+                        .map(|b| b == "Card.Self" || b == "Creature.Self")
+                        .unwrap_or(false);
                 tx.cast_trigger = !tx.self_trigger
                     && match p.get("Mode").map(|s| s.as_str()) {
-                        Some("SpellCast") => true,
+                        Some("SpellCast") => !p.contains_key("TargetsValid"),
                         Some("ChangesZone") => matches!(
                             (
                                 p.get("Origin").map(|s| s.as_str()),
@@ -5384,6 +5478,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            block_trigger: false,
+                            blocker_self: false,
                             peeked_one: false,
                             remembered_target: false,
                         };
@@ -5520,6 +5616,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 iter_player: false,
                                 self_trigger: false,
                                 cast_trigger: false,
+                                block_trigger: false,
+                                blocker_self: false,
                                 peeked_one: false,
                                 remembered_target: false,
                             };
@@ -5720,6 +5818,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            block_trigger: false,
+                            blocker_self: false,
                             peeked_one: false,
                             remembered_target: false,
                         };

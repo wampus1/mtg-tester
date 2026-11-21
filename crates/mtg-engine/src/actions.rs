@@ -1869,6 +1869,7 @@ impl GameState {
                     self.on_blocked(attacker);
                 }
                 self.on_blocks(blocker);
+                self.on_block_pair(attacker, blocker);
                 let name = self.name(blocker);
                 self.emit(EventKind::Block {
                     blocker,

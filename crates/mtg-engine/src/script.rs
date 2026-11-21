@@ -264,6 +264,8 @@ pub enum ObjRef {
 pub enum DamageTo {
     Target(u8),
     Players(PlayerRef),
+    /// Defined objects ("that creature").
+    Objects(ObjRef),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -741,6 +743,14 @@ pub enum TriggerEvent {
     /// Whenever one or more creatures you control matching the selector deal combat damage to
     /// a player (once per player per damage step).
     CombatDamageOnce(Selector),
+    /// Whenever a matching attacker becomes blocked by a matching creature (once per blocker).
+    /// The triggering object is the other creature of the pair.
+    BlockPair {
+        attacker: Selector,
+        blocker: Selector,
+    },
+    /// Whenever you cast a spell that targets this (heroic).
+    YouCastTargetingSelf(Selector),
     /// Whenever a matching source deals damage to a matching recipient. Selectors are from the
     /// trigger source's controller's view; `self_only` in a selector means the trigger source.
     Damage {
@@ -1295,6 +1305,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 match to {
                     DamageTo::Target(t) => *t += k,
                     DamageTo::Players(p) => pl(p, k),
+                    DamageTo::Objects(o) => obj(o, k),
                 }
                 if let Amount::TargetPower(i) | Amount::TargetManaValue(i) = n {
                     *i += k;

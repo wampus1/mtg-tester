@@ -923,6 +923,25 @@ impl GameState {
     }
 
     fn on_cast_inner(&mut self, caster: PlayerId, spell: ObjectId) {
+        let targets: Vec<ObjectId> = self
+            .obj(spell)
+            .targets
+            .iter()
+            .filter_map(|t| match t {
+                Target::Object(o) => Some(*o),
+                _ => None,
+            })
+            .collect();
+        if !targets.is_empty() {
+            self.scan_triggers(|st, src, ev| match ev {
+                TriggerEvent::YouCastTargetingSelf(sel) => {
+                    st.obj(src).controller == caster
+                        && targets.contains(&src)
+                        && st.matches(sel, caster, Some(src), spell)
+                }
+                _ => false,
+            });
+        }
         self.scan_triggers(|st, src, ev| match ev {
             TriggerEvent::YouCast(sel) => {
                 st.obj(src).controller == caster && st.matches(sel, caster, Some(src), spell)
@@ -1019,6 +1038,28 @@ impl GameState {
 
     pub(crate) fn on_blocks(&mut self, blocker: ObjectId) {
         self.scan_triggers(|_, src, ev| matches!(ev, TriggerEvent::BlocksSelf) && src == blocker);
+    }
+
+    /// Per blocker: "whenever this becomes blocked by a creature" / "whenever this blocks a
+    /// creature" with filters on both.
+    pub(crate) fn on_block_pair(&mut self, attacker: ObjectId, blocker: ObjectId) {
+        for (other, blocker_is_self) in [(blocker, false), (attacker, true)] {
+            let prev = self.event_object_ctx.replace(other);
+            self.scan_triggers(|st, src, ev| match ev {
+                TriggerEvent::BlockPair {
+                    attacker: a,
+                    blocker: b,
+                } => {
+                    b.self_only == blocker_is_self && {
+                        let me = st.obj(src).controller;
+                        st.matches(a, me, Some(src), attacker)
+                            && st.matches(b, me, Some(src), blocker)
+                    }
+                }
+                _ => false,
+            });
+            self.event_object_ctx = prev;
+        }
     }
 
     pub(crate) fn on_blocked(&mut self, attacker: ObjectId) {
@@ -2144,6 +2185,13 @@ impl GameState {
                                 self.deal_damage(src, DamageTarget::Object(o), n, false)
                             }
                             _ => {}
+                        }
+                    }
+                    crate::script::DamageTo::Objects(what) => {
+                        for o in self.objects_of(&what, r) {
+                            if self.obj(o).zone == Zone::Battlefield {
+                                self.deal_damage(src, DamageTarget::Object(o), n, false);
+                            }
                         }
                     }
                     crate::script::DamageTo::Players(who) => {

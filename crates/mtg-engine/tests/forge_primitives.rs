@@ -1449,3 +1449,65 @@ fn exile_until_leaves_amass_and_minus_counters() {
     assert_eq!(st.chars(a[0]).power, 2);
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn heroic_and_blocked_by_triggers() {
+    let kid = fdef("Brave Kid", "{1}", "Creature — Human", Some(("1", "1")), None, "T:Mode$ SpellCast | ValidActivatingPlayer$ You | TargetsValid$ Card.Self | TriggerZones$ Battlefield | Execute$ TrigCounter | TriggerDescription$ Heroic — Whenever you cast a spell that targets CARDNAME, put a +1/+1 counter on CARDNAME.\nSVar:TrigCounter:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1");
+    let grow = fdef("Tiny Boost", "{1}", "Instant", None, None, "A:SP$ Pump | ValidTgts$ Creature | NumAtt$ +1 | SpellDescription$ Target creature gets +1/+0 until end of turn.");
+    let spiker = fdef("Spike Wall", "{1}", "Creature — Human", Some(("0", "4")), None, "T:Mode$ AttackerBlockedByCreature | ValidCard$ Creature | ValidBlocker$ Card.Self | Execute$ TrigDamage | TriggerDescription$ Whenever CARDNAME blocks a creature, it deals 1 damage to that creature.\nSVar:TrigDamage:DB$ DealDamage | Defined$ TriggeredAttacker | NumDmg$ 1");
+    let why = mtg_engine::forge::LINE_REASONS.with(|r| r.borrow().clone());
+    assert_eq!(spiker.tier, Tier::A, "{why:?}");
+    for d in [&kid, &spiker] {
+        assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.faces[0].lines);
+    }
+    let mut w = world(
+        vec![kid, grow, spiker],
+        &["Island", "Brave Kid", "Bear"],
+        &["Spike Wall"],
+        &["Tiny Boost"],
+    );
+    let st = &mut w.st;
+    let kid_id = on_battlefield(st, "Brave Kid")[0];
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Tiny Boost" && targets == &[Target::Object(kid_id)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(
+        st.obj(kid_id).counters.get(&CounterKind::PlusOne),
+        Some(&1),
+        "heroic"
+    );
+    let bear = on_battlefield(st, "Bear")[0];
+    st.obj_mut(bear).controlled_since = 0;
+    pass_until(st, Step::BeginCombat, 1);
+    while !matches!(st.pending, Pending::DeclareAttackers { .. }) {
+        st.apply(Action::PassPriority).unwrap();
+    }
+    st.apply(Action::Attack {
+        attacker: bear,
+        target: AttackTarget::Player(1),
+    })
+    .unwrap();
+    st.apply(Action::FinishDeclaration).unwrap();
+    for _ in 0..20 {
+        if matches!(st.pending, Pending::DeclareBlockers { .. }) {
+            break;
+        }
+        st.apply(Action::PassPriority).unwrap();
+    }
+    let wall = on_battlefield(st, "Spike Wall")[0];
+    st.apply(Action::Block {
+        blocker: wall,
+        attacker: bear,
+    })
+    .unwrap();
+    st.apply(Action::FinishDeclaration).unwrap();
+    resolve(st);
+    assert!(
+        st.obj(bear).damage >= 1 || on_battlefield(st, "Bear").is_empty(),
+        "the wall pinged the attacker"
+    );
+}
