@@ -1861,6 +1861,37 @@ impl GameState {
                         matches!(ev, crate::script::TriggerEvent::YouAttack)
                             && st.obj(src).controller == p
                     });
+                    let attackers: Vec<ObjectId> = self
+                        .combat
+                        .as_ref()
+                        .map(|c| c.attackers.iter().map(|a| a.id).collect())
+                        .unwrap_or_default();
+                    self.scan_triggers_pub(|st, src, ev| match ev {
+                        crate::script::TriggerEvent::AttackWith { filter, who } => {
+                            let me = st.obj(src).controller;
+                            let who_ok = match who {
+                                None | Some(crate::script::Who::Any) => true,
+                                Some(crate::script::Who::You) => p == me,
+                                Some(crate::script::Who::Opponents) => p != me,
+                            };
+                            who_ok
+                                && attackers
+                                    .iter()
+                                    .any(|&a| st.matches(filter, me, Some(src), a))
+                        }
+                        _ => false,
+                    });
+                    if attackers.len() == 1 {
+                        let a = attackers[0];
+                        let prev = self.event_object_ctx.replace(a);
+                        self.scan_triggers_pub(|st, src, ev| match ev {
+                            crate::script::TriggerEvent::AttacksAlone(sel) => {
+                                st.matches(sel, st.obj(src).controller, Some(src), a)
+                            }
+                            _ => false,
+                        });
+                        self.event_object_ctx = prev;
+                    }
                 }
                 // Exalted: a creature attacking alone gets +1/+1 for each exalted instance.
                 let alone = self

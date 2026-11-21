@@ -4282,9 +4282,32 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
         "AttackersDeclared"
             if p.get("AttackingPlayer")
                 .map(|s| s == "You")
-                .unwrap_or(false) =>
+                .unwrap_or(false)
+                && !p.contains_key("ValidAttackers") =>
         {
             TriggerEvent::YouAttack
+        }
+        "AttackersDeclared" | "AttackersDeclaredOneTarget" if p.contains_key("ValidAttackers") => {
+            let who = match p.get("AttackingPlayer").map(|s| s.as_str()) {
+                Some("You") => Some(Who::You),
+                Some("Opponent") | Some("Player.Opponent") => Some(Who::Opponents),
+                None | Some("Player") => None,
+                Some(o) => {
+                    fail(format!("attacking player {o}"));
+                    return None;
+                }
+            };
+            if mode == "AttackersDeclaredOneTarget" {
+                fail("trigger AttackersDeclaredOneTarget");
+                return None;
+            }
+            TriggerEvent::AttackWith {
+                filter: valid(p.get("ValidAttackers")?)?,
+                who,
+            }
+        }
+        "Attacks" if p.get("Alone").map(|s| s == "True").unwrap_or(false) => {
+            TriggerEvent::AttacksAlone(valid(vc.unwrap_or("Creature"))?)
         }
         "Phase" if p.get("ValidPlayer").map(|s| s.as_str()) == Some("You") => {
             match p.get("Phase")?.as_str() {
@@ -5764,6 +5787,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "ValidBlocker",
                         "Valiant",
                         "FirstTime",
+                        "ValidAttackers",
+                        "Alone",
                         "CheckSVar",
                         "SVarCompare",
                     ],
@@ -5839,7 +5864,9 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                 tx.block_trigger = p
                     .get("Mode")
                     .map(|m| m == "AttackerBlockedByCreature")
-                    .unwrap_or(false);
+                    .unwrap_or(false)
+                    || (p.get("Mode").map(|m| m == "Attacks").unwrap_or(false)
+                        && p.contains_key("Alone"));
                 tx.blocker_self = tx.block_trigger
                     && p.get("ValidBlocker")
                         .map(|b| b == "Card.Self" || b == "Creature.Self")

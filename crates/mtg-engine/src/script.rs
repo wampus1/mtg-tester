@@ -804,6 +804,15 @@ pub enum TriggerEvent {
     },
     /// Whenever this becomes tapped.
     BecomesTappedSelf,
+    /// Whenever a player (`who`, relative to this controller) attacks with one or more matching
+    /// creatures.
+    AttackWith {
+        filter: Selector,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        who: Option<Who>,
+    },
+    /// Whenever a matching creature attacks alone (the attacker is the triggering object).
+    AttacksAlone(Selector),
     /// When this leaves the battlefield (to the named zone: "exile", "hand", "library",
     /// "graveyard"; None = anywhere).
     LeavesSelf(Option<String>),
