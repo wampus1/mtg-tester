@@ -1652,6 +1652,7 @@ impl GameState {
                             name,
                             ability: format!("Equip {cost}"),
                         });
+                        self.on_targeted(p, false, &targets);
                         self.zones.stack.push(StackItem::Ability(AbilityOnStack {
                             source,
                             controller: p,
@@ -1779,6 +1780,7 @@ impl GameState {
                                 self.on_cycled(new);
                             }
                         }
+                        self.on_targeted(p, false, &targets);
                         self.zones.stack.push(StackItem::Ability(AbilityOnStack {
                             source,
                             controller: p,

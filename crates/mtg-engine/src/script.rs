@@ -430,6 +430,9 @@ pub enum Effect {
     If {
         condition: Condition,
         effects: Vec<Effect>,
+        /// Done instead when the condition does not hold ("otherwise, ...").
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        otherwise: Vec<Effect>,
     },
     /// A temporary (until end of turn) or permanent (emblem) continuous effect: static abilities
     /// that apply while it lasts. `remember` binds "IsRemembered" selectors to these objects.
@@ -759,6 +762,14 @@ pub enum TriggerEvent {
     BlockPair {
         attacker: Selector,
         blocker: Selector,
+    },
+    /// Whenever this becomes the target of a spell or ability (controlled by `by`, relative
+    /// to this permanent's controller; spells only if `spells_only`).
+    BecomesTargetSelf {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Who>,
+        #[serde(default)]
+        spells_only: bool,
     },
     /// When you cycle this card (it triggers from the graveyard).
     CycledSelf,
@@ -1307,9 +1318,13 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 remember: Some(what),
                 ..
             } => obj(what, k),
-            May { effects } | If { effects, .. } | ForEachPlayer { effects, .. } => {
-                offset_targets(effects, k)
+            If {
+                effects, otherwise, ..
+            } => {
+                offset_targets(effects, k);
+                offset_targets(otherwise, k);
             }
+            May { effects } | ForEachPlayer { effects, .. } => offset_targets(effects, k),
             Fight { a, b } => {
                 obj(a, k);
                 obj(b, k);

@@ -931,6 +931,8 @@ impl GameState {
     }
 
     pub(crate) fn on_cast(&mut self, caster: PlayerId, spell: ObjectId) {
+        let targets = self.obj(spell).targets.clone();
+        self.on_targeted(caster, true, &targets);
         self.event_object_ctx = Some(spell);
         self.on_cast_inner(caster, spell);
         self.event_object_ctx = None;
@@ -1042,6 +1044,37 @@ impl GameState {
             event_player,
         );
         (self.event_object_ctx, self.event_amount_ctx) = prev;
+    }
+
+    /// A spell or ability with these targets was put on the stack by `by`.
+    pub(crate) fn on_targeted(&mut self, by: PlayerId, is_spell: bool, targets: &[Target]) {
+        let objs: Vec<ObjectId> = targets
+            .iter()
+            .filter_map(|t| match t {
+                Target::Object(o) => Some(*o),
+                _ => None,
+            })
+            .filter(|o| {
+                self.try_obj(*o)
+                    .map(|x| x.zone == Zone::Battlefield)
+                    .unwrap_or(false)
+            })
+            .collect();
+        if objs.is_empty() {
+            return;
+        }
+        self.scan_triggers(|st, src, ev| match ev {
+            TriggerEvent::BecomesTargetSelf { by: w, spells_only } => {
+                objs.contains(&src)
+                    && (!*spells_only || is_spell)
+                    && match w {
+                        None | Some(Who::Any) => true,
+                        Some(Who::You) => st.obj(src).controller == by,
+                        Some(Who::Opponents) => st.obj(src).controller != by,
+                    }
+            }
+            _ => false,
+        });
     }
 
     /// "When you cycle this card": its own triggers, from the graveyard.
@@ -1338,6 +1371,7 @@ impl GameState {
     }
 
     pub(crate) fn push_trigger_mode(&mut self, t: PendingTrigger, targets: Vec<Target>, mode: u8) {
+        self.on_targeted(t.controller, false, &targets);
         self.zones.stack.push(StackItem::Ability(AbilityOnStack {
             source: t.source,
             controller: t.controller,
@@ -1797,7 +1831,11 @@ impl GameState {
                     self.deal_damage(r.source, DamageTarget::Object(o), n, false);
                 }
             }
-            Effect::If { condition, effects } => {
+            Effect::If {
+                condition,
+                effects,
+                otherwise,
+            } => {
                 let holds = match &condition {
                     crate::script::Condition::DefinedMatches {
                         what,
@@ -1822,10 +1860,9 @@ impl GameState {
                         self.try_obj(r.source).map(|_| r.source),
                     ),
                 };
-                if holds {
-                    for e in effects.into_iter().rev() {
-                        r.queue.push((e, bound));
-                    }
+                let chosen = if holds { effects } else { otherwise };
+                for e in chosen.into_iter().rev() {
+                    r.queue.push((e, bound));
                 }
             }
             Effect::TempStatic {
@@ -3062,6 +3099,12 @@ fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
         match e {
             Effect::CreateToken { token, .. } | Effect::Amass { token, .. } => {
                 out.push(token.clone())
+            }
+            Effect::If { otherwise, .. } if !otherwise.is_empty() => {
+                if let Effect::If { effects, .. } = e {
+                    collect_tokens(&effects.iter().collect::<Vec<_>>(), out);
+                }
+                collect_tokens(&otherwise.iter().collect::<Vec<_>>(), out)
             }
             Effect::May { effects }
             | Effect::Unless { effects, .. }

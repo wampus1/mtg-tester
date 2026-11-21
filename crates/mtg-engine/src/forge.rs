@@ -945,6 +945,66 @@ impl<'a> Tx<'a> {
                 };
                 out.push(Effect::RevealHand { who });
             }
+            "Branch" => {
+                // "If <condition>, A. Otherwise, B."
+                allow!(
+                    "BranchConditionSVar",
+                    "BranchConditionSVarCompare",
+                    "TrueSubAbility",
+                    "FalseSubAbility"
+                );
+                tgt = self.add_target(&p)?;
+                let _ = tgt;
+                let mut q: BTreeMap<String, String> = BTreeMap::new();
+                q.insert("CheckSVar".into(), p.get("BranchConditionSVar")?.clone());
+                q.insert(
+                    "SVarCompare".into(),
+                    p.get("BranchConditionSVarCompare")
+                        .cloned()
+                        .unwrap_or_else(|| "GE1".into()),
+                );
+                // The SVar may be written inline ("Count$CardCounters.X").
+                let sv = p.get("BranchConditionSVar")?;
+                let face_has = self.face.svars.contains_key(sv);
+                let condition = if face_has {
+                    condition(&q, self.face)?
+                } else {
+                    let (min, max) = {
+                        let s = q.get("SVarCompare")?.as_str();
+                        let (op, n) = s.split_at(2);
+                        let n: u32 = n.parse().ok()?;
+                        match op {
+                            "GE" => (n, None),
+                            "EQ" => (n, Some(n)),
+                            "LE" => (0, Some(n)),
+                            "LT" => (0, Some(n.checked_sub(1)?)),
+                            "GT" => (n + 1, None),
+                            _ => return None,
+                        }
+                    };
+                    Some(Condition::AmountIn {
+                        amount: svar_amount(sv)?,
+                        min,
+                        max,
+                    })
+                }?;
+                let branch = |me: &mut Self, key: &str| -> Option<Vec<Effect>> {
+                    match p.get(key) {
+                        None => Some(vec![]),
+                        Some(n) => {
+                            let body = me.face.svars.get(n)?.clone();
+                            me.effects(&body, depth + 1)
+                        }
+                    }
+                };
+                let then = branch(self, "TrueSubAbility")?;
+                let otherwise = branch(self, "FalseSubAbility")?;
+                out.push(Effect::If {
+                    condition,
+                    effects: then,
+                    otherwise,
+                });
+            }
             "Amass" => {
                 allow!("Type", "Num");
                 let ty = p.get("Type").map(|s| s.as_str()).unwrap_or("Zombie");
@@ -2699,6 +2759,7 @@ impl<'a> Tx<'a> {
                 out = vec![Effect::If {
                     condition: Condition::Kicked,
                     effects: out,
+                    otherwise: vec![],
                 }]
             }
             Some(c) => {
@@ -2750,6 +2811,7 @@ impl<'a> Tx<'a> {
                     max,
                 },
                 effects: out,
+                otherwise: vec![],
             }];
         } else if p.contains_key("ConditionCheckSVar") || p.contains_key("ConditionPresent") {
             let mut q: BTreeMap<String, String> = BTreeMap::new();
@@ -2767,6 +2829,7 @@ impl<'a> Tx<'a> {
                 out = vec![Effect::If {
                     condition: c,
                     effects: out,
+                    otherwise: vec![],
                 }];
             }
         }
@@ -3833,6 +3896,25 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             TriggerEvent::YouCastTargetingSelf(valid(vc.unwrap_or("Card"))?)
         }
         "Cycled" if vc == Some("Card.Self") => TriggerEvent::CycledSelf,
+        "BecomesTarget"
+            if p.get("ValidTarget")
+                .map(|t| t == "Card.Self")
+                .unwrap_or(false) =>
+        {
+            let (by, spells_only) = match p.get("ValidSource").map(|s| s.as_str()) {
+                None | Some("Card") | Some("SpellAbility") => (None, false),
+                Some("Spell") => (None, true),
+                Some("SpellAbility.YouCtrl") => (Some(Who::You), false),
+                Some("SpellAbility.OppCtrl") => (Some(Who::Opponents), false),
+                Some("Spell.YouCtrl") => (Some(Who::You), true),
+                Some("Spell.OppCtrl") => (Some(Who::Opponents), true),
+                Some(o) => {
+                    fail(format!("BecomesTarget source {o}"));
+                    return None;
+                }
+            };
+            TriggerEvent::BecomesTargetSelf { by, spells_only }
+        }
         "AttackerBlockedByCreature" => TriggerEvent::BlockPair {
             attacker: valid(vc.unwrap_or("Creature"))?,
             blocker: valid(
@@ -5432,6 +5514,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "PresentDefined",
                         "TargetsValid",
                         "ValidBlocker",
+                        "Valiant",
+                        "FirstTime",
                         "CheckSVar",
                         "SVarCompare",
                     ],
@@ -5628,7 +5712,9 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     effects: effs,
                     text: desc(&p, v),
                     modes: trig_modes,
-                    once_per_turn: p.get("ActivationLimit").map(|s| s == "1").unwrap_or(false),
+                    once_per_turn: p.get("ActivationLimit").map(|s| s == "1").unwrap_or(false)
+                        || p.contains_key("Valiant")
+                        || p.contains_key("FirstTime"),
                 });
                 Some(st)
             })(),
