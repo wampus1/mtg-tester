@@ -554,6 +554,14 @@ pub enum Effect {
         #[serde(default)]
         chosen: bool,
     },
+    /// Discard chosen by a rule: "you" (the controller picks: highest mana value first),
+    /// "random", or "all" matching cards.
+    DiscardSelected {
+        who: PlayerRef,
+        filter: Selector,
+        n: Amount,
+        rule: String,
+    },
     /// "N damage divided as you choose among targets `first`..`first+count`": by a fixed rule,
     /// creatures get lethal damage in order and the last target gets the rest.
     DamageDivided {
@@ -1170,6 +1178,9 @@ pub fn describe(e: &Effect) -> String {
         FlipCoin { .. } => "flip a coin".into(),
         ChooseForSource { what } => format!("choose a {what}"),
         DamageDivided { n, .. } => format!("{} damage divided among targets", amt(n)),
+        DiscardSelected { who, n, rule, .. } => {
+            format!("{who:?} discards {} ({rule})", amt(n))
+        }
         GainProtection { what, .. } => format!("{what:?} gains protection from a color"),
         SkipNextUntap { what } => format!("{what:?} doesn't untap next untap step"),
         RevealHand { who } => format!("{who:?} reveals their hand"),
@@ -1336,6 +1347,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
         match e {
             Draw { who, .. }
             | Discard { who, .. }
+            | DiscardSelected { who, .. }
             | GainLife { who, .. }
             | LoseLife { who, .. }
             | DamagePlayers { who, .. }

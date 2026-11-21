@@ -2523,6 +2523,47 @@ impl GameState {
                     }
                 }
             }
+            Effect::DiscardSelected {
+                who,
+                filter,
+                n,
+                rule,
+            } => {
+                let n = self.amount(&n, r).max(0) as usize;
+                let me = r.controller;
+                for p in self.players_of(&who, r, bound) {
+                    let mut cards: Vec<ObjectId> = self
+                        .hand(p)
+                        .iter()
+                        .copied()
+                        .filter(|&c| self.matches(&filter, me, Some(r.source), c))
+                        .collect();
+                    let picked: Vec<ObjectId> = match rule.as_str() {
+                        "all" => cards,
+                        "random" => {
+                            self.rng.shuffle("discard", &mut cards);
+                            cards.into_iter().take(n).collect()
+                        }
+                        _ => {
+                            cards.sort_by_key(|&c| {
+                                std::cmp::Reverse(self.face_of(c).mana_cost.mana_value())
+                            });
+                            cards.into_iter().take(n).collect()
+                        }
+                    };
+                    r.previous.clear();
+                    for c in picked {
+                        let name = self.name(c);
+                        let nid = self.move_to(c, Zone::Graveyard(p), false);
+                        r.previous.push(nid);
+                        self.emit(EventKind::Discard {
+                            player: p,
+                            card: c,
+                            name,
+                        });
+                    }
+                }
+            }
             Effect::DamageDivided { first, count, n } => {
                 let mut left = self.amount(&n, r).max(0);
                 let mut ts: Vec<Target> = (first..first.saturating_add(count))

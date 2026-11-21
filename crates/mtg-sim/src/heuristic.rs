@@ -241,6 +241,10 @@ fn target_harmful(effects: &[Effect], i: u8) -> Option<bool> {
             Effect::DamageDivided { first, count, .. } if i >= *first && i < first + count => {
                 Some(true)
             }
+            Effect::DiscardSelected {
+                who: PlayerRef::Target(t),
+                ..
+            } if *t == i => Some(true),
             Effect::Discard {
                 who: PlayerRef::Target(t),
                 ..

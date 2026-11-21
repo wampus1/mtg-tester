@@ -1272,6 +1272,44 @@ impl<'a> Tx<'a> {
                     n: p.get("Amount").map(|s| s.parse().ok()).unwrap_or(Some(1))?,
                 });
             }
+            "Discard"
+                if matches!(
+                    p.get("Mode").map(|s| s.as_str()),
+                    Some("RevealYouChoose")
+                        | Some("Random")
+                        | Some("RevealDiscardAll")
+                        | Some("LookYouChoose")
+                        | Some("YouChoose")
+                ) =>
+            {
+                allow!("NumCards", "Mode", "DiscardValid", "AnyNumber");
+                if p.contains_key("AnyNumber") {
+                    fail("discard any number");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let rule = match p.get("Mode").map(|s| s.as_str()) {
+                    Some("Random") => "random",
+                    Some("RevealDiscardAll") => "all",
+                    _ => {
+                        self.notes.push(
+                            "the discarded card is chosen by a fixed rule: highest mana value"
+                                .into(),
+                        );
+                        "you"
+                    }
+                };
+                let filter = match p.get("DiscardValid") {
+                    Some(v) => valid(v)?,
+                    None => Selector::default(),
+                };
+                out.push(Effect::DiscardSelected {
+                    who: self.player(&p, tgt)?,
+                    filter,
+                    n: self.amount(p.get("NumCards"), 1)?,
+                    rule: rule.into(),
+                });
+            }
             "Discard" => {
                 allow!("NumCards", "Mode");
                 if p.get("Mode").map(|m| m == "Hand").unwrap_or(false) {
