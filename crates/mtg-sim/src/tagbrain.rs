@@ -117,7 +117,8 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             TriggerEvent::BlockedSelf | TriggerEvent::Attacks(_) => "attack_trigger",
             TriggerEvent::DamageToPlayerSelfAny
             | TriggerEvent::CombatDamageOnce(_)
-            | TriggerEvent::CombatDamageSelfTo { .. } => "combat_damage_trigger",
+            | TriggerEvent::CombatDamageSelfTo { .. }
+            | TriggerEvent::Damage { .. } => "combat_damage_trigger",
         };
         t.insert(name.into());
         if !matches!(tr.event, TriggerEvent::EntersSelf | TriggerEvent::DiesSelf) {

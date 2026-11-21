@@ -64,6 +64,7 @@ impl GameState {
             restrict_cache: Default::default(),
             temp_remembered: std::cell::Cell::new(usize::MAX),
             event_object_ctx: None,
+            event_amount_ctx: None,
             convoke_ctx: Default::default(),
             config,
         };
@@ -488,7 +489,9 @@ impl GameState {
         let life = pl.life;
         if delta > 0 && self.turn.number > 0 {
             self.player_mut(p).life_gained_this_turn += delta as u32;
+            let prev = self.event_amount_ctx.replace(delta);
             self.on_life_gained(p);
+            self.event_amount_ctx = prev;
         }
         self.emit(EventKind::LifeChange {
             player: p,

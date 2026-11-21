@@ -433,6 +433,9 @@ fn svar_amount(sv: &str) -> Option<Amount> {
     if sv == "Count$xPaid" {
         return Some(Amount::X);
     }
+    if sv == "TriggerCount$DamageAmount" || sv == "TriggerCount$LifeAmount" {
+        return Some(Amount::EventAmount);
+    }
     if let Some(v) = sv.strip_prefix("Count$Valid ") {
         return Some(Amount::Count(valid(v)?));
     }
@@ -3620,6 +3623,51 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
         {
             TriggerEvent::CombatDamageToPlayer(valid(p.get("ValidSource")?)?)
         }
+        "DamageDone" | "DamageDoneOnce" => {
+            // General form: matching source deals damage to matching recipients.
+            let (source, source_attached) = match p.get("ValidSource").map(|s| s.as_str()) {
+                None | Some("Card") => (None, false),
+                Some("Card.AttachedBy")
+                | Some("Creature.AttachedBy")
+                | Some("Creature.EquippedBy")
+                | Some("Card.EquippedBy")
+                | Some("Creature.EnchantedBy")
+                | Some("Card.EnchantedBy") => (None, true),
+                Some(v) => (Some(valid(v)?), false),
+            };
+            let mut to_players: Option<Option<Who>> = None;
+            let mut objs = vec![];
+            for part in p
+                .get("ValidTarget")
+                .map(|s| s.as_str())
+                .unwrap_or("Any")
+                .split(',')
+            {
+                match part {
+                    "Player" | "Any" => {
+                        to_players = Some(None);
+                        if part == "Any" {
+                            objs.push("Permanent");
+                        }
+                    }
+                    "You" => to_players = Some(Some(Who::You)),
+                    "Opponent" | "Player.Opponent" => to_players = Some(Some(Who::Opponents)),
+                    o => objs.push(o),
+                }
+            }
+            let to_objects = if objs.is_empty() {
+                None
+            } else {
+                Some(valid(&objs.join(","))?)
+            };
+            TriggerEvent::Damage {
+                source,
+                source_attached,
+                to_players,
+                to_objects,
+                combat: p.get("CombatDamage").map(|s| s == "True"),
+            }
+        }
         "Phase"
             if p.get("Phase").map(|s| s.as_str()) == Some("Upkeep")
                 && p.get("ValidPlayer").map(|s| s == "Player").unwrap_or(true) =>
@@ -5081,6 +5129,15 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                     _ => events.push(trigger_event(&p)?),
                 }
                 let ev = events.remove(0);
+                if p.get("Mode")
+                    .map(|m| m == "DamageDoneOnce")
+                    .unwrap_or(false)
+                    && matches!(ev, TriggerEvent::Damage { .. })
+                {
+                    tx.notes.push(
+                        "damage from several sources at once triggers once per source".into(),
+                    );
+                }
                 tx.self_trigger = matches!(
                     p.get("ValidCard").map(|s| s.as_str()),
                     Some("Card.Self") | Some("Creature.Self") | Some("Card.Self+Creature")

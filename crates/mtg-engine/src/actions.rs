@@ -1648,6 +1648,7 @@ impl GameState {
                             targets,
                             event_player: None,
                             event_object: None,
+                            event_amount: None,
                         }));
                     }
                     ActivatedDef::Ability(ab) => {
@@ -1767,6 +1768,7 @@ impl GameState {
                             targets,
                             event_player: None,
                             event_object: None,
+                            event_amount: None,
                         }));
                     }
                 }
@@ -2159,6 +2161,7 @@ impl GameState {
                         if let Some(r) = self.resolving.as_mut() {
                             r.event_player = ab.event_player;
                             r.event_object = ab.event_object;
+                            r.event_amount = ab.event_amount;
                         }
                         self.continue_resolution();
                     }

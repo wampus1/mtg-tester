@@ -1313,3 +1313,26 @@ fn temporary_effect_triggers() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn damage_triggers_with_that_much() {
+    let mirror = fdef("Pain Mirror", "{4}", "Creature — Human", Some(("1", "5")), None, "T:Mode$ DamageDone | ValidTarget$ Card.Self | Execute$ TrigDamage | TriggerZones$ Battlefield | TriggerDescription$ Whenever CARDNAME is dealt damage, it deals that much damage to target opponent.\nSVar:TrigDamage:DB$ DealDamage | ValidTgts$ Opponent | NumDmg$ X\nSVar:X:TriggerCount$DamageAmount");
+    let zap = fdef("Zap", "{1}", "Instant", None, None, "A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 3 | SpellDescription$ Zap deals 3 damage to any target.");
+    assert_eq!(mirror.tier, Tier::A, "{:?}", mirror.faces[0].lines);
+    let mut w = world(vec![mirror, zap], &["Island", "Pain Mirror"], &[], &["Zap"]);
+    let st = &mut w.st;
+    let m = on_battlefield(st, "Pain Mirror")[0];
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Zap" && targets == &[Target::Object(m)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(
+        st.player(1).life,
+        37,
+        "the mirror dealt that much (3) to the opponent"
+    );
+    assert!(st.check_invariants().is_empty());
+}

@@ -386,6 +386,7 @@ impl GameState {
             amount: n,
             combat,
         });
+        self.on_damage_event(src, t, n, combat);
         match t {
             DamageTarget::Player(p) => {
                 if infect {

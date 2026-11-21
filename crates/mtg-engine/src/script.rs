@@ -201,6 +201,8 @@ pub enum Amount {
     LifeGainedThisTurn,
     /// Number of opponents still in the game.
     Opponents,
+    /// The amount in the trigger event ("that much damage", "that much life").
+    EventAmount,
     /// `yes` if `amount` compares true against `n`, else `no`.
     Compare {
         amount: Box<Amount>,
@@ -692,6 +694,22 @@ pub enum TriggerEvent {
     /// Whenever one or more creatures you control matching the selector deal combat damage to
     /// a player (once per player per damage step).
     CombatDamageOnce(Selector),
+    /// Whenever a matching source deals damage to a matching recipient. Selectors are from the
+    /// trigger source's controller's view; `self_only` in a selector means the trigger source.
+    Damage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<Selector>,
+        /// The source is the permanent the trigger source is attached to.
+        #[serde(default)]
+        source_attached: bool,
+        /// Players it may be dealt to: None = no players; Some(None) = any player.
+        #[serde(default)]
+        to_players: Option<Option<Who>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_objects: Option<Selector>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        combat: Option<bool>,
+    },
 }
 
 /// A condition checked on the battlefield from the controller's point of view.
@@ -980,6 +998,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::IfKicked(a, b) => format!("{a} if kicked, else {b}"),
         Amount::LifeGainedThisTurn => "the life you gained this turn".into(),
         Amount::Opponents => "the number of opponents".into(),
+        Amount::EventAmount => "that much".into(),
         Amount::Compare { yes, no, .. } => format!("{yes} or {no}"),
     };
     match e {

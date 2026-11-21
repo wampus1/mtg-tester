@@ -213,6 +213,9 @@ pub struct AbilityOnStack {
     /// The object that caused the trigger (e.g. the spell that was cast).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_object: Option<ObjectId>,
+    /// The amount in the trigger event ("that much damage", "that much life").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_amount: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -439,6 +442,8 @@ pub struct PendingTrigger {
     pub event_player: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_object: Option<ObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_amount: Option<i32>,
     /// A trigger granted by another permanent or effect (its definition travels with it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<Box<crate::script::TriggerDef>>,
@@ -514,6 +519,8 @@ pub struct Resolution {
     pub event_player: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_object: Option<ObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_amount: Option<i32>,
     /// Last known (controller, power, mana value) of each object target at resolution start.
     #[serde(default)]
     pub target_lki: Vec<(Option<PlayerId>, i32, u32)>,
@@ -760,6 +767,9 @@ pub struct GameState {
     /// The object causing the triggers currently being scanned (scratch).
     #[serde(skip)]
     pub event_object_ctx: Option<ObjectId>,
+    /// The amount of the event whose triggers are being scanned (scratch).
+    #[serde(skip)]
+    pub event_amount_ctx: Option<i32>,
     /// Paying for a convoke spell: untapped creatures are mana sources (scratch).
     #[serde(skip)]
     pub convoke_ctx: std::cell::Cell<bool>,

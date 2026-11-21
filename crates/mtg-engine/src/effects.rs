@@ -657,6 +657,7 @@ impl GameState {
                 index: index as u16,
                 event_player,
                 event_object: self.event_object_ctx,
+                event_amount: self.event_amount_ctx,
                 granted: granted.clone(),
             });
         }
@@ -941,6 +942,67 @@ impl GameState {
         );
     }
 
+    /// Generic damage triggers ("whenever a creature you control deals damage", "whenever this
+    /// is dealt damage, it deals that much damage ...").
+    pub(crate) fn on_damage_event(
+        &mut self,
+        source: ObjectId,
+        t: crate::state::DamageTarget,
+        n: i32,
+        combat: bool,
+    ) {
+        if self.try_obj(source).is_none() {
+            return;
+        }
+        let prev = (self.event_object_ctx, self.event_amount_ctx);
+        self.event_object_ctx = Some(source);
+        self.event_amount_ctx = Some(n);
+        let event_player = match t {
+            crate::state::DamageTarget::Player(p) => Some(p),
+            crate::state::DamageTarget::Object(o) => self.try_obj(o).map(|x| x.controller),
+        };
+        self.scan_triggers_ctx(
+            |st, src, ev| {
+                let TriggerEvent::Damage {
+                    source: ssel,
+                    source_attached,
+                    to_players,
+                    to_objects,
+                    combat: c,
+                } = ev
+                else {
+                    return false;
+                };
+                if c.map(|c| c != combat).unwrap_or(false) {
+                    return false;
+                }
+                let me = st.obj(src).controller;
+                if *source_attached && st.obj(src).attached_to != Some(source) {
+                    return false;
+                }
+                if let Some(sel) = ssel {
+                    if !st.matches(sel, me, Some(src), source) {
+                        return false;
+                    }
+                }
+                match t {
+                    crate::state::DamageTarget::Player(p) => match to_players {
+                        None => false,
+                        Some(None) | Some(Some(Who::Any)) => true,
+                        Some(Some(Who::You)) => p == me,
+                        Some(Some(Who::Opponents)) => p != me,
+                    },
+                    crate::state::DamageTarget::Object(o) => to_objects
+                        .as_ref()
+                        .map(|sel| st.try_obj(o).is_some() && st.matches(sel, me, Some(src), o))
+                        .unwrap_or(false),
+                }
+            },
+            event_player,
+        );
+        (self.event_object_ctx, self.event_amount_ctx) = prev;
+    }
+
     pub(crate) fn on_life_gained(&mut self, p: PlayerId) {
         self.scan_triggers(|st, src, ev| {
             matches!(ev, TriggerEvent::YouGainLife) && st.obj(src).controller == p
@@ -1083,6 +1145,7 @@ impl GameState {
                     targets: vec![],
                     event_player: None,
                     event_object: None,
+                    event_amount: None,
                 }));
             }
         }
@@ -1206,6 +1269,7 @@ impl GameState {
             targets,
             event_player: t.event_player,
             event_object: t.event_object,
+            event_amount: t.event_amount,
         }));
     }
 
@@ -1293,6 +1357,7 @@ impl GameState {
             target_lki,
             event_player: None,
             event_object: None,
+            event_amount: None,
         });
     }
 
@@ -1316,6 +1381,7 @@ impl GameState {
                 .try_obj(r.source)
                 .map(|o| *o.counters.get(&CounterKind::named(k)).unwrap_or(&0))
                 .unwrap_or(0),
+            Amount::EventAmount => r.event_amount.unwrap_or(0),
             other => self.eval_amount(other, r.controller, Some(r.source)),
         }
     }
@@ -1353,6 +1419,7 @@ impl GameState {
                 .unwrap_or(0),
             Amount::YourLife => self.player(me).life,
             Amount::LifeGainedThisTurn => self.player(me).life_gained_this_turn as i32,
+            Amount::EventAmount => 0,
             Amount::Opponents => self
                 .seats
                 .iter()
