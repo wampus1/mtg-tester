@@ -232,9 +232,32 @@ pub enum Amount {
         yes: i32,
         no: i32,
     },
+    /// Forge arithmetic on an amount: plus, minus, nminus (n - amount), times, halfup,
+    /// halfdown, negative, limitmax, limitmin.
+    Math {
+        amount: Box<Amount>,
+        op: String,
+        n: i32,
+    },
 }
 
 impl Amount {
+    /// Apply a `Math` operator.
+    pub fn apply_op(op: &str, v: i32, n: i32) -> i32 {
+        match op {
+            "plus" => v + n,
+            "minus" => v - n,
+            "nminus" => n - v,
+            "times" => v * n,
+            "halfup" => (v + 1).div_euclid(2),
+            "halfdown" => v.div_euclid(2),
+            "negative" => -v,
+            "limitmax" => v.min(n),
+            "limitmin" => v.max(n),
+            _ => v,
+        }
+    }
+
     pub fn fixed(n: i32) -> Amount {
         Amount::N(n)
     }
@@ -1177,6 +1200,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::PreviousPower => "its power".into(),
         Amount::EventAmount => "that much".into(),
         Amount::Compare { yes, no, .. } => format!("{yes} or {no}"),
+        Amount::Math { op, n, .. } => format!("an amount ({op} {n})"),
     };
     match e {
         Draw { who, n } => format!("{who:?} draws {}", amt(n)),

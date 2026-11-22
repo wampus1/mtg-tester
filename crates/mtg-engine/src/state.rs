@@ -543,6 +543,10 @@ pub struct Resolution {
     #[serde(default)]
     pub target_lki: Vec<(Option<PlayerId>, i32, u32)>,
     pub awaiting: Option<Awaiting>,
+    /// A multi-player discard/sacrifice is being applied player by player: each adds the
+    /// cards it moved to `previous` instead of replacing them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub previous_accum: bool,
 }
 
 /// A temporary or permanent continuous effect created by a spell or ability.

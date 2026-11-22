@@ -462,8 +462,65 @@ thread_local! {
     static SVAR_CTX: std::cell::RefCell<BTreeMap<String, String>> = std::cell::RefCell::new(BTreeMap::new());
 }
 
+/// Forge's arithmetic suffix ("Count$Valid Creature/Plus.1"): the base expression and the
+/// operator. `Err` for an operator we do not support.
+fn split_math(sv: &str) -> Result<(&str, Option<(&'static str, i32)>), String> {
+    let Some((base, ops)) = sv.split_once('/') else {
+        return Ok((sv, None));
+    };
+    let ops = ops.split('/').next().unwrap_or("");
+    let (name, num) = match ops.split_once('.') {
+        Some((a, b)) => (a, Some(b)),
+        None => (ops, None),
+    };
+    let n: Option<i32> = num.and_then(|x| x.parse().ok());
+    if num.is_some() && n.is_none() {
+        return Err(format!("amount math {name} by a variable"));
+    }
+    // Order matters: Forge tests with "contains", NMinus before Minus.
+    let op: &'static str = match name {
+        "Plus" => "plus",
+        "NMinus" => "nminus",
+        "Minus" => "minus",
+        "Twice" | "Double" => return Ok((base, Some(("times", 2)))),
+        "Thrice" => return Ok((base, Some(("times", 3)))),
+        "HalfUp" => return Ok((base, Some(("halfup", 0)))),
+        "HalfDown" => return Ok((base, Some(("halfdown", 0)))),
+        "Negative" => return Ok((base, Some(("negative", 0)))),
+        "Times" => "times",
+        "LimitMax" => "limitmax",
+        "LimitMin" => "limitmin",
+        o => return Err(format!("amount math {o}")),
+    };
+    match n {
+        Some(n) => Ok((base, Some((op, n)))),
+        None => Err(format!("amount math {name} without a number")),
+    }
+}
+
+fn with_math(a: Amount, m: Option<(&'static str, i32)>) -> Amount {
+    match m {
+        None => a,
+        Some((op, n)) => Amount::Math {
+            amount: Box::new(a),
+            op: op.into(),
+            n,
+        },
+    }
+}
+
 /// A Forge SVar count expression as an amount (no resolution context needed except X).
 fn svar_amount(sv: &str) -> Option<Amount> {
+    if sv.contains('/') && !sv.starts_with("Count$Compare") {
+        let (base, m) = match split_math(sv) {
+            Ok(x) => x,
+            Err(e) => {
+                fail(e);
+                return None;
+            }
+        };
+        return Some(with_math(svar_amount(base)?, m));
+    }
     if sv == "Count$xPaid" {
         return Some(Amount::X);
     }
@@ -509,25 +566,8 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         let b: i32 = it.next()?.parse().ok()?;
         return Some(Amount::IfKicked(a, b));
     }
-    if let Some(r) = sv.strip_prefix("Count$Compare ") {
-        // "Count$Compare Y GE1.A.B": A if the SVar Y compares true, else B.
-        let mut it = r.split_whitespace();
-        let var = it.next()?;
-        let rest = it.next()?;
-        let mut parts = rest.split('.');
-        let cmpn = parts.next()?;
-        let (yes, no): (i32, i32) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-        let cmp = crate::script::Cmp::parse(cmpn.get(..2)?)?;
-        let n: i32 = cmpn.get(2..)?.parse().ok()?;
-        let inner = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
-        let a = svar_amount(&inner)?;
-        return Some(Amount::Compare {
-            amount: Box::new(a),
-            cmp,
-            n,
-            yes,
-            no,
-        });
+    if sv.starts_with("Count$Compare ") {
+        return compare_amount(sv, &|inner| svar_amount(inner));
     }
     match sv {
         "Count$LifeYouGainedThisTurn" => return Some(Amount::LifeGainedThisTurn),
@@ -543,6 +583,28 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         sv.split([' ', '/']).next().unwrap_or(sv)
     ));
     None
+}
+
+/// "Count$Compare Y GE1.A.B": A if the SVar Y compares true, else B.
+fn compare_amount(sv: &str, inner_amount: &dyn Fn(&str) -> Option<Amount>) -> Option<Amount> {
+    let r = sv.strip_prefix("Count$Compare ")?;
+    let mut it = r.split_whitespace();
+    let var = it.next()?;
+    let rest = it.next()?;
+    let mut parts = rest.split('.');
+    let cmpn = parts.next()?;
+    let (yes, no): (i32, i32) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let cmp = crate::script::Cmp::parse(cmpn.get(..2)?)?;
+    let n: i32 = cmpn.get(2..)?.parse().ok()?;
+    let inner = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
+    let a = inner_amount(&inner)?;
+    Some(Amount::Compare {
+        amount: Box::new(a),
+        cmp,
+        n,
+        yes,
+        no,
+    })
 }
 
 fn mana_cost(s: &str) -> Option<ManaCost> {
@@ -566,11 +628,26 @@ impl<'a> Tx<'a> {
             fail(format!("amount {s}"));
             return None;
         };
+        self.svar_value(sv)
+    }
+
+    /// An SVar's expression as an amount, with this ability's context (targets, remembered).
+    fn svar_value(&self, sv: &str) -> Option<Amount> {
+        if sv.contains('/') && !sv.starts_with("Count$Compare") {
+            let (base, m) = match split_math(sv) {
+                Ok(x) => x,
+                Err(e) => {
+                    fail(e);
+                    return None;
+                }
+            };
+            return Some(with_math(self.svar_value(base)?, m));
+        }
         if sv == "Count$xPaid" {
             return Some(Amount::X);
         }
         let last = self.targets.len().checked_sub(1).map(|x| x as u8);
-        match sv.as_str() {
+        match sv {
             "Targeted$CardPower" | "TargetedLKI$CardPower" => return last.map(Amount::TargetPower),
             "Targeted$CardManaCost" | "TargetedLKI$CardManaCost" => {
                 return last.map(Amount::TargetManaValue)
@@ -590,6 +667,9 @@ impl<'a> Tx<'a> {
                 return Some(Amount::PreviousPower)
             }
             _ => {}
+        }
+        if sv.starts_with("Count$Compare ") {
+            return compare_amount(sv, &|inner| self.svar_value(inner));
         }
         svar_amount(sv)
     }
@@ -1358,24 +1438,25 @@ impl<'a> Tx<'a> {
                         who: self.player(&p, tgt)?,
                         n: Amount::N(99),
                     });
-                    if let Some(sub) = p.get("SubAbility") {
-                        let body = self.face.svars.get(sub)?.clone();
-                        out.extend(self.effects(&body, depth + 1)?);
-                    }
-                    return Some(out);
-                }
-                if p.get("Mode").map(|m| m != "TgtChoose").unwrap_or(false) {
+                } else if p.get("Mode").map(|m| m != "TgtChoose").unwrap_or(false) {
                     fail(format!(
                         "discard mode {}",
                         p.get("Mode").cloned().unwrap_or_default()
                     ));
                     return None;
+                } else {
+                    tgt = self.add_target(&p)?;
+                    let n = self.amount(p.get("NumCards"), 1)?;
+                    if p.get("Optional").map(|o| o == "True").unwrap_or(false) && n != Amount::N(1)
+                    {
+                        self.notes
+                            .push("'discard up to N': either N cards or none are discarded".into());
+                    }
+                    out.push(Effect::Discard {
+                        who: self.player(&p, tgt)?,
+                        n,
+                    });
                 }
-                tgt = self.add_target(&p)?;
-                out.push(Effect::Discard {
-                    who: self.player(&p, tgt)?,
-                    n: self.amount(p.get("NumCards"), 1)?,
-                });
             }
             "Sacrifice" => {
                 allow!("SacValid", "Amount");
@@ -3141,7 +3222,23 @@ impl<'a> Tx<'a> {
                     q.insert(to.to_string(), v.clone());
                 }
             }
-            if let Some(c) = condition(&q, self.face)? {
+            let ctx_amount = q
+                .get("CheckSVar")
+                .and_then(|k| self.face.svars.get(k))
+                .filter(|b| {
+                    !q.contains_key("IsPresent") && b.starts_with("Remembered")
+                        || !q.contains_key("IsPresent") && b.starts_with("Targeted")
+                })
+                .cloned();
+            let cond = match ctx_amount {
+                Some(body) => {
+                    let amount = self.svar_value(&body)?;
+                    let (min, max) = cmp_range(q.get("SVarCompare"))?;
+                    Some(Condition::AmountIn { amount, min, max })
+                }
+                None => condition(&q, self.face)?,
+            };
+            if let Some(c) = cond {
                 out = vec![Effect::If {
                     condition: c,
                     effects: out,
@@ -3150,18 +3247,66 @@ impl<'a> Tx<'a> {
             }
         }
         // Objects moved by this effect are "remembered" for the next effect in the chain.
-        self.remembered = p.contains_key("RememberChanged")
+        let api_remembers = match api.as_str() {
+            "Destroy" | "DestroyAll" => p.contains_key("RememberDestroyed"),
+            "Discard" => p.contains_key("RememberDiscarded"),
+            "Sacrifice" => p.contains_key("RememberSacrificed"),
+            _ => false,
+        };
+        // Forge's remembered list lasts until a Cleanup clears it: effects that neither move
+        // objects nor remember anything keep the previous effect's objects available.
+        let keep = self.remembered
+            && !p.keys().any(|k| k.starts_with("Remember"))
+            && !(api == "Cleanup" && p.contains_key("ClearRemembered"))
+            && out.iter().all(keeps_previous);
+        let (was_target, was_peek) = (self.remembered_target, self.peeked_one);
+        self.remembered = keep
+            || api_remembers
+            || p.contains_key("RememberChanged")
             || p.contains_key("RememberTargets")
             || p.contains_key("RememberLKI")
             || (matches!(api.as_str(), "PeekAndReveal" | "RevealHand")
                 && (p.contains_key("RememberRevealed") || p.contains_key("RememberPeeked")));
         self.peeked_one = self.remembered && peek_one;
         self.remembered_target = self.remembered && self.targets.len() > n_targets_before;
+        if keep {
+            self.peeked_one = was_peek;
+            self.remembered_target = was_target;
+        }
         if let Some(sub) = p.get("SubAbility") {
             let body = self.face.svars.get(sub)?.clone();
             out.extend(self.effects(&body, depth + 1)?);
         }
         Some(out)
+    }
+}
+
+/// Effects that neither move objects nor change the resolution's remembered objects.
+fn keeps_previous(e: &Effect) -> bool {
+    match e {
+        Effect::Draw { .. }
+        | Effect::GainLife { .. }
+        | Effect::LoseLife { .. }
+        | Effect::DamageTarget { .. }
+        | Effect::DamagePlayers { .. }
+        | Effect::DamageEach { .. }
+        | Effect::DamageFrom { .. }
+        | Effect::Tap { .. }
+        | Effect::Untap { .. }
+        | Effect::Pump { .. }
+        | Effect::PumpBy { .. }
+        | Effect::AddCounters { .. }
+        | Effect::AddNamedCounters { .. }
+        | Effect::PlayerCounters { .. }
+        | Effect::AddMana { .. }
+        | Effect::GainProtection { .. } => true,
+        Effect::If {
+            effects, otherwise, ..
+        } => effects.iter().all(keeps_previous) && otherwise.iter().all(keeps_previous),
+        Effect::May { effects }
+        | Effect::Unless { effects, .. }
+        | Effect::PayThen { effects, .. } => effects.iter().all(keeps_previous),
+        _ => false,
     }
 }
 
@@ -4046,20 +4191,26 @@ fn keyword_line(
 }
 
 /// Translate IsPresent / CheckSVar / Condition parameters into a condition.
+/// A Forge comparison ("GE3", default "GE1") as an inclusive range.
+fn cmp_range(s: Option<&String>) -> Option<(u32, Option<u32>)> {
+    let s = s.map(|x| x.as_str()).unwrap_or("GE1");
+    if s.len() < 3 {
+        return None;
+    }
+    let (op, n) = s.split_at(2);
+    let n: u32 = n.parse().ok()?;
+    Some(match op {
+        "GE" => (n, None),
+        "EQ" => (n, Some(n)),
+        "LE" => (0, Some(n)),
+        "LT" => (0, Some(n.checked_sub(1)?)),
+        "GT" => (n + 1, None),
+        _ => return None,
+    })
+}
+
 fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Condition>> {
-    let cmp = |s: Option<&String>| -> Option<(u32, Option<u32>)> {
-        let s = s.map(|x| x.as_str()).unwrap_or("GE1");
-        let (op, n) = s.split_at(2);
-        let n: u32 = n.parse().ok()?;
-        Some(match op {
-            "GE" => (n, None),
-            "EQ" => (n, Some(n)),
-            "LE" => (0, Some(n)),
-            "LT" => (0, Some(n.checked_sub(1)?)),
-            "GT" => (n + 1, None),
-            _ => return None,
-        })
-    };
+    let cmp = cmp_range;
     if let (Some(ip), Some("Self")) = (
         p.get("IsPresent"),
         p.get("PresentDefined").map(|s| s.as_str()),

@@ -1572,6 +1572,7 @@ impl GameState {
             event_player: None,
             event_object: None,
             event_amount: None,
+            previous_accum: false,
         });
     }
 
@@ -1609,6 +1610,7 @@ impl GameState {
                 .filter(|&&o| self.try_obj(o).is_some())
                 .map(|&o| self.chars(o).power.max(0))
                 .sum(),
+            Amount::Math { amount, op, n } => Amount::apply_op(op, self.amount(amount, r), *n),
             other => self.eval_amount(other, r.controller, Some(r.source)),
         }
     }
@@ -1669,6 +1671,9 @@ impl GameState {
                 } else {
                     *no
                 }
+            }
+            Amount::Math { amount, op, n } => {
+                Amount::apply_op(op, self.eval_amount(amount, me, src), *n)
             }
             Amount::IfKicked(a, b) => {
                 if src_obj.map(|o| o.kicked).unwrap_or(false) {
@@ -1874,9 +1879,17 @@ impl GameState {
                 for p in ps.into_iter().rev() {
                     r.queue.push((e.clone(), Some(p)));
                 }
+                // "For each card discarded this way": every player's cards are remembered.
+                r.previous.clear();
+                r.previous_accum = true;
                 return;
             }
-            _ => {}
+            Effect::Discard { .. } | Effect::Sacrifice { .. } => {
+                if !r.previous_accum {
+                    r.previous.clear();
+                }
+            }
+            _ => r.previous_accum = false,
         }
         match e {
             Effect::Draw { who, n } => {
@@ -1952,6 +1965,10 @@ impl GameState {
                                     && self.matches_base(filter, r.controller, src, o)
                             })
                             .count() as u32;
+                        n >= *min && max.map(|m| n <= m).unwrap_or(true)
+                    }
+                    crate::script::Condition::AmountIn { amount, min, max } => {
+                        let n = self.amount(amount, r).max(0) as u32;
                         n >= *min && max.map(|m| n <= m).unwrap_or(true)
                     }
                     c => self.condition_holds(
@@ -2292,6 +2309,7 @@ impl GameState {
             }
             Effect::MoveAllFromGraveyard { who, filter, to } => {
                 let src = self.try_obj(r.source).map(|_| r.source);
+                r.previous.clear();
                 for p in self.players_of(&who, r, bound) {
                     let cards: Vec<ObjectId> = self.zones.graveyard[p as usize]
                         .clone()
@@ -2300,22 +2318,18 @@ impl GameState {
                         .collect();
                     for c in cards {
                         let owner = self.obj(c).owner;
-                        match to.as_str() {
+                        let nid = match to.as_str() {
                             "battlefield" => {
                                 let nid = self.move_to(c, Zone::Battlefield, false);
                                 self.enter_battlefield(nid, r.controller);
                                 self.on_enter(nid);
+                                nid
                             }
-                            "hand" => {
-                                self.move_to(c, Zone::Hand(owner), false);
-                            }
-                            "library" => {
-                                self.move_to(c, Zone::Library(owner), false);
-                            }
-                            _ => {
-                                self.move_to(c, Zone::Exile, false);
-                            }
-                        }
+                            "hand" => self.move_to(c, Zone::Hand(owner), false),
+                            "library" => self.move_to(c, Zone::Library(owner), false),
+                            _ => self.move_to(c, Zone::Exile, false),
+                        };
+                        r.previous.push(nid);
                     }
                     if to == "library" {
                         self.shuffle_library(p);
@@ -2416,10 +2430,14 @@ impl GameState {
                 }
             }
             Effect::Destroy { what } => {
-                for o in self.objects_of(&what, r) {
+                let objs = self.objects_of(&what, r);
+                // The permanents destroyed this way are remembered.
+                r.previous.clear();
+                for o in objs {
                     if !self.has_kw(o, Keyword::Indestructible) && !self.try_regenerate(o) {
                         let owner = self.obj(o).owner;
-                        self.move_to(o, Zone::Graveyard(owner), false);
+                        let n = self.move_to(o, Zone::Graveyard(owner), false);
+                        r.previous.push(n);
                     }
                 }
             }
@@ -2469,7 +2487,7 @@ impl GameState {
                 if let Some(&p) = self.players_of(&who, r, bound).first() {
                     let opts: Vec<ObjectId> = self
                         .battlefield_of(p)
-                        .filter(|&id| self.matches(&filter, p, None, id))
+                        .filter(|&id| self.matches(&filter, p, Some(r.source), id))
                         .collect();
                     self.choose(
                         r,
@@ -2589,6 +2607,7 @@ impl GameState {
             } => {
                 let n = self.amount(&n, r).max(0) as usize;
                 let me = r.controller;
+                r.previous.clear();
                 for p in self.players_of(&who, r, bound) {
                     let mut cards: Vec<ObjectId> = self
                         .hand(p)
@@ -2609,7 +2628,6 @@ impl GameState {
                             cards.into_iter().take(n).collect()
                         }
                     };
-                    r.previous.clear();
                     for c in picked {
                         let name = self.name(c);
                         let nid = self.move_to(c, Zone::Graveyard(p), false);
@@ -3267,7 +3285,8 @@ impl GameState {
             Some(Awaiting::Discard { player }) => {
                 for c in picked {
                     let name = self.name(c);
-                    self.move_to(c, Zone::Graveyard(player), false);
+                    let n = self.move_to(c, Zone::Graveyard(player), false);
+                    r.previous.push(n);
                     self.emit(EventKind::Discard {
                         player,
                         card: c,
@@ -3277,7 +3296,8 @@ impl GameState {
             }
             Some(Awaiting::Sacrifice { player }) => {
                 for c in picked {
-                    self.move_to(c, Zone::Graveyard(player), false);
+                    let n = self.move_to(c, Zone::Graveyard(player), false);
+                    r.previous.push(n);
                 }
             }
             Some(Awaiting::PutOnTop { player }) => {
