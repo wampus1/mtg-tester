@@ -997,6 +997,8 @@ pub enum Condition {
     YourTurn,
     /// It is not the controller's turn.
     NotYourTurn,
+    /// All of these conditions hold.
+    All(Vec<Condition>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

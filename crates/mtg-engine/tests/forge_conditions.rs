@@ -236,3 +236,26 @@ fn selector_state_properties() {
     assert_eq!(on_battlefield(st, "Guy").len(), 1, "Human spared");
     assert_eq!(on_battlefield(st, "Big").len(), 1, "mana value 4 > 2 lands");
 }
+
+#[test]
+fn conditional_combat_restriction_and_combined_conditions() {
+    let coward = fdef("Coward", "{1}{G}", "Creature — Bear", Some(("3", "3")), None, "S:Mode$ CantAttack,CantBlock | ValidCard$ Card.Self | IsPresent$ Creature.YouCtrl | PresentCompare$ LE2 | Description$ CARDNAME can't attack or block unless you control three or more creatures.");
+    let both = fdef("Both", "{1}{G}", "Creature — Bear", Some(("1", "1")), None, "S:Mode$ Continuous | Affected$ Card.Self | AddPower$ 2 | IsPresent$ Forest.YouCtrl | CheckSVar$ X | SVarCompare$ GE2 | Description$ As long as you control a Forest and two or more creatures, CARDNAME gets +2/+0.\nSVar:X:Count$Valid Creature.YouCtrl");
+    assert_eq!(coward.tier, Tier::A, "{:?}", coward.front().lines);
+    assert_eq!(both.tier, Tier::A, "{:?}", both.front().lines);
+    let mut w = world(vec![coward, both], &["Coward", "Both"], &[], &[]);
+    let st = &mut w.st;
+    let c = on_battlefield(st, "Coward")[0];
+    let b = on_battlefield(st, "Both")[0];
+    assert_eq!(st.restricted(c), (true, true), "two creatures");
+    assert_eq!(st.chars(b).power, 1, "no Forest: both conditions needed");
+    for name in ["Bear", "Forest"] {
+        let idx = w.defs.iter().position(|d| d.name == name).unwrap() as u32;
+        let id = st.create_object_for_test(idx, 0, Zone::Battlefield);
+        st.zones.battlefield.push(id);
+        st.players[0].starting_cards += 1;
+    }
+    st.bf_version += 1;
+    assert_eq!(st.restricted(c), (false, false), "three creatures");
+    assert_eq!(st.chars(b).power, 3);
+}

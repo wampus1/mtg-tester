@@ -4314,6 +4314,41 @@ fn cmp_range(s: Option<&String>) -> Option<(u32, Option<u32>)> {
 }
 
 fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Condition>> {
+    // Several restrictions at once: each translated separately, all must hold.
+    let groups: [&[&str]; 3] = [
+        &[
+            "IsPresent",
+            "PresentCompare",
+            "PresentDefined",
+            "PresentZone",
+            "PresentPlayer",
+        ],
+        &["CheckSVar", "SVarCompare"],
+        &["Condition"],
+    ];
+    let present: Vec<&[&str]> = groups
+        .iter()
+        .copied()
+        .filter(|g| p.contains_key(g[0]))
+        .collect();
+    if present.len() > 1 {
+        let mut all = vec![];
+        for g in present {
+            let q: BTreeMap<String, String> = p
+                .iter()
+                .filter(|(k, _)| g.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if let Some(c) = condition_one(&q, face)? {
+                all.push(c);
+            }
+        }
+        return Some(Some(Condition::All(all)));
+    }
+    condition_one(p, face)
+}
+
+fn condition_one(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Condition>> {
     let cmp = cmp_range;
     if let (Some(ip), Some("Self")) = (
         p.get("IsPresent"),
@@ -4823,7 +4858,64 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
     })
 }
 
+/// A static with an "as long as" restriction: the inner static, applied while it holds.
+fn conditional_static(
+    p: &BTreeMap<String, String>,
+    face: &ForgeFace,
+    fd: &mut FaceDef,
+) -> Option<()> {
+    let cond = condition(p, face)?.unwrap();
+    let mut q = p.clone();
+    for k in [
+        "IsPresent",
+        "PresentCompare",
+        "PresentDefined",
+        "PresentZone",
+        "PresentPlayer",
+        "CheckSVar",
+        "SVarCompare",
+        "Condition",
+    ] {
+        q.remove(k);
+    }
+    let mut tmp = fd.clone();
+    tmp.statics.clear();
+    let kw_before = tmp.keywords;
+    static_line(&q, face, &mut tmp)?;
+    if tmp.keywords != kw_before && tmp.statics.is_empty() && tmp.cda_count.is_none() {
+        // "As long as ..., this has flying": a conditional self keyword grant.
+        let added = KeywordSet(tmp.keywords.0 & !kw_before.0);
+        tmp.statics.push(StaticDef::Buff {
+            scope: crate::behavior::BuffScope::SelfOnly,
+            power: Amount::N(0),
+            toughness: Amount::N(0),
+            negate: (false, false),
+            keywords: added,
+        });
+        tmp.keywords = kw_before;
+    }
+    if tmp.keywords != kw_before || tmp.statics.len() != 1 || tmp.cda_count.is_some() {
+        fail("conditional self keyword");
+        return None;
+    }
+    let inner = tmp.statics.pop().unwrap();
+    fd.statics.push(StaticDef::Conditional {
+        condition: cond,
+        inner: Box::new(inner),
+    });
+    Some(())
+}
+
 fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef) -> Option<()> {
+    if matches!(
+        p.get("Mode").map(|s| s.as_str()),
+        Some("Continuous" | "CantBlockBy" | "CantAttack" | "CantBlock" | "CantAttack,CantBlock")
+    ) && (p.contains_key("IsPresent")
+        || p.contains_key("CheckSVar")
+        || p.contains_key("Condition"))
+    {
+        return conditional_static(p, face, fd);
+    }
     match p.get("Mode")?.as_str() {
         "AlternativeCost" => {
             known_or_fail(
@@ -4838,6 +4930,8 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                     "IsPresent",
                     "PresentCompare",
                     "Condition",
+                    "CheckSVar",
+                    "SVarCompare",
                 ],
             )?;
             let self_spell = p.get("ValidSA").map(|s| s == "Spell.Self").unwrap_or(false)
@@ -4895,19 +4989,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             if exile.is_some() || sac.is_some() {
                 set_static_note("the card exiled or permanent sacrificed for the alternative cost is chosen by a fixed rule (lowest mana value)");
             }
-            let mut q = p.clone();
-            q.remove("Condition");
-            let mut cond = condition(&q, face)?;
-            if let Some(c) = p.get("Condition") {
-                let mut q2 = BTreeMap::new();
-                q2.insert("Condition".to_string(), c.clone());
-                let c2 = condition(&q2, face)?;
-                if cond.is_some() && c2.is_some() {
-                    fail("several alternative cost conditions");
-                    return None;
-                }
-                cond = cond.or(c2);
-            }
+            let cond = condition(p, face)?;
             fd.alt_costs.push(AltCost {
                 cost,
                 condition: cond,
@@ -5337,48 +5419,6 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 }
             };
             fd.statics.push(StaticDef::GrantMana { filter, ability: m });
-        }
-        "Continuous"
-            if p.contains_key("IsPresent")
-                || p.contains_key("CheckSVar")
-                || p.contains_key("Condition") =>
-        {
-            let cond = condition(p, face)?.unwrap();
-            let mut q = p.clone();
-            for k in [
-                "IsPresent",
-                "PresentCompare",
-                "CheckSVar",
-                "SVarCompare",
-                "Condition",
-            ] {
-                q.remove(k);
-            }
-            let mut tmp = fd.clone();
-            tmp.statics.clear();
-            let kw_before = tmp.keywords;
-            static_line(&q, face, &mut tmp)?;
-            if tmp.keywords != kw_before && tmp.statics.is_empty() && tmp.cda_count.is_none() {
-                // "As long as ..., this has flying": a conditional self keyword grant.
-                let added = KeywordSet(tmp.keywords.0 & !kw_before.0);
-                tmp.statics.push(StaticDef::Buff {
-                    scope: crate::behavior::BuffScope::SelfOnly,
-                    power: Amount::N(0),
-                    toughness: Amount::N(0),
-                    negate: (false, false),
-                    keywords: added,
-                });
-                tmp.keywords = kw_before;
-            }
-            if tmp.keywords != kw_before || tmp.statics.len() != 1 || tmp.cda_count.is_some() {
-                fail("conditional self keyword");
-                return None;
-            }
-            let inner = tmp.statics.pop().unwrap();
-            fd.statics.push(StaticDef::Conditional {
-                condition: cond,
-                inner: Box::new(inner),
-            });
         }
         "Continuous" => {
             known_or_fail(

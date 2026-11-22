@@ -203,6 +203,21 @@ impl GameState {
         }
     }
 
+    /// The source's statics, with conditional ones unwrapped while their condition holds.
+    fn active_statics(&self, s: ObjectId) -> Vec<&StaticDef> {
+        let c = self.obj(s).controller;
+        self.face_of(s)
+            .statics
+            .iter()
+            .filter_map(|st| match st {
+                StaticDef::Conditional { condition, inner } => self
+                    .condition_holds(condition, c, Some(s))
+                    .then_some(inner.as_ref()),
+                st => Some(st),
+            })
+            .collect()
+    }
+
     /// Permanents with combat-restriction statics (cached per battlefield version).
     fn restriction_sources(&self) -> Vec<ObjectId> {
         if let Some((v, list)) = self.restrict_cache.borrow().as_ref() {
@@ -215,6 +230,10 @@ impl GameState {
             .into_iter()
             .filter(|&s| {
                 self.face_of(s).statics.iter().any(|st| {
+                    let st = match st {
+                        StaticDef::Conditional { inner, .. } => inner.as_ref(),
+                        st => st,
+                    };
                     matches!(
                         st,
                         StaticDef::Restrict { .. } | StaticDef::CantBlockBy { .. }
@@ -248,7 +267,7 @@ impl GameState {
             self.temp_remembered.set(usize::MAX);
         }
         for s in self.restriction_sources() {
-            for st in &self.face_of(s).statics {
+            for st in self.active_statics(s) {
                 if let StaticDef::Restrict {
                     scope,
                     cant_attack,
@@ -281,7 +300,7 @@ impl GameState {
             }
         }
         for s in self.restriction_sources() {
-            for st in &self.face_of(s).statics {
+            for st in self.active_statics(s) {
                 if let StaticDef::CantBlockBy {
                     attacker: asel,
                     blocker: bsel,
@@ -459,6 +478,9 @@ impl GameState {
             }
             crate::script::Condition::YourTurn => self.turn.active == me,
             crate::script::Condition::NotYourTurn => self.turn.active != me,
+            crate::script::Condition::All(cs) => {
+                cs.iter().all(|c| self.condition_holds(c, me, src))
+            }
             crate::script::Condition::DefinedMatches { .. } => false,
             crate::script::Condition::CasterSpellCount { min, max } => {
                 let n = self.player(me).spells_cast_this_turn;
