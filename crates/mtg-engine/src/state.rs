@@ -512,11 +512,35 @@ pub enum Awaiting {
         payer: PlayerId,
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
+        /// The player the effects are bound to (inside "for each player").
+        #[serde(default)]
+        bound: Option<PlayerId>,
     },
     PayThen {
         payer: PlayerId,
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
+    },
+    /// "Choose one": yes takes the first remaining option, no moves on to the next one.
+    ChooseOne {
+        player: PlayerId,
+        #[serde(default)]
+        bound: Option<PlayerId>,
+        options: Vec<(String, Vec<crate::script::Effect>)>,
+    },
+    /// Two piles: yes takes `a`, no takes `b`.
+    TwoPiles {
+        a: Vec<ObjectId>,
+        b: Vec<ObjectId>,
+        chosen: Vec<crate::script::Effect>,
+        unchosen: Vec<crate::script::Effect>,
+        #[serde(default)]
+        bound: Option<PlayerId>,
+    },
+    /// The picked cards are added to the source's chosen cards.
+    ChooseCards {
+        player: PlayerId,
+        remember: bool,
     },
 }
 
@@ -774,6 +798,9 @@ pub struct GameState {
     /// "Exile ... until this leaves the battlefield": (host, exiled card).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_exiles: Vec<(ObjectId, ObjectId)>,
+    /// Cards chosen for a source object by `Effect::ChooseCards` (source -> chosen cards).
+    #[serde(default, with = "vecmap", skip_serializing_if = "BTreeMap::is_empty")]
+    pub chosen_cards: BTreeMap<ObjectId, Vec<ObjectId>>,
     /// Token definitions by token key (appended to `defs` at game start).
     pub token_defs: BTreeMap<String, DefIdx>,
     /// Incremented whenever battlefield membership or attachment order changes.

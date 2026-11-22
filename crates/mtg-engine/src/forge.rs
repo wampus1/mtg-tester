@@ -177,6 +177,8 @@ struct Tx<'a> {
     peeked_one: bool,
     /// Translating a "whenever a player casts" trigger ("the triggered spell" is the cast spell).
     cast_trigger: bool,
+    /// Zone of the cards chosen by a ChooseCard earlier in this ability.
+    chosen_zone: Option<String>,
 }
 
 fn known_or_fail(p: &BTreeMap<String, String>, allowed: &[&str]) -> Option<()> {
@@ -312,6 +314,7 @@ fn valid_inner(expr: &str) -> Option<Selector> {
         let p = match p.strip_prefix('!') {
             Some("token") => "nonToken",
             Some("Token") => "nonToken",
+            Some("ChosenCard") => "nonChosenCard",
             Some(x) if ctype(x).flatten().is_some() => {
                 sel.not_types.push(ctype(x).flatten().unwrap());
                 continue;
@@ -335,6 +338,8 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "tapped" => sel.tapped = Some(true),
             "attacking" => sel.attacking = Some(true),
             "ChosenType" => sel.chosen_type = true,
+            "ChosenCard" | "ChosenCardStrict" => sel.chosen_card = Some(true),
+            "nonChosenCard" => sel.chosen_card = Some(false),
             "IsRemembered" => sel.remembered = true,
             "ChosenColor" => sel.chosen_color = true,
             "Self" => sel.self_only = true,
@@ -772,6 +777,7 @@ impl<'a> Tx<'a> {
                     ObjRef::Previous
                 }
                 "TopOfLibrary" if self.peeked_one => ObjRef::Previous,
+                "ChosenCard" => ObjRef::Chosen,
                 // Block triggers: the creature that is not this one is the triggering object.
                 "TriggeredAttacker" | "TriggeredAttackerLKICopy" if self.block_trigger => {
                     if self.self_trigger {
@@ -882,6 +888,7 @@ impl<'a> Tx<'a> {
                     }
                     Some("Self") => ObjRef::This,
                     Some("Remembered") if self.remembered => ObjRef::Previous,
+                    Some("ChosenCard") => ObjRef::Chosen,
                     Some(d) => {
                         fail(format!("damage source {d}"));
                         return None;
@@ -928,8 +935,11 @@ impl<'a> Tx<'a> {
                             | "Remembered"
                             | "Enchanted"
                             | "Equipped"
+                            | "ChosenCard"
                     )
-                );
+                ) && !(self.iter_player
+                    && !self.remembered
+                    && p.get("Defined").map(|d| d == "Remembered").unwrap_or(false));
                 match tgt {
                     Some(t) => out.push(Effect::DamageTarget { target: t, n }),
                     None if defined_obj => out.push(Effect::DamageFrom {
@@ -1542,6 +1552,7 @@ impl<'a> Tx<'a> {
                     )),
                     Some("Remembered") if self.remembered => Some(ObjRef::Previous),
                     Some("Self") => Some(ObjRef::This),
+                    Some("ChosenCard") => Some(ObjRef::Chosen),
                     Some(r) => {
                         fail(format!("Effect remembers {r}"));
                         return None;
@@ -1785,6 +1796,7 @@ impl<'a> Tx<'a> {
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    chosen_zone: None,
                     block_trigger: false,
                     blocker_self: false,
                     peeked_one: false,
@@ -2711,6 +2723,9 @@ impl<'a> Tx<'a> {
                         }),
                         "Exile" => out.push(Effect::Exile { what }),
                         "Hand" => out.push(Effect::Bounce { what }),
+                        "Graveyard" if origin != "Battlefield" => {
+                            out.push(Effect::ToGraveyard { what })
+                        }
                         d => {
                             fail(format!("ChangeZone defined to {d}"));
                             return None;
@@ -2984,6 +2999,318 @@ impl<'a> Tx<'a> {
                         && p.get("ChangeNum").map(|s| s == "All").unwrap_or(false),
                 });
             }
+            "GenericChoice" => {
+                allow!(
+                    "Choices",
+                    "AtRandom",
+                    "FallbackAbility",
+                    "ShowChoice",
+                    "ChoicePrompt",
+                    "TempRemember"
+                );
+                let bind = match p.get("TempRemember").map(|s| s.as_str()) {
+                    None => false,
+                    Some("Chooser") if !self.iter_player => true,
+                    Some(t) => {
+                        fail(format!("GenericChoice TempRemember {t}"));
+                        return None;
+                    }
+                };
+                if p.get("AtRandom").map(|s| s != "True").unwrap_or(false) {
+                    fail("GenericChoice AtRandom variant");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let player_tgt = tgt.filter(|&t| {
+                    matches!(
+                        self.targets[t as usize].kind,
+                        TargetKind::Player | TargetKind::Opponent
+                    )
+                });
+                // Object targets are used by the options; the chooser is Defined (default you).
+                let who = match player_tgt {
+                    Some(t) if !p.contains_key("Defined") => PlayerRef::Target(t),
+                    _ => self.player(&p, None)?,
+                };
+                let saved_remembered = self.remembered;
+                let one = |tx: &mut Self, name: &str| -> Option<(String, Vec<Effect>)> {
+                    let body = tx.face.svars.get(name.trim())?.clone();
+                    let had = tx.targets.len();
+                    tx.remembered = saved_remembered;
+                    // "TempRemember$ Chooser": "Remembered" players are the chooser.
+                    tx.iter_player |= bind;
+                    let effs = tx.effects(&body, depth + 1);
+                    if bind {
+                        tx.iter_player = false;
+                    }
+                    let effs = effs?;
+                    if tx.targets.len() > had {
+                        fail("GenericChoice option with targets");
+                        return None;
+                    }
+                    let bp = params(&body);
+                    let label = bp.get("SpellDescription").cloned().unwrap_or_else(|| {
+                        effs.iter().map(describe).collect::<Vec<_>>().join(", ")
+                    });
+                    Some((label, effs))
+                };
+                let mut options = vec![];
+                for name in p.get("Choices")?.split(',') {
+                    options.push(one(self, name)?);
+                }
+                let fallback = match p.get("FallbackAbility") {
+                    Some(f) => one(self, f)?.1,
+                    None => vec![],
+                };
+                self.remembered = saved_remembered;
+                if options.is_empty() {
+                    fail("GenericChoice without choices");
+                    return None;
+                }
+                out.push(Effect::ChooseOne {
+                    who,
+                    options,
+                    fallback,
+                    random: p.contains_key("AtRandom"),
+                    bind,
+                });
+            }
+            "TwoPiles" => {
+                allow!(
+                    "DefinedCards",
+                    "Separator",
+                    "Chooser",
+                    "ChosenPile",
+                    "UnchosenPile",
+                    "FaceDown",
+                    "Zone"
+                );
+                if !(p
+                    .get("DefinedCards")
+                    .map(|s| s == "Remembered")
+                    .unwrap_or(false)
+                    && self.remembered)
+                    || p.get("Zone").map(|z| z != "Library").unwrap_or(false)
+                {
+                    fail("TwoPiles of other cards");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let sep_ok = matches!(
+                    p.get("Separator").map(|s| s.as_str()),
+                    Some("Opponent") | Some("You") | Some("Targeted") | Some("TargetedPlayer")
+                );
+                if !sep_ok {
+                    fail("TwoPiles separator");
+                    return None;
+                }
+                let chooser = match p.get("Chooser").map(|s| s.as_str()) {
+                    None => self.player(&p, tgt)?,
+                    Some("You") => PlayerRef::You,
+                    Some("Opponent") => {
+                        self.notes
+                            .push("'an opponent' chooses: the first opponent in turn order".into());
+                        PlayerRef::EachOpponent
+                    }
+                    Some("Targeted") | Some("TargetedPlayer") if tgt.is_some() => {
+                        PlayerRef::Target(tgt?)
+                    }
+                    Some(c) => {
+                        fail(format!("TwoPiles chooser {c}"));
+                        return None;
+                    }
+                };
+                self.notes.push(
+                    "the piles are separated by a fixed rule: the highest mana value card alone"
+                        .into(),
+                );
+                let pile = |tx: &mut Self, k: &str| -> Option<Vec<Effect>> {
+                    match p.get(k) {
+                        None => Some(vec![]),
+                        Some(n) => {
+                            let body = tx.face.svars.get(n)?.clone();
+                            tx.remembered = true;
+                            let had = tx.targets.len();
+                            let e = tx.effects(&body, depth + 1)?;
+                            if tx.targets.len() > had {
+                                fail("TwoPiles pile with targets");
+                                return None;
+                            }
+                            Some(e)
+                        }
+                    }
+                };
+                let chosen = pile(self, "ChosenPile")?;
+                let unchosen = pile(self, "UnchosenPile")?;
+                out.push(Effect::TwoPiles {
+                    what: ObjRef::Previous,
+                    chooser,
+                    chosen,
+                    unchosen,
+                });
+            }
+            "SacrificeAll" => {
+                allow!("ValidCards");
+                if p.contains_key("Defined") {
+                    fail("SacrificeAll Defined");
+                    return None;
+                }
+                out.push(Effect::SacrificeAll {
+                    filter: valid(p.get("ValidCards")?)?,
+                });
+            }
+            "ChooseCard" => {
+                let mut target_only = false;
+                allow!(
+                    "Choices",
+                    "ChoiceZone",
+                    "Amount",
+                    "MinAmount",
+                    "ControlledByPlayer",
+                    "AtRandom",
+                    "RememberChosen",
+                    "ChooseEach",
+                    "ChoiceTitle",
+                    "ChoiceDesc",
+                    "FromDesc",
+                    "RevealTitle",
+                    "Secretly",
+                    "LockInText",
+                    "ChoiceTitleAppend"
+                );
+                tgt = self.add_target(&p)?;
+                if let Some(t) = tgt {
+                    if !matches!(
+                        self.targets[t as usize].kind,
+                        TargetKind::Player | TargetKind::Opponent
+                    ) {
+                        // "Choose target creature": only targets; the sub-abilities use them.
+                        if p.keys().any(|k| {
+                            matches!(
+                                k.as_str(),
+                                "Choices"
+                                    | "ChoiceZone"
+                                    | "Amount"
+                                    | "MinAmount"
+                                    | "ControlledByPlayer"
+                                    | "AtRandom"
+                                    | "RememberChosen"
+                                    | "ChooseEach"
+                            )
+                        }) || self.multi > 1
+                        {
+                            fail("ChooseCard with object targets");
+                            return None;
+                        }
+                        target_only = true;
+                    }
+                }
+                if target_only {
+                    // Nothing else happens here.
+                } else {
+                    let who = self.player(&p, tgt)?;
+                    let last_tgt = self.targets.len().checked_sub(1).map(|x| x as u8);
+                    // "...TargetedPlayerCtrl": only cards of the targeted player.
+                    let mut of: Option<PlayerRef> = None;
+                    let choices = p.get("Choices").map(|s| s.as_str()).unwrap_or("Card");
+                    let mut alts = vec![];
+                    for alt in choices.split(',') {
+                        let (head, props) = alt.split_once('.').unwrap_or((alt, ""));
+                        let mut keep = vec![];
+                        for q in props.split('+').filter(|q| !q.is_empty()) {
+                            let r = match q {
+                                "TargetedPlayerCtrl" => last_tgt.map(PlayerRef::Target),
+                                "RememberedPlayerCtrl" if self.iter_player => {
+                                    Some(PlayerRef::Iterated)
+                                }
+                                _ => {
+                                    keep.push(q);
+                                    continue;
+                                }
+                            };
+                            let Some(r) = r else {
+                                fail(format!("ChooseCard choices {q}"));
+                                return None;
+                            };
+                            if of.as_ref().map(|o| *o != r).unwrap_or(false) {
+                                fail("ChooseCard choices of different players");
+                                return None;
+                            }
+                            of = Some(r);
+                        }
+                        alts.push(if keep.is_empty() {
+                            head.to_string()
+                        } else {
+                            format!("{head}.{}", keep.join("+"))
+                        });
+                    }
+                    let filter = valid(&alts.join(","))?;
+                    let mut own = false;
+                    match p.get("ControlledByPlayer").map(|s| s.as_str()) {
+                        None => {}
+                        Some("Chooser") => own = true,
+                        Some("Targeted") | Some("TargetedPlayer") if last_tgt.is_some() => {
+                            of = last_tgt.map(PlayerRef::Target)
+                        }
+                        Some("You") => of = Some(PlayerRef::You),
+                        Some(c) => {
+                            fail(format!("ChooseCard ControlledByPlayer {c}"));
+                            return None;
+                        }
+                    }
+                    let zone = match p.get("ChoiceZone").map(|s| s.as_str()) {
+                        None | Some("Battlefield") => "battlefield",
+                        Some("Hand") => "hand",
+                        Some("Graveyard") => "graveyard",
+                        Some("Exile") => "exile",
+                        Some(z) => {
+                            fail(format!("ChooseCard zone {z}"));
+                            return None;
+                        }
+                    };
+                    let mandatory = p.get("Mandatory").map(|s| s == "True").unwrap_or(false);
+                    let random = p.get("AtRandom").map(|s| s == "True").unwrap_or(false);
+                    let mut each_type = vec![];
+                    let (n, min) = if let Some(each) = p.get("ChooseEach") {
+                        for t in each.split(" & ") {
+                            match ctype(t.trim()) {
+                                Some(Some(ct)) => each_type.push(ct),
+                                _ => {
+                                    fail(format!("ChooseCard ChooseEach {each}"));
+                                    return None;
+                                }
+                            }
+                        }
+                        (Amount::N(1), Amount::N(mandatory as i32))
+                    } else {
+                        if p.get("Amount").map(|s| s == "Random").unwrap_or(false) {
+                            fail("ChooseCard random amount");
+                            return None;
+                        }
+                        let n = self.amount(p.get("Amount"), 1)?;
+                        let min = match p.get("MinAmount") {
+                            _ if !mandatory => Amount::N(0),
+                            Some(m) => self.amount(Some(m), 0)?,
+                            None => n.clone(),
+                        };
+                        (n, min)
+                    };
+                    self.chosen_zone = Some(zone.to_string());
+                    out.push(Effect::ChooseCards {
+                        who,
+                        zone: zone.into(),
+                        filter,
+                        n,
+                        min,
+                        own,
+                        of,
+                        each_type,
+                        random,
+                        harmful: false,
+                        remember: p.contains_key("RememberChosen"),
+                    });
+                }
+            }
             "Charm" => {
                 fail("api Charm (in ability/trigger)");
                 return None;
@@ -3048,6 +3375,7 @@ impl<'a> Tx<'a> {
                 Some("TargetedController") | Some("Targeted") => {
                     PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
                 }
+                Some("Remembered") if self.iter_player => PlayerRef::Iterated,
                 other => {
                     fail(format!("UnlessPayer {}", other.unwrap_or("none")));
                     return None;
@@ -3117,6 +3445,7 @@ impl<'a> Tx<'a> {
             // "If the remembered/targeted card is a creature ...".
             let what = match def.as_str() {
                 "Remembered" | "RememberedLKI" if self.remembered => ObjRef::Previous,
+                "ChosenCard" => ObjRef::Chosen,
                 "Targeted" | "ParentTarget" => {
                     ObjRef::Target(self.targets.len().checked_sub(1)? as u8)
                 }
@@ -3186,11 +3515,112 @@ impl<'a> Tx<'a> {
                 && (p.contains_key("RememberRevealed") || p.contains_key("RememberPeeked")));
         self.peeked_one = self.remembered && peek_one;
         self.remembered_target = self.remembered && self.targets.len() > n_targets_before;
+        if api == "ChooseCard" && p.contains_key("RememberChosen") {
+            self.remembered = true;
+        }
         if let Some(sub) = p.get("SubAbility") {
             let body = self.face.svars.get(sub)?.clone();
             out.extend(self.effects(&body, depth + 1)?);
         }
+        if api == "ChooseCard" {
+            mark_choice_harm(&mut out);
+        }
         Some(out)
+    }
+}
+
+/// Is an effect on these objects bad for them (destroy, exile, sacrifice, damage, ...)?
+/// None when the effect does not refer to them.
+fn harms(e: &Effect, is_them: &dyn Fn(&ObjRef) -> bool) -> Option<bool> {
+    use Effect::*;
+    match e {
+        Destroy { what }
+        | Exile { what }
+        | Bounce { what }
+        | Tap { what }
+        | SacrificeObj { what }
+        | PutOnLibrary { what, .. }
+        | GainControl { what, .. }
+        | ExileLinked { what }
+        | SkipNextUntap { what }
+        | AtEndStep { what, .. }
+            if is_them(what) =>
+        {
+            Some(true)
+        }
+        SacrificeAll { filter } if is_them(&ObjRef::Each(filter.clone())) => Some(true),
+        DamageFrom {
+            to: DamageTo::Objects(o),
+            ..
+        } if is_them(o) => Some(true),
+        AddCounters {
+            what,
+            kind: crate::state::CounterKind::MinusOne,
+            ..
+        } if is_them(what) => Some(true),
+        PumpBy { what, negate, .. } if is_them(what) => Some(negate.0 || negate.1),
+        Pump {
+            what,
+            power,
+            toughness,
+            ..
+        } if is_them(what) => Some(*power < 0 || *toughness < 0),
+        Untap { what }
+        | AddCounters { what, .. }
+        | AddNamedCounters { what, .. }
+        | ReturnToBattlefield { what, .. }
+        | CopyToken { what, .. }
+        | GainProtection { what, .. }
+        | Regenerate { what }
+        | Animate { what, .. }
+            if is_them(what) =>
+        {
+            Some(false)
+        }
+        If {
+            effects, otherwise, ..
+        } => effects
+            .iter()
+            .chain(otherwise.iter())
+            .find_map(|x| harms(x, is_them)),
+        May { effects } | PayThen { effects, .. } | Unless { effects, .. } => {
+            effects.iter().find_map(|x| harms(x, is_them))
+        }
+        _ => None,
+    }
+}
+
+/// Set the chooser hint of the first `ChooseCards` in `out` from the effects after it: the
+/// chosen cards are harmed ("destroy the chosen creature") or spared ("destroy all others").
+fn mark_choice_harm(out: &mut [Effect]) {
+    let Some(i) = out
+        .iter()
+        .position(|e| matches!(e, Effect::ChooseCards { .. }))
+    else {
+        return;
+    };
+    let chosen = |o: &ObjRef| {
+        matches!(o, ObjRef::Chosen)
+            || matches!(o, ObjRef::Each(s) if s.chosen_card == Some(true)
+                || s.or.iter().any(|x| x.chosen_card == Some(true)))
+    };
+    let others = |o: &ObjRef| {
+        matches!(o, ObjRef::Each(s) if s.chosen_card == Some(false)
+            || s.or.iter().any(|x| x.chosen_card == Some(false)))
+    };
+    let mut verdict = None;
+    for e in &out[i + 1..] {
+        if let Some(h) = harms(e, &chosen) {
+            verdict = Some(h);
+            break;
+        }
+        if let Some(h) = harms(e, &others) {
+            verdict = Some(!h);
+            break;
+        }
+    }
+    if let Effect::ChooseCards { harmful, .. } = &mut out[i] {
+        *harmful = verdict.unwrap_or(false);
     }
 }
 
@@ -3998,6 +4428,7 @@ fn keyword_line(
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    chosen_zone: None,
                     block_trigger: false,
                     blocker_self: false,
                     peeked_one: false,
@@ -5957,6 +6388,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             iter_player: false,
             self_trigger: false,
             cast_trigger: false,
+            chosen_zone: None,
             block_trigger: false,
             blocker_self: false,
             peeked_one: false,
@@ -6213,6 +6645,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            chosen_zone: None,
                             block_trigger: false,
                             blocker_self: false,
                             peeked_one: false,
@@ -6354,6 +6787,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 iter_player: false,
                                 self_trigger: false,
                                 cast_trigger: false,
+                                chosen_zone: None,
                                 block_trigger: false,
                                 blocker_self: false,
                                 peeked_one: false,
@@ -6557,6 +6991,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            chosen_zone: None,
                             block_trigger: false,
                             blocker_self: false,
                             peeked_one: false,

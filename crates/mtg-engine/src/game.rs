@@ -52,6 +52,7 @@ impl GameState {
             temp_effects: vec![],
             at_end_step: vec![],
             linked_exiles: vec![],
+            chosen_cards: BTreeMap::new(),
             control_until_eot: vec![],
             delayed: vec![],
             trigger_uses: vec![],

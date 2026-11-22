@@ -519,6 +519,11 @@ impl GameState {
 
     /// "Of the chosen type/color" relative to the source's choice.
     pub(crate) fn chosen_ok(&self, s: &Selector, src: Option<ObjectId>, id: ObjectId) -> bool {
+        if let Some(want) = s.chosen_card {
+            if self.is_chosen_card(src, id) != want {
+                return false;
+            }
+        }
         if !s.chosen_type && !s.chosen_color {
             return true;
         }
@@ -547,6 +552,13 @@ impl GameState {
         true
     }
 
+    /// Is `id` one of the cards chosen for `src` (`Effect::ChooseCards`)?
+    pub(crate) fn is_chosen_card(&self, src: Option<ObjectId>, id: ObjectId) -> bool {
+        src.and_then(|s| self.chosen_cards.get(&s))
+            .map(|v| v.contains(&id))
+            .unwrap_or(false)
+    }
+
     /// A card (face) about to be cast matches a cost-reduction filter of `src`.
     pub(crate) fn matches_card_face(
         &self,
@@ -560,6 +572,11 @@ impl GameState {
                 .or
                 .iter()
                 .any(|x| self.matches_card_face(x, src, card, face));
+        }
+        if let Some(want) = s.chosen_card {
+            if self.is_chosen_card(Some(src), card) != want {
+                return false;
+            }
         }
         let f = &self.def_of(card).faces[face as usize];
         let tl = &f.type_line;
@@ -1797,6 +1814,14 @@ impl GameState {
                 .copied()
                 .filter(|&id| self.try_obj(id).is_some())
                 .collect(),
+            ObjRef::Chosen => self
+                .chosen_cards
+                .get(&r.source)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|&id| self.try_obj(id).is_some())
+                .collect(),
         }
     }
 
@@ -1810,6 +1835,11 @@ impl GameState {
                 return;
             };
             let Some((e, bound)) = r.queue.pop() else {
+                if !self.chosen_cards.is_empty() {
+                    // Choices of objects that no longer exist are forgotten.
+                    let objs = &self.objects;
+                    self.chosen_cards.retain(|k, _| objs.contains_key(k));
+                }
                 if let Some(sp) = r.spell {
                     if self
                         .try_obj(sp)
@@ -1886,9 +1916,228 @@ impl GameState {
                 }
                 return;
             }
+            Effect::ChooseOne { who, .. } if bound.is_none() && multi(who) => {
+                let ps = self.players_of(who, r, None);
+                for p in ps.into_iter().rev() {
+                    r.queue.push((e.clone(), Some(p)));
+                }
+                return;
+            }
+            Effect::ChooseCards { who, each_type, .. }
+                if !(bound.is_some() && multi(who)) || each_type.len() > 1 =>
+            {
+                // A new choice replaces the source's chosen cards; then each chooser (APNAP)
+                // makes one choice per listed card type.
+                let fresh = !(bound.is_some() && multi(who));
+                if fresh {
+                    self.chosen_cards.insert(r.source, vec![]);
+                    if let Effect::ChooseCards { remember: true, .. } = &e {
+                        r.previous.clear();
+                    }
+                }
+                let ps = self.players_of(who, r, bound);
+                let types: Vec<Option<CardType>> = if each_type.is_empty() {
+                    vec![None]
+                } else {
+                    each_type.iter().copied().map(Some).collect()
+                };
+                for p in ps.into_iter().rev() {
+                    for t in types.iter().rev() {
+                        let mut c = e.clone();
+                        if let Effect::ChooseCards { who, each_type, .. } = &mut c {
+                            // Already expanded: bound to this chooser, no further clearing.
+                            *who = PlayerRef::EachPlayer;
+                            *each_type = t.into_iter().copied().collect();
+                        }
+                        r.queue.push((c, Some(p)));
+                    }
+                }
+                return;
+            }
             _ => {}
         }
         match e {
+            Effect::ChooseOne {
+                who,
+                options,
+                fallback,
+                random,
+                bind,
+            } => {
+                let Some(&p) = self.players_of(&who, r, bound).first() else {
+                    return;
+                };
+                let bound = if bind { Some(p) } else { bound };
+                let options: Vec<(String, Vec<Effect>)> = options
+                    .into_iter()
+                    .filter(|o| self.option_available(&o.1, r))
+                    .collect();
+                let pick = if options.is_empty() {
+                    Some(fallback)
+                } else if random {
+                    use rand::Rng;
+                    let i = self.rng.stream("choose").gen_range(0..options.len());
+                    Some(options[i].1.clone())
+                } else if options.len() == 1 || self.player(p).kind != PlayerKind::Active {
+                    Some(options[0].1.clone())
+                } else {
+                    None
+                };
+                match pick {
+                    Some(effs) => {
+                        for e in effs.into_iter().rev() {
+                            r.queue.push((e, bound));
+                        }
+                    }
+                    None => {
+                        let prompt = format!("choose: {}", options[0].0);
+                        r.awaiting = Some(Awaiting::ChooseOne {
+                            player: p,
+                            bound,
+                            options,
+                        });
+                        self.pending = Pending::YesNo { player: p, prompt };
+                    }
+                }
+            }
+            Effect::SetPrevious { ids } => r.previous = ids,
+            Effect::ToGraveyard { what } => {
+                for o in self.objects_of(&what, r) {
+                    // Cards outside the battlefield and the stack (library, hand, exile).
+                    if !matches!(
+                        self.obj(o).zone,
+                        Zone::Stack | Zone::Battlefield | Zone::Graveyard(_)
+                    ) {
+                        let owner = self.obj(o).owner;
+                        self.move_to(o, Zone::Graveyard(owner), false);
+                    }
+                }
+            }
+            Effect::TwoPiles {
+                what,
+                chooser,
+                chosen,
+                unchosen,
+            } => {
+                let mut objs = self.objects_of(&what, r);
+                if objs.is_empty() {
+                    return;
+                }
+                // Fixed-rule separation: the highest mana value card alone.
+                objs.sort_by_key(|&o| std::cmp::Reverse(self.face_of(o).mana_cost.mana_value()));
+                let a = vec![objs[0]];
+                let b: Vec<ObjectId> = objs[1..].to_vec();
+                let p = self.players_of(&chooser, r, bound).first().copied();
+                match p {
+                    Some(p) if self.player(p).kind == PlayerKind::Active => {
+                        let names: Vec<String> = a.iter().map(|&o| self.name(o)).collect();
+                        let others: Vec<String> = b.iter().map(|&o| self.name(o)).collect();
+                        let prompt = format!(
+                            "choose pile: {} (the other pile: {})",
+                            names.join(", "),
+                            if others.is_empty() {
+                                "empty".to_string()
+                            } else {
+                                others.join(", ")
+                            }
+                        );
+                        r.awaiting = Some(Awaiting::TwoPiles {
+                            a,
+                            b,
+                            chosen,
+                            unchosen,
+                            bound,
+                        });
+                        self.pending = Pending::YesNo { player: p, prompt };
+                    }
+                    _ => {
+                        // A goldfish chooser takes the bigger pile.
+                        push_piles(r, b, a, chosen, unchosen, bound);
+                    }
+                }
+            }
+            Effect::SacrificeAll { filter } => {
+                let objs: Vec<ObjectId> = self
+                    .zones
+                    .battlefield
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.matches(&filter, r.controller, Some(r.source), id))
+                    .collect();
+                for o in objs {
+                    if self.try_obj(o).map(|x| x.zone) == Some(Zone::Battlefield) {
+                        let owner = self.obj(o).owner;
+                        self.move_to(o, Zone::Graveyard(owner), false);
+                    }
+                }
+            }
+            Effect::ChooseCards {
+                zone,
+                filter,
+                n,
+                min,
+                own,
+                of,
+                each_type,
+                random,
+                harmful,
+                remember,
+                ..
+            } => {
+                let Some(p) = bound else {
+                    return;
+                };
+                let n = self.amount(&n, r).max(0) as u32;
+                let min = (self.amount(&min, r).max(0) as u32).min(n);
+                let of: Option<Vec<PlayerId>> = of.map(|o| self.players_of(&o, r, bound));
+                let pool: Vec<ObjectId> = match zone.as_str() {
+                    "battlefield" => self.zones.battlefield.clone(),
+                    "hand" => self.zones.hand.concat(),
+                    "graveyard" => self.zones.graveyard.concat(),
+                    "exile" => self.zones.exile.clone(),
+                    _ => vec![],
+                };
+                let opts: Vec<ObjectId> = pool
+                    .into_iter()
+                    .filter(|&id| {
+                        let c = self.obj(id).controller;
+                        self.matches(&filter, r.controller, Some(r.source), id)
+                            && (!own || c == p)
+                            && of.as_ref().map(|v| v.contains(&c)).unwrap_or(true)
+                            && each_type.iter().all(|t| self.types_of(id).has(*t))
+                    })
+                    .collect();
+                if n == 0 || opts.is_empty() {
+                    return;
+                }
+                if random || self.player(p).kind != PlayerKind::Active {
+                    // At random (or a goldfish chooser: the first ones by a fixed order).
+                    let mut picks = opts;
+                    if random {
+                        self.rng.shuffle("choose", &mut picks);
+                    }
+                    picks.truncate(n as usize);
+                    self.add_chosen(r, picks, remember);
+                    return;
+                }
+                let purpose = if harmful {
+                    "choose (harmful)"
+                } else {
+                    "choose (helpful)"
+                };
+                self.choose(
+                    r,
+                    p,
+                    purpose,
+                    opts,
+                    min,
+                    n,
+                    Awaiting::ChooseCards {
+                        player: p,
+                        remember,
+                    },
+                );
+            }
             Effect::Draw { who, n } => {
                 let n = self.amount(&n, r).max(0) as u32;
                 for p in self.players_of(&who, r, bound) {
@@ -2353,7 +2602,10 @@ impl GameState {
             }
             Effect::DamageFrom { from, to, n } => {
                 let n = self.amount(&n, r);
-                let Some(src) = self.objects_of(&from, r).into_iter().next() else {
+                // A spell on the stack deals the damage itself ("it deals 7 damage to ...").
+                let Some(src) = self.objects_of(&from, r).into_iter().next().or_else(|| {
+                    (from == ObjRef::This && self.try_obj(r.source).is_some()).then_some(r.source)
+                }) else {
                     return;
                 };
                 match to {
@@ -3194,12 +3446,13 @@ impl GameState {
                             payer: p,
                             cost,
                             effects,
+                            bound,
                         });
                         self.pending = Pending::YesNo { player: p, prompt };
                     }
                     _ => {
                         for e in effects.into_iter().rev() {
-                            r.queue.push((e, None));
+                            r.queue.push((e, bound));
                         }
                     }
                 }
@@ -3350,12 +3603,43 @@ impl GameState {
                     self.move_to(c, Zone::Hand(owner), false);
                 }
             }
-            Some(Awaiting::May { .. })
+            Some(Awaiting::ChooseCards { remember, .. }) => {
+                self.add_chosen(&mut r, picked, remember);
+            }
+            Some(Awaiting::ChooseOne { .. })
+            | Some(Awaiting::TwoPiles { .. })
+            | Some(Awaiting::May { .. })
             | Some(Awaiting::Unless { .. })
             | Some(Awaiting::PayThen { .. })
             | None => {}
         }
         self.resolving = Some(r);
+    }
+
+    /// Add cards to the resolving source's chosen cards (and its "previous" objects).
+    fn add_chosen(&mut self, r: &mut Resolution, picked: Vec<ObjectId>, remember: bool) {
+        let v = self.chosen_cards.entry(r.source).or_default();
+        for c in &picked {
+            if !v.contains(c) {
+                v.push(*c);
+            }
+        }
+        if remember {
+            for c in picked {
+                if !r.previous.contains(&c) {
+                    r.previous.push(c);
+                }
+            }
+        }
+    }
+
+    /// A "choose one" option "pay {cost}: ..." is unavailable when the cost can't be paid
+    /// ("... unless pays" options stay available: the effect happens if not paid).
+    fn option_available(&self, effs: &[Effect], r: &Resolution) -> bool {
+        match effs.first() {
+            Some(Effect::PayThen { cost, .. }) => self.find_payment(r.controller, cost).is_some(),
+            _ => true,
+        }
     }
 
     pub(crate) fn answer_may(&mut self, yes: bool) {
@@ -3374,6 +3658,7 @@ impl GameState {
                 payer,
                 cost,
                 effects,
+                bound,
             }) => {
                 let paid = yes
                     && match self.find_payment(payer, &cost) {
@@ -3385,7 +3670,7 @@ impl GameState {
                     };
                 if !paid {
                     for e in effects.into_iter().rev() {
-                        r.queue.push((e, None));
+                        r.queue.push((e, bound));
                     }
                 }
             }
@@ -3403,9 +3688,69 @@ impl GameState {
                     }
                 }
             }
+            Some(Awaiting::TwoPiles {
+                a,
+                b,
+                chosen,
+                unchosen,
+                bound,
+            }) => {
+                let (c, u) = if yes { (a, b) } else { (b, a) };
+                push_piles(&mut r, c, u, chosen, unchosen, bound);
+            }
+            Some(Awaiting::ChooseOne {
+                player,
+                bound,
+                mut options,
+            }) => {
+                if yes || options.len() <= 1 {
+                    if !options.is_empty() {
+                        for e in options.swap_remove(0).1.into_iter().rev() {
+                            r.queue.push((e, bound));
+                        }
+                    }
+                } else {
+                    options.remove(0);
+                    if options.len() == 1 {
+                        for e in options.remove(0).1.into_iter().rev() {
+                            r.queue.push((e, bound));
+                        }
+                    } else {
+                        let prompt = format!("choose: {}", options[0].0);
+                        r.awaiting = Some(Awaiting::ChooseOne {
+                            player,
+                            bound,
+                            options,
+                        });
+                        self.pending = Pending::YesNo { player, prompt };
+                    }
+                }
+            }
             other => r.awaiting = other,
         }
         self.resolving = Some(r);
+    }
+}
+
+/// Queue the pile effects: the chosen pile's, then the unchosen pile's, each with its pile as the
+/// previous objects; afterwards the chosen pile stays the previous objects.
+fn push_piles(
+    r: &mut Resolution,
+    chosen_pile: Vec<ObjectId>,
+    unchosen_pile: Vec<ObjectId>,
+    chosen: Vec<Effect>,
+    unchosen: Vec<Effect>,
+    bound: Option<PlayerId>,
+) {
+    let mut seq = vec![Effect::SetPrevious {
+        ids: chosen_pile.clone(),
+    }];
+    seq.extend(chosen);
+    seq.push(Effect::SetPrevious { ids: unchosen_pile });
+    seq.extend(unchosen);
+    seq.push(Effect::SetPrevious { ids: chosen_pile });
+    for e in seq.into_iter().rev() {
+        r.queue.push((e, bound));
     }
 }
 

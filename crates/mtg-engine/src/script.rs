@@ -91,6 +91,9 @@ pub struct Selector {
     /// Historic: an artifact, a legendary, or a Saga.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub historic: bool,
+    /// Is (true) / is not (false) one of the cards chosen for the source ("ChosenCard").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_card: Option<bool>,
     /// Alternatives with different properties: matches if any of them matches (the other
     /// fields are then unused).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -271,6 +274,8 @@ pub enum ObjRef {
     /// The source card in whatever zone it is (not on the stack): "return CARDNAME from
     /// your graveyard".
     SelfCard,
+    /// The cards chosen for the source by `Effect::ChooseCards` ("the chosen creature").
+    Chosen,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -749,6 +754,72 @@ pub enum Effect {
         what: ObjRef,
         counter: String,
         n: Amount,
+    },
+    /// Each player in `who` (APNAP order) chooses one of the options and its effects happen
+    /// (at random instead if `random`). Options that start with a cost the payer can't pay are
+    /// unavailable; when none is available, `fallback` happens.
+    ChooseOne {
+        who: PlayerRef,
+        /// (description, effects) per option.
+        options: Vec<(String, Vec<Effect>)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fallback: Vec<Effect>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        random: bool,
+        /// The chosen effects run with the chooser as `PlayerRef::Iterated` ("you" in the text).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bind: bool,
+    },
+    /// "Separate these cards into two piles": the piles are made by a fixed rule (the card with
+    /// the highest mana value alone, the rest in the other pile); `chooser` picks a pile. The
+    /// `chosen` / `unchosen` effects then run with that pile as the previous objects.
+    TwoPiles {
+        what: ObjRef,
+        chooser: PlayerRef,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Effect>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unchosen: Vec<Effect>,
+    },
+    /// Put the objects into their owners' graveyards (not destruction).
+    ToGraveyard {
+        what: ObjRef,
+    },
+    /// Internal: the previous objects become these (used by `TwoPiles`).
+    SetPrevious {
+        ids: Vec<crate::state::ObjectId>,
+    },
+    /// Each permanent matching the filter is sacrificed by its controller.
+    SacrificeAll {
+        filter: Selector,
+    },
+    /// Each player in `who` (in APNAP order) chooses up to `n` (at least `min`) cards in `zone`
+    /// ("battlefield" | "hand" | "graveyard" | "exile") matching `filter` (relative to the
+    /// controller); they become the source's chosen cards (`ObjRef::Chosen`, `chosen_card`).
+    ChooseCards {
+        who: PlayerRef,
+        zone: String,
+        filter: Selector,
+        n: Amount,
+        min: Amount,
+        /// Only cards the chooser controls (owns, outside the battlefield).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        own: bool,
+        /// Only cards this player controls (owns, outside the battlefield).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<PlayerRef>,
+        /// One card of each of these types (each a separate choice of one).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        each_type: Vec<CardType>,
+        /// Chosen at random instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        random: bool,
+        /// Hint for the chooser: what follows is bad for the chosen cards.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        harmful: bool,
+        /// The chosen cards also become the "previous" objects (Forge RememberChosen).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remember: bool,
     },
 }
 
@@ -1351,6 +1422,36 @@ pub fn describe(e: &Effect) -> String {
             "unless {payer:?} pays {cost}: {}",
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")
         ),
+        SacrificeAll { .. } => "each matching permanent is sacrificed".into(),
+        TwoPiles { what, chooser, .. } => {
+            format!("{what:?} are separated into two piles; {chooser:?} chooses one")
+        }
+        SetPrevious { .. } => "(set the previous objects)".into(),
+        ToGraveyard { what } => format!("put {what:?} into the graveyard"),
+        ChooseOne { who, options, .. } => format!(
+            "{who:?} chooses one: {}",
+            options
+                .iter()
+                .map(|o| o.0.clone())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        ),
+        ChooseCards {
+            who,
+            zone,
+            n,
+            random,
+            each_type,
+            ..
+        } => {
+            if !each_type.is_empty() {
+                format!("{who:?} chooses one of each of {each_type:?} in {zone}")
+            } else if *random {
+                format!("choose {} card(s) in {zone} at random", amt(n))
+            } else {
+                format!("{who:?} chooses {} card(s) in {zone}", amt(n))
+            }
+        }
     }
 }
 
@@ -1407,7 +1508,8 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | PutOnLibrary { what, .. }
             | SacrificeObj { what }
             | AtEndStep { what, .. }
-            | AddNamedCounters { what, .. } => obj(what, k),
+            | AddNamedCounters { what, .. }
+            | ToGraveyard { what } => obj(what, k),
             PumpBy {
                 what,
                 power,
@@ -1461,6 +1563,35 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             }
             PayThen { effects, .. } => offset_targets(effects, k),
             Kw(e) => e.offset_targets(k),
+            ChooseOne {
+                who,
+                options,
+                fallback,
+                ..
+            } => {
+                pl(who, k);
+                for o in options.iter_mut() {
+                    offset_targets(&mut o.1, k);
+                }
+                offset_targets(fallback, k);
+            }
+            TwoPiles {
+                what,
+                chooser,
+                chosen,
+                unchosen,
+            } => {
+                obj(what, k);
+                pl(chooser, k);
+                offset_targets(chosen, k);
+                offset_targets(unchosen, k);
+            }
+            ChooseCards { who, of, .. } => {
+                pl(who, k);
+                if let Some(o) = of {
+                    pl(o, k);
+                }
+            }
             _ => {}
         }
     }
