@@ -512,11 +512,21 @@ pub enum Awaiting {
         payer: PlayerId,
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
+        /// The player the effects are bound to (inside "for each player").
+        #[serde(default)]
+        bound: Option<PlayerId>,
     },
     PayThen {
         payer: PlayerId,
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
+    },
+    /// "Choose one": yes takes the first remaining option, no moves on to the next one.
+    ChooseOne {
+        player: PlayerId,
+        #[serde(default)]
+        bound: Option<PlayerId>,
+        options: Vec<(String, Vec<crate::script::Effect>)>,
     },
     /// The picked cards are added to the source's chosen cards.
     ChooseCards {

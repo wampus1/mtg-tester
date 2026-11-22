@@ -932,7 +932,9 @@ impl<'a> Tx<'a> {
                             | "Equipped"
                             | "ChosenCard"
                     )
-                );
+                ) && !(self.iter_player
+                    && !self.remembered
+                    && p.get("Defined").map(|d| d == "Remembered").unwrap_or(false));
                 match tgt {
                     Some(t) => out.push(Effect::DamageTarget { target: t, n }),
                     None if defined_obj => out.push(Effect::DamageFrom {
@@ -2989,6 +2991,82 @@ impl<'a> Tx<'a> {
                         && p.get("ChangeNum").map(|s| s == "All").unwrap_or(false),
                 });
             }
+            "GenericChoice" => {
+                allow!(
+                    "Choices",
+                    "AtRandom",
+                    "FallbackAbility",
+                    "ShowChoice",
+                    "ChoicePrompt",
+                    "TempRemember"
+                );
+                let bind = match p.get("TempRemember").map(|s| s.as_str()) {
+                    None => false,
+                    Some("Chooser") if !self.iter_player => true,
+                    Some(t) => {
+                        fail(format!("GenericChoice TempRemember {t}"));
+                        return None;
+                    }
+                };
+                if p.get("AtRandom").map(|s| s != "True").unwrap_or(false) {
+                    fail("GenericChoice AtRandom variant");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let player_tgt = tgt.filter(|&t| {
+                    matches!(
+                        self.targets[t as usize].kind,
+                        TargetKind::Player | TargetKind::Opponent
+                    )
+                });
+                // Object targets are used by the options; the chooser is Defined (default you).
+                let who = match player_tgt {
+                    Some(t) if !p.contains_key("Defined") => PlayerRef::Target(t),
+                    _ => self.player(&p, None)?,
+                };
+                let saved_remembered = self.remembered;
+                let one = |tx: &mut Self, name: &str| -> Option<(String, Vec<Effect>)> {
+                    let body = tx.face.svars.get(name.trim())?.clone();
+                    let had = tx.targets.len();
+                    tx.remembered = saved_remembered;
+                    // "TempRemember$ Chooser": "Remembered" players are the chooser.
+                    tx.iter_player |= bind;
+                    let effs = tx.effects(&body, depth + 1);
+                    if bind {
+                        tx.iter_player = false;
+                    }
+                    let effs = effs?;
+                    if tx.targets.len() > had {
+                        fail("GenericChoice option with targets");
+                        return None;
+                    }
+                    let bp = params(&body);
+                    let label = bp.get("SpellDescription").cloned().unwrap_or_else(|| {
+                        effs.iter().map(describe).collect::<Vec<_>>().join(", ")
+                    });
+                    Some((label, effs))
+                };
+                let mut options = vec![];
+                for name in p.get("Choices")?.split(',') {
+                    options.push(one(self, name)?);
+                }
+                let fallback = match p.get("FallbackAbility") {
+                    Some(f) => one(self, f)?.1,
+                    None => vec![],
+                };
+                self.remembered = saved_remembered;
+                if options.is_empty() {
+                    fail("GenericChoice without choices");
+                    return None;
+                }
+                out.push(Effect::ChooseOne {
+                    who,
+                    options,
+                    fallback,
+                    random: p.contains_key("AtRandom"),
+                    bind,
+                });
+            }
             "SacrificeAll" => {
                 allow!("ValidCards");
                 if p.contains_key("Defined") {
@@ -3191,6 +3269,7 @@ impl<'a> Tx<'a> {
                 Some("TargetedController") | Some("Targeted") => {
                     PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
                 }
+                Some("Remembered") if self.iter_player => PlayerRef::Iterated,
                 other => {
                     fail(format!("UnlessPayer {}", other.unwrap_or("none")));
                     return None;

@@ -96,13 +96,20 @@ type Picker<'a> = &'a dyn Fn(&GameState, u8, &str, &[ObjectId]) -> Option<Object
 
 /// Resolve the stack; `pick` answers card choices (None = finish), yes/no answers are "yes".
 fn resolve_with(st: &mut GameState, pick: Picker) {
+    resolve_full(st, pick, &|_, _| true)
+}
+
+/// Resolve the stack; `yes` answers yes/no questions (player, prompt).
+fn resolve_full(st: &mut GameState, pick: Picker, yes: &dyn Fn(u8, &str) -> bool) {
     for _ in 0..80 {
         match st.pending.clone() {
             Pending::Priority { .. } if !st.zones.stack.is_empty() => {
                 st.apply(Action::PassPriority).unwrap()
             }
             Pending::Priority { .. } => return,
-            Pending::YesNo { .. } => st.apply(Action::ChooseOption(1)).unwrap(),
+            Pending::YesNo { player, prompt } => st
+                .apply(Action::ChooseOption(yes(player, &prompt) as u32))
+                .unwrap(),
             Pending::Choose {
                 player,
                 purpose,
@@ -354,4 +361,78 @@ fn chosen_card_is_remembered_by_the_source() {
         .unwrap();
     assert_eq!(st.chars(bear).power, 5);
     assert_eq!(st.chars(big).power, 5);
+}
+
+fn cast_yn(st: &mut GameState, name: &str, yes: &dyn Fn(u8, &str) -> bool) {
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == name))
+        .unwrap_or_else(|| panic!("cannot cast {name}"));
+    st.apply(a).unwrap();
+    resolve_full(st, &first, yes);
+}
+
+#[test]
+fn generic_choice_is_a_real_choice() {
+    let sp = fdef(
+        "Pick Test",
+        "{G}",
+        "Sorcery",
+        None,
+        "A:SP$ GenericChoice | Choices$ DBDraw,DBLife,DBDamage | Defined$ You | SpellDescription$ Choose one: draw two cards, gain 5 life, or 3 damage to each opponent.\nSVar:DBDraw:DB$ Draw | NumCards$ 2 | SpellDescription$ Draw two cards.\nSVar:DBLife:DB$ GainLife | LifeAmount$ 5 | SpellDescription$ Gain 5 life.\nSVar:DBDamage:DB$ DealDamage | Defined$ Player.Opponent | NumDmg$ 3 | SpellDescription$ 3 damage to each opponent.",
+    );
+    assert_eq!(sp.tier, Tier::A, "{:?}", sp.front().lines);
+    for (want, life0, life1, drawn) in [(0, 40, 40, 2), (1, 45, 40, 0), (2, 40, 37, 0)] {
+        let mut w = world(vec![sp.clone()], &["Forest"], &[], &["Pick Test"]);
+        let st = &mut w.st;
+        let h = st.hand(0).len();
+        let asked = std::cell::RefCell::new(vec![]);
+        let yes = |p: u8, prompt: &str| {
+            assert_eq!(p, 0);
+            asked.borrow_mut().push(prompt.to_string());
+            asked.borrow().len() > want
+        };
+        cast_yn(st, "Pick Test", &yes);
+        assert!(
+            asked.borrow()[0].starts_with("choose: Draw two"),
+            "{:?}",
+            asked.borrow()
+        );
+        assert_eq!(st.players[0].life, life0, "option {want}");
+        assert_eq!(st.players[1].life, life1, "option {want}");
+        assert_eq!(st.hand(0).len() + 1, h + drawn, "option {want}");
+    }
+}
+
+#[test]
+fn generic_choice_each_player_with_temp_remember() {
+    // Each player chooses: pay {1} to draw a card, or lose 2 life (the chooser).
+    let sp = fdef(
+        "Each Test",
+        "{G}",
+        "Sorcery",
+        None,
+        "A:SP$ GenericChoice | Defined$ Player | TempRemember$ Chooser | Choices$ DBLose,DBNothing | SpellDescription$ Each player loses 2 life unless they pay {1}.\nSVar:DBLose:DB$ LoseLife | Defined$ Remembered | LifeAmount$ 2 | UnlessCost$ 1 | UnlessPayer$ Remembered | SpellDescription$ Lose 2 life unless you pay {1}.\nSVar:DBNothing:DB$ LoseLife | Defined$ Remembered | LifeAmount$ 1 | SpellDescription$ Lose 1 life.",
+    );
+    assert_eq!(sp.tier, Tier::A, "{:?}", sp.front().lines);
+    let mut w = world(vec![sp], &["Forest"], &[], &["Each Test"]);
+    let st = &mut w.st;
+    // Player A taps its only Forest for the spell and can't pay; B has no lands either.
+    cast_yn(st, "Each Test", &|_, _| true);
+    assert_eq!(st.players[0].life, 38);
+    assert_eq!(st.players[1].life, 38);
+    // Second option chosen by both: each loses only 1.
+    let mut w = world(
+        vec![st.defs[st.defs.len() - 1].clone()],
+        &["Forest"],
+        &[],
+        &["Each Test"],
+    );
+    let st = &mut w.st;
+    cast_yn(st, "Each Test", &|_, p: &str| {
+        !p.starts_with("choose: Lose 2")
+    });
+    assert_eq!(st.players[0].life, 39);
+    assert_eq!(st.players[1].life, 39);
 }

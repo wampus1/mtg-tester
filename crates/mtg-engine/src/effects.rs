@@ -1906,6 +1906,13 @@ impl GameState {
                 }
                 return;
             }
+            Effect::ChooseOne { who, .. } if bound.is_none() && multi(who) => {
+                let ps = self.players_of(who, r, None);
+                for p in ps.into_iter().rev() {
+                    r.queue.push((e.clone(), Some(p)));
+                }
+                return;
+            }
             Effect::ChooseCards { who, each_type, .. }
                 if !(bound.is_some() && multi(who)) || each_type.len() > 1 =>
             {
@@ -1940,6 +1947,49 @@ impl GameState {
             _ => {}
         }
         match e {
+            Effect::ChooseOne {
+                who,
+                options,
+                fallback,
+                random,
+                bind,
+            } => {
+                let Some(&p) = self.players_of(&who, r, bound).first() else {
+                    return;
+                };
+                let bound = if bind { Some(p) } else { bound };
+                let options: Vec<(String, Vec<Effect>)> = options
+                    .into_iter()
+                    .filter(|o| self.option_available(&o.1, r))
+                    .collect();
+                let pick = if options.is_empty() {
+                    Some(fallback)
+                } else if random {
+                    use rand::Rng;
+                    let i = self.rng.stream("choose").gen_range(0..options.len());
+                    Some(options[i].1.clone())
+                } else if options.len() == 1 || self.player(p).kind != PlayerKind::Active {
+                    Some(options[0].1.clone())
+                } else {
+                    None
+                };
+                match pick {
+                    Some(effs) => {
+                        for e in effs.into_iter().rev() {
+                            r.queue.push((e, bound));
+                        }
+                    }
+                    None => {
+                        let prompt = format!("choose: {}", options[0].0);
+                        r.awaiting = Some(Awaiting::ChooseOne {
+                            player: p,
+                            bound,
+                            options,
+                        });
+                        self.pending = Pending::YesNo { player: p, prompt };
+                    }
+                }
+            }
             Effect::SacrificeAll { filter } => {
                 let objs: Vec<ObjectId> = self
                     .zones
@@ -3329,12 +3379,13 @@ impl GameState {
                             payer: p,
                             cost,
                             effects,
+                            bound,
                         });
                         self.pending = Pending::YesNo { player: p, prompt };
                     }
                     _ => {
                         for e in effects.into_iter().rev() {
-                            r.queue.push((e, None));
+                            r.queue.push((e, bound));
                         }
                     }
                 }
@@ -3488,7 +3539,8 @@ impl GameState {
             Some(Awaiting::ChooseCards { remember, .. }) => {
                 self.add_chosen(&mut r, picked, remember);
             }
-            Some(Awaiting::May { .. })
+            Some(Awaiting::ChooseOne { .. })
+            | Some(Awaiting::May { .. })
             | Some(Awaiting::Unless { .. })
             | Some(Awaiting::PayThen { .. })
             | None => {}
@@ -3513,6 +3565,15 @@ impl GameState {
         }
     }
 
+    /// A "choose one" option "pay {cost}: ..." is unavailable when the cost can't be paid
+    /// ("... unless pays" options stay available: the effect happens if not paid).
+    fn option_available(&self, effs: &[Effect], r: &Resolution) -> bool {
+        match effs.first() {
+            Some(Effect::PayThen { cost, .. }) => self.find_payment(r.controller, cost).is_some(),
+            _ => true,
+        }
+    }
+
     pub(crate) fn answer_may(&mut self, yes: bool) {
         let Some(mut r) = self.resolving.take() else {
             return;
@@ -3529,6 +3590,7 @@ impl GameState {
                 payer,
                 cost,
                 effects,
+                bound,
             }) => {
                 let paid = yes
                     && match self.find_payment(payer, &cost) {
@@ -3540,7 +3602,7 @@ impl GameState {
                     };
                 if !paid {
                     for e in effects.into_iter().rev() {
-                        r.queue.push((e, None));
+                        r.queue.push((e, bound));
                     }
                 }
             }
@@ -3555,6 +3617,34 @@ impl GameState {
                         for e in effects.into_iter().rev() {
                             r.queue.push((e, None));
                         }
+                    }
+                }
+            }
+            Some(Awaiting::ChooseOne {
+                player,
+                bound,
+                mut options,
+            }) => {
+                if yes || options.len() <= 1 {
+                    if !options.is_empty() {
+                        for e in options.swap_remove(0).1.into_iter().rev() {
+                            r.queue.push((e, bound));
+                        }
+                    }
+                } else {
+                    options.remove(0);
+                    if options.len() == 1 {
+                        for e in options.remove(0).1.into_iter().rev() {
+                            r.queue.push((e, bound));
+                        }
+                    } else {
+                        let prompt = format!("choose: {}", options[0].0);
+                        r.awaiting = Some(Awaiting::ChooseOne {
+                            player,
+                            bound,
+                            options,
+                        });
+                        self.pending = Pending::YesNo { player, prompt };
                     }
                 }
             }

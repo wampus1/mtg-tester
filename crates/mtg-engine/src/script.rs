@@ -753,6 +753,21 @@ pub enum Effect {
         counter: String,
         n: Amount,
     },
+    /// Each player in `who` (APNAP order) chooses one of the options and its effects happen
+    /// (at random instead if `random`). Options that start with a cost the payer can't pay are
+    /// unavailable; when none is available, `fallback` happens.
+    ChooseOne {
+        who: PlayerRef,
+        /// (description, effects) per option.
+        options: Vec<(String, Vec<Effect>)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fallback: Vec<Effect>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        random: bool,
+        /// The chosen effects run with the chooser as `PlayerRef::Iterated` ("you" in the text).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bind: bool,
+    },
     /// Each permanent matching the filter is sacrificed by its controller.
     SacrificeAll {
         filter: Selector,
@@ -1384,6 +1399,14 @@ pub fn describe(e: &Effect) -> String {
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")
         ),
         SacrificeAll { .. } => "each matching permanent is sacrificed".into(),
+        ChooseOne { who, options, .. } => format!(
+            "{who:?} chooses one: {}",
+            options
+                .iter()
+                .map(|o| o.0.clone())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        ),
         ChooseCards {
             who,
             zone,
@@ -1509,6 +1532,18 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 offset_targets(effects, k)
             }
             PayThen { effects, .. } => offset_targets(effects, k),
+            ChooseOne {
+                who,
+                options,
+                fallback,
+                ..
+            } => {
+                pl(who, k);
+                for o in options.iter_mut() {
+                    offset_targets(&mut o.1, k);
+                }
+                offset_targets(fallback, k);
+            }
             ChooseCards { who, of, .. } => {
                 pl(who, k);
                 if let Some(o) = of {
