@@ -166,6 +166,16 @@ impl GameState {
                     .filter(|&&id| self.try_obj(id).is_some())
                     .map(|&id| self.object_view(id))
                     .collect(),
+                Pending::CastFree {
+                    player, options, ..
+                } if *player == me => {
+                    let mut ids: Vec<ObjectId> = options.iter().map(|o| o.card).collect();
+                    ids.dedup();
+                    ids.into_iter()
+                        .filter(|&id| self.try_obj(id).is_some())
+                        .map(|id| self.object_view(id))
+                        .collect()
+                }
                 _ => vec![],
             },
             mana_available: if self.alive(me) {

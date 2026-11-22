@@ -788,6 +788,27 @@ pub enum Effect {
         #[serde(default)]
         mandatory: bool,
     },
+    /// Cast spells from among cards during the resolution ("you may cast it without paying its
+    /// mana cost"): the defined cards `what`, or else the cards matching `filter` in `zone`
+    /// ("hand" | "graveyard" | "exile") of any player. Up to `n` casts (all when None); lands
+    /// are not played. `free`: without paying the mana cost (otherwise the cost is paid).
+    /// `exile_after`: the spell is exiled instead of going to a graveyard.
+    CastFromEffect {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        what: Option<ObjRef>,
+        #[serde(default)]
+        zone: String,
+        #[serde(default)]
+        filter: Selector,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<Amount>,
+        #[serde(default)]
+        optional: bool,
+        #[serde(default)]
+        free: bool,
+        #[serde(default)]
+        exile_after: bool,
+    },
     /// Move objects (permanents, spells, or cards in any zone) to `to`: "hand" (owner's),
     /// "battlefield" (under their owner), "exile", "graveyard", "library:<pos>" (0 = top,
     /// -1 = bottom, k = k cards from the top) or "library_shuffle" (then shuffle). The moved
@@ -1327,6 +1348,20 @@ pub fn describe(e: &Effect) -> String {
                 .unwrap_or_else(|| "any number of".into())
         ),
         MoveTo { what, to, .. } => format!("move {what:?} to {to}"),
+        CastFromEffect {
+            what, zone, free, ..
+        } => format!(
+            "cast spells from {}{}",
+            match what {
+                Some(w) => format!("{w:?}"),
+                None => format!("matching cards in {zone}"),
+            },
+            if *free {
+                " without paying their mana cost"
+            } else {
+                ""
+            }
+        ),
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
@@ -1456,6 +1491,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | SearchEx { who, .. }
             | Search { who, .. } => pl(who, k),
             MoveTo { what, .. } => obj(what, k),
+            CastFromEffect { what: Some(w), .. } => obj(w, k),
             DamageDivided { first: target, .. }
             | DamageTarget { target, .. }
             | PreventNext { target, .. }

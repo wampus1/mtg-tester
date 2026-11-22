@@ -268,3 +268,44 @@ fn search_variable_number_to_graveyard_and_library_positions() {
     );
     ok(st);
 }
+
+#[test]
+fn cast_exiled_cards_without_paying() {
+    let d = fdef("Free Peek", "{G}", "Sorcery", None, "A:SP$ Dig | DigNum$ 2 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBPlay | SpellDescription$ Exile the top two, cast any number free.\nSVar:DBPlay:DB$ Play | Valid$ Card.IsRemembered | ValidZone$ Exile | ValidSA$ Spell | WithoutManaCost$ True | Optional$ True | Amount$ All | Controller$ You");
+    assert_eq!(d.tier, Tier::A, "{:?}", d.front().lines);
+    let mut w = world(vec![d], &["Forest"], &[], &["Free Peek"]);
+    let st = &mut w.st;
+    lib_top(st, 0, "Bolt");
+    lib_top(st, 0, "Bear");
+    let life = st.player(1).life;
+    // Cast Free Peek, then answer the free-cast offers by targeting the opponent.
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Free Peek"))
+        .unwrap();
+    st.apply(a).unwrap();
+    for _ in 0..40 {
+        match &st.pending {
+            Pending::CastFree { options, .. } => {
+                let i = options
+                    .iter()
+                    .position(|o| o.targets.is_empty() || o.targets == vec![Target::Player(1)])
+                    .unwrap();
+                st.apply(Action::ChooseOption(i as u32)).unwrap();
+            }
+            Pending::Priority { .. } if st.zones.stack.is_empty() => break,
+            Pending::Priority { .. } => st.apply(Action::PassPriority).unwrap(),
+            Pending::YesNo { .. } => st.apply(Action::ChooseOption(1)).unwrap(),
+            _ => {
+                let a = default_action(st);
+                st.apply(a).unwrap();
+            }
+        }
+    }
+    assert_eq!(on_battlefield(st, "Bear").len(), 1, "bear cast for free");
+    assert_eq!(st.player(1).life, life - 3, "bolt cast for free");
+    assert!(st.zones.graveyard[0].iter().any(|&c| st.name(c) == "Bolt"));
+    assert_eq!(st.player(0).spells_cast_this_turn, 3);
+    ok(st);
+}

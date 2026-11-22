@@ -3091,6 +3091,9 @@ impl<'a> Tx<'a> {
                         }
                     }
                     out.push(Effect::ImpulseExile { n, duration });
+                    self.remembered = p.contains_key("RememberChanged");
+                    self.peeked_one = false;
+                    self.remembered_target = false;
                     if let Some(sub) = next {
                         let body = self.face.svars.get(&sub)?.clone();
                         out.extend(self.effects(&body, depth + 1)?);
@@ -3185,6 +3188,115 @@ impl<'a> Tx<'a> {
                     tapped: p.contains_key("Tapped"),
                     rest,
                     random_order,
+                });
+            }
+            "Play" => {
+                allow!(
+                    "Valid",
+                    "ValidZone",
+                    "ValidSA",
+                    "WithoutManaCost",
+                    "Controller",
+                    "Amount",
+                    "ReplaceGraveyard",
+                    "ForgetPlayed",
+                    "ShowCardToActivator",
+                    "DefinedDesc",
+                    "ValidTgtsDesc"
+                );
+                if let Some(c) = p.get("Controller") {
+                    if c != "You" {
+                        fail(format!("Play controller {c}"));
+                        return None;
+                    }
+                }
+                let spells_only = match p.get("ValidSA").map(|s| s.as_str()) {
+                    None => false,
+                    Some("Spell") => true,
+                    Some(v) => {
+                        fail(format!("Play ValidSA {v}"));
+                        return None;
+                    }
+                };
+                let exile_after = match p.get("ReplaceGraveyard").map(|s| s.as_str()) {
+                    None => false,
+                    Some("Exile") => true,
+                    Some(z) => {
+                        fail(format!("Play ReplaceGraveyard {z}"));
+                        return None;
+                    }
+                };
+                let free = p.contains_key("WithoutManaCost");
+                let n = match p.get("Amount").map(|s| s.as_str()) {
+                    None => Some(Amount::N(1)),
+                    Some("All") => None,
+                    Some(x) => Some(self.amount(Some(&x.to_string()), 1)?),
+                };
+                let (what, zone, filter) = if let Some(v) = p.get("Valid") {
+                    let zone = match p.get("ValidZone").map(|s| s.as_str()).unwrap_or("Hand") {
+                        "Hand" => "hand",
+                        "Graveyard" => "graveyard",
+                        "Exile" => "exile",
+                        z => {
+                            fail(format!("Play from zone {z}"));
+                            return None;
+                        }
+                    };
+                    if v.contains("IsRemembered") {
+                        if !self.remembered {
+                            fail("Play of remembered cards");
+                            return None;
+                        }
+                        let v2 = v
+                            .replace("+IsRemembered", "")
+                            .replace(".IsRemembered", "")
+                            .replace("IsRemembered", "Card");
+                        (Some(ObjRef::Previous), zone.to_string(), valid(&v2)?)
+                    } else {
+                        let mut f = valid(v)?;
+                        if zone == "hand" && f.controller.is_none() {
+                            f.controller = Some(Who::You);
+                        }
+                        (None, zone.to_string(), f)
+                    }
+                } else {
+                    if p.contains_key("ValidTgts") {
+                        if p.get("TgtZone").map(|s| s.as_str()) != Some("Graveyard") {
+                            fail("Play of a target outside a graveyard");
+                            return None;
+                        }
+                    }
+                    tgt = self.add_target(&p)?;
+                    if tgt.is_none() && !p.contains_key("Defined") {
+                        fail("Play without cards");
+                        return None;
+                    }
+                    let what = self.obj(&p, tgt)?;
+                    let what = if what == ObjRef::This {
+                        ObjRef::SelfCard
+                    } else {
+                        what
+                    };
+                    (Some(what), String::new(), Selector::default())
+                };
+                if !spells_only {
+                    self.notes
+                        .push("lands among the cards are not played (only spells are cast)".into());
+                }
+                if exile_after {
+                    self.notes.push(
+                        "'exile it instead of the graveyard' applies when it resolves, not when countered"
+                            .into(),
+                    );
+                }
+                out.push(Effect::CastFromEffect {
+                    what,
+                    zone,
+                    filter,
+                    n,
+                    optional: p.get("Optional").map(|s| s == "True").unwrap_or(false),
+                    free,
+                    exile_after,
                 });
             }
             "Charm" => {

@@ -185,6 +185,7 @@ impl GameState {
                 chosen_type: None,
                 chosen_color: None,
                 alt: 0,
+                effect_cast: 0,
             },
         );
         id

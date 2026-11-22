@@ -189,6 +189,14 @@ pub struct GameObject {
     /// Alternative cost used to cast this spell (0 = normal cost, k = alt_costs[k-1]).
     #[serde(default)]
     pub alt: u8,
+    /// Cast by an effect: 1 = leaves the stack normally, 2 = exiled instead of going to a
+    /// graveyard.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub effect_cast: u8,
+}
+
+fn is_zero_u8(x: &u8) -> bool {
+    *x == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -416,6 +424,13 @@ pub enum Pending {
         player: PlayerId,
         prompt: String,
     },
+    /// Cast one of these spells during a resolution (`ChooseOption(i)`); when `optional`,
+    /// `ChooseOption(options.len())` declines.
+    CastFree {
+        player: PlayerId,
+        options: Vec<FreeCastOption>,
+        optional: bool,
+    },
     LegendRule {
         player: PlayerId,
         candidates: Vec<ObjectId>,
@@ -425,6 +440,15 @@ pub enum Pending {
         remaining: u32,
     },
     GameOver,
+}
+
+/// A way to cast a card from an effect: face, mode and targets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeCastOption {
+    pub card: ObjectId,
+    pub face: u8,
+    pub mode: u8,
+    pub targets: Vec<Target>,
 }
 
 impl Pending {
@@ -442,6 +466,7 @@ impl Pending {
             | Discard { player, .. }
             | Choose { player, .. }
             | ChooseTargets { player, .. }
+            | CastFree { player, .. }
             | YesNo { player, .. } => Some(*player),
             None | GameOver => Option::None,
         }
@@ -525,6 +550,15 @@ pub enum Awaiting {
         tapped: bool,
         rest: String,
         random_order: bool,
+    },
+    /// `Effect::CastFromEffect`: after a cast (or a decline), offer the rest of `cards` while
+    /// `remaining` casts are left.
+    CastFree {
+        cards: Vec<ObjectId>,
+        remaining: u32,
+        optional: bool,
+        exile_after: bool,
+        free: bool,
     },
     /// `Effect::SearchEx`: the picked cards from `player`'s library go to `to`.
     SearchEx {

@@ -1597,6 +1597,11 @@ impl GameState {
 
     pub(crate) fn spell_exit_zone(&self, spell: ObjectId) -> Zone {
         let o = self.obj(spell);
+        match o.effect_cast {
+            1 => return Zone::Graveyard(o.owner),
+            2 => return Zone::Exile,
+            _ => {}
+        }
         match o.cast_from {
             Some(Zone::Graveyard(_)) => Zone::Exile,
             _ => Zone::Graveyard(o.owner),
@@ -3372,6 +3377,46 @@ impl GameState {
                     },
                 );
             }
+            Effect::CastFromEffect {
+                what,
+                zone,
+                filter,
+                n,
+                optional,
+                free,
+                exile_after,
+            } => {
+                let me = r.controller;
+                let mut cards: Vec<ObjectId> = match &what {
+                    Some(w) => self.objects_of(w, r),
+                    None => {
+                        let mut v = vec![];
+                        for p in self.seats.clone() {
+                            match zone.as_str() {
+                                "hand" => v.extend(self.zones.hand[p as usize].iter().copied()),
+                                "graveyard" => {
+                                    v.extend(self.zones.graveyard[p as usize].iter().copied())
+                                }
+                                _ => {}
+                            }
+                        }
+                        if zone == "exile" {
+                            v.extend(self.zones.exile.iter().copied());
+                        }
+                        v
+                    }
+                };
+                let src = self.try_obj(r.source).map(|_| r.source);
+                cards.retain(|&c| {
+                    !matches!(self.obj(c).zone, Zone::Battlefield | Zone::Stack)
+                        && self.matches_base(&filter, me, src, c)
+                });
+                let remaining = match &n {
+                    Some(a) => self.amount(a, r).max(0) as u32,
+                    None => cards.len() as u32,
+                };
+                self.offer_effect_cast(r, cards, remaining, optional, exile_after, free);
+            }
             Effect::MoveTo { what, to, tapped } => {
                 let objs = self.objects_of(&what, r);
                 r.previous.clear();
@@ -3620,6 +3665,7 @@ impl GameState {
                 }
             }
             Some(Awaiting::May { .. })
+            | Some(Awaiting::CastFree { .. })
             | Some(Awaiting::Unless { .. })
             | Some(Awaiting::PayThen { .. })
             | None => {}
