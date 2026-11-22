@@ -748,6 +748,53 @@ pub enum Effect {
         counter: String,
         n: Amount,
     },
+    /// Look at the top `n` cards of `who`'s library. The controller picks up to `take` cards
+    /// matching `filter` (any number when `take` is None; exactly as many as possible unless
+    /// `optional`), or every matching card when `all`; the picked cards go to `to` and the
+    /// rest to `rest`. Zones: "hand" (owner's), "battlefield" (under the controller),
+    /// "exile", "graveyard", "library:<pos>" (0 = top, -1 = bottom). The picked cards are
+    /// remembered ("previous").
+    DigEx {
+        who: PlayerRef,
+        n: Amount,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        take: Option<Amount>,
+        #[serde(default)]
+        all: bool,
+        #[serde(default)]
+        filter: Selector,
+        #[serde(default)]
+        optional: bool,
+        to: String,
+        #[serde(default)]
+        tapped: bool,
+        rest: String,
+        /// The rest go in a random order (otherwise their order is kept).
+        #[serde(default)]
+        random_order: bool,
+    },
+    /// Search `who`'s library for up to `n` cards matching `filter` (any number when None)
+    /// and put them into `to` (zones as for `DigEx`, plus "library:0" = on top after the
+    /// shuffle); then shuffle. The found cards are remembered.
+    SearchEx {
+        who: PlayerRef,
+        filter: Selector,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<Amount>,
+        to: String,
+        #[serde(default)]
+        tapped: bool,
+    },
+    /// Move objects (permanents, spells, or cards in any zone) to `to`: "hand" (owner's),
+    /// "battlefield" (under their owner), "exile", "graveyard", "library:<pos>" (0 = top,
+    /// -1 = bottom, k = k cards from the top) or "library_shuffle" (then shuffle). The moved
+    /// objects are remembered.
+    MoveTo {
+        what: ObjRef,
+        to: String,
+        #[serde(default)]
+        tapped: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1251,6 +1298,32 @@ pub fn describe(e: &Effect) -> String {
             format!("put {} {counter} counter(s) on {what:?}", amt(n))
         }
         ExileGraveyard { who } => format!("exile the graveyard of {who:?}"),
+        DigEx {
+            who,
+            n,
+            take,
+            all,
+            to,
+            rest,
+            ..
+        } => format!(
+            "look at the top {} of {who:?}'s library; put {} into {to}, the rest into {rest}",
+            amt(n),
+            if *all {
+                "all matching".to_string()
+            } else {
+                take.as_ref()
+                    .map(|t| format!("up to {}", amt(t)))
+                    .unwrap_or_else(|| "any number".into())
+            }
+        ),
+        SearchEx { who, n, to, .. } => format!(
+            "{who:?} searches for {} card(s) to {to}",
+            n.as_ref()
+                .map(amt)
+                .unwrap_or_else(|| "any number of".into())
+        ),
+        MoveTo { what, to, .. } => format!("move {what:?} to {to}"),
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
@@ -1376,7 +1449,10 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | DamagePlayers { who, .. }
             | Sacrifice { who, .. }
             | Mill { who, .. }
+            | DigEx { who, .. }
+            | SearchEx { who, .. }
             | Search { who, .. } => pl(who, k),
+            MoveTo { what, .. } => obj(what, k),
             DamageDivided { first: target, .. }
             | DamageTarget { target, .. }
             | PreventNext { target, .. }

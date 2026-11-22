@@ -1490,6 +1490,111 @@ impl GameState {
     // ---------- resolution ----------
 
     /// Where a spell goes when it leaves the stack: exile if it was cast with flashback.
+    /// Move a card to a zone named as in `Effect::DigEx`: "hand" (its owner's), "battlefield"
+    /// (under `controller`), "exile", "graveyard" (its owner's), "library:<pos>" (0 = top,
+    /// -1 = bottom, k = k cards from the top of its owner's library).
+    pub(crate) fn put_card(
+        &mut self,
+        c: ObjectId,
+        to: &str,
+        controller: PlayerId,
+        tapped: bool,
+    ) -> ObjectId {
+        let owner = self.obj(c).owner;
+        match to {
+            "hand" => self.move_to(c, Zone::Hand(owner), false),
+            "exile" => self.move_to(c, Zone::Exile, false),
+            "graveyard" => self.move_to(c, Zone::Graveyard(owner), false),
+            "battlefield" => {
+                let n = self.move_to(c, Zone::Battlefield, false);
+                self.enter_battlefield(n, controller);
+                if tapped {
+                    self.obj_mut(n).tapped = true;
+                }
+                self.on_enter(n);
+                n
+            }
+            t => {
+                let pos: i64 = t
+                    .strip_prefix("library:")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                if pos < 0 {
+                    return self.move_to(c, Zone::Library(owner), false);
+                }
+                let n = self.move_to(c, Zone::Library(owner), true);
+                if pos > 0 {
+                    let lib = &mut self.zones.library[owner as usize];
+                    if let Some(i) = lib.iter().position(|&x| x == n) {
+                        let x = lib.remove(i);
+                        let at = (pos as usize).min(lib.len());
+                        lib.insert(at, x);
+                    }
+                }
+                n
+            }
+        }
+    }
+
+    /// Finish a dig: `picked` go to `to`, the rest of `cards` (still in a library) to `rest`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dig_finish(
+        &mut self,
+        r: &mut Resolution,
+        cards: Vec<ObjectId>,
+        picked: Vec<ObjectId>,
+        to: &str,
+        tapped: bool,
+        rest: &str,
+        random_order: bool,
+    ) {
+        let me = r.controller;
+        for &c in &cards {
+            if picked.contains(&c) && self.try_obj(c).is_some() {
+                let n = self.put_card(c, to, me, tapped);
+                r.previous.push(n);
+            }
+        }
+        let mut others: Vec<ObjectId> = cards
+            .into_iter()
+            .filter(|c| {
+                !picked.contains(c)
+                    && self
+                        .try_obj(*c)
+                        .map(|o| matches!(o.zone, Zone::Library(_)))
+                        .unwrap_or(false)
+            })
+            .collect();
+        if random_order && others.len() > 1 {
+            self.rng.shuffle("dig/rest", &mut others);
+        }
+        match rest {
+            "library:-1" | "library:0" => {
+                let top = rest == "library:0";
+                // Reorder in place (the cards stay in their library).
+                for &c in others.iter().rev() {
+                    let owner = self.obj(c).owner;
+                    let lib = &mut self.zones.library[owner as usize];
+                    lib.retain(|&x| x != c);
+                    if top {
+                        lib.insert(0, c);
+                    }
+                }
+                if !top {
+                    for &c in &others {
+                        let owner = self.obj(c).owner;
+                        self.zones.library[owner as usize].push(c);
+                    }
+                }
+            }
+            z => {
+                for c in others {
+                    self.put_card(c, z, me, false);
+                }
+            }
+        }
+    }
+
     pub(crate) fn spell_exit_zone(&self, spell: ObjectId) -> Zone {
         let o = self.obj(spell);
         match o.cast_from {
@@ -3149,6 +3254,141 @@ impl GameState {
                     Awaiting::ReturnToHand { player: p },
                 );
             }
+            Effect::DigEx {
+                who,
+                n,
+                take,
+                all,
+                filter,
+                optional,
+                to,
+                tapped,
+                rest,
+                random_order,
+            } => {
+                let n = self.amount(&n, r).max(0) as usize;
+                let me = r.controller;
+                let players = self.players_of(&who, r, bound);
+                r.previous.clear();
+                if all || players.len() != 1 {
+                    for p in players {
+                        let cards: Vec<ObjectId> =
+                            self.library(p).iter().copied().take(n).collect();
+                        let picked: Vec<ObjectId> = cards
+                            .iter()
+                            .copied()
+                            .filter(|&c| all && self.matches(&filter, me, Some(r.source), c))
+                            .collect();
+                        self.dig_finish(r, cards, picked, &to, tapped, &rest, random_order);
+                    }
+                    return;
+                }
+                let p = players[0];
+                let cards: Vec<ObjectId> = self.library(p).iter().copied().take(n).collect();
+                let opts: Vec<ObjectId> = cards
+                    .iter()
+                    .copied()
+                    .filter(|&c| self.matches(&filter, me, Some(r.source), c))
+                    .collect();
+                let max = match &take {
+                    Some(a) => self.amount(a, r).max(0) as u32,
+                    None => opts.len() as u32,
+                };
+                let min = if optional || take.is_none() {
+                    0
+                } else {
+                    max.min(opts.len() as u32)
+                };
+                let purpose = match to.as_str() {
+                    "hand" => "dig: pick cards to put into your hand".to_string(),
+                    "battlefield" => "dig: pick cards to put onto the battlefield".to_string(),
+                    t if t.starts_with("library") && rest == "graveyard" => {
+                        "dig: pick cards to keep in the library".to_string()
+                    }
+                    "library:-1" => "put on the bottom of the library".to_string(),
+                    t => format!("dig: pick cards to move to {t}"),
+                };
+                self.choose(
+                    r,
+                    me,
+                    &purpose,
+                    opts,
+                    min,
+                    max,
+                    Awaiting::DigEx {
+                        cards,
+                        to,
+                        tapped,
+                        rest,
+                        random_order,
+                    },
+                );
+            }
+            Effect::SearchEx {
+                who,
+                filter,
+                n,
+                to,
+                tapped,
+            } => {
+                let Some(&p) = self.players_of(&who, r, bound).first() else {
+                    return;
+                };
+                if self.player(p).kind != PlayerKind::Active {
+                    return;
+                }
+                let opts: Vec<ObjectId> = self
+                    .library(p)
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.matches(&filter, p, Some(r.source), id))
+                    .collect();
+                let max = match &n {
+                    Some(a) => self.amount(a, r).max(0) as u32,
+                    None => opts.len() as u32,
+                };
+                let purpose = if to == "graveyard" || to == "exile" {
+                    format!("search: put cards into {to}")
+                } else {
+                    "search".to_string()
+                };
+                self.choose(
+                    r,
+                    p,
+                    &purpose,
+                    opts,
+                    0,
+                    max,
+                    Awaiting::SearchEx {
+                        player: p,
+                        to,
+                        tapped,
+                    },
+                );
+            }
+            Effect::MoveTo { what, to, tapped } => {
+                let objs = self.objects_of(&what, r);
+                r.previous.clear();
+                let mut shuffle = vec![];
+                for o in objs {
+                    let owner = self.obj(o).owner;
+                    if to == "battlefield" && self.obj(o).zone == Zone::Battlefield {
+                        continue;
+                    }
+                    let n = if to == "library_shuffle" {
+                        if !shuffle.contains(&owner) {
+                            shuffle.push(owner);
+                        }
+                        self.move_to(o, Zone::Library(owner), true)
+                    } else {
+                        self.put_card(o, &to, owner, tapped)
+                    };
+                    r.previous.push(n);
+                }
+                for p in shuffle {
+                    self.shuffle_library(p);
+                }
+            }
             Effect::ExileGraveyard { who } => {
                 for p in self.players_of(&who, r, bound) {
                     for c in self.zones.graveyard[p as usize].clone() {
@@ -3337,6 +3577,33 @@ impl GameState {
                     let owner = self.obj(c).owner;
                     let _ = player;
                     self.move_to(c, Zone::Hand(owner), false);
+                }
+            }
+            Some(Awaiting::DigEx {
+                cards,
+                to,
+                tapped,
+                rest,
+                random_order,
+            }) => {
+                r.previous.clear();
+                self.dig_finish(&mut r, cards, picked, &to, tapped, &rest, random_order);
+            }
+            Some(Awaiting::SearchEx { player, to, tapped }) => {
+                r.previous.clear();
+                if to.starts_with("library") {
+                    // Shuffle, then put the found cards on top (or at the bottom).
+                    self.shuffle_library(player);
+                    for c in picked.into_iter().rev() {
+                        let n = self.put_card(c, &to, player, tapped);
+                        r.previous.insert(0, n);
+                    }
+                } else {
+                    for c in picked {
+                        let n = self.put_card(c, &to, player, tapped);
+                        r.previous.push(n);
+                    }
+                    self.shuffle_library(player);
                 }
             }
             Some(Awaiting::May { .. })

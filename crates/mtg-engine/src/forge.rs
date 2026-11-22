@@ -2854,11 +2854,23 @@ impl<'a> Tx<'a> {
                     "ForceRevealToController",
                     "Reveal",
                     "NoMove",
-                    "Defined"
+                    "Defined",
+                    "LibraryPosition",
+                    "Tapped",
+                    "SkipReorder",
+                    "ChangeValidDesc",
+                    "PrimaryPrompt",
+                    "PromptToSkipOptionalAbility",
+                    "OptionalAbilityPrompt",
+                    "NoLooking",
+                    "ExileFaceDown",
+                    "GainControl"
                 );
                 if p.get("DestinationZone").map(|s| s.as_str()) == Some("Exile")
                     && p.get("ChangeNum").map(|s| s == "All").unwrap_or(false)
                     && !p.contains_key("ChangeValid")
+                    && !p.contains_key("ValidTgts")
+                    && !p.contains_key("ExileFaceDown")
                     && p.get("Defined").map(|s| s == "You").unwrap_or(true)
                 {
                     // Impulse draw: exile the top N; an Effect sub-ability grants "may play".
@@ -2921,62 +2933,94 @@ impl<'a> Tx<'a> {
                     }
                     return Some(out);
                 }
-                let dig_dest = p
-                    .get("DestinationZone")
-                    .map(|s| s.as_str())
-                    .unwrap_or("Hand");
-                if !matches!(dig_dest, "Hand" | "Battlefield") || p.contains_key("NoMove") {
-                    fail(format!("Dig destination {dig_dest}"));
+                if p.contains_key("NoMove") {
+                    fail("Dig destination NoMove");
                     return None;
                 }
-                let rest_gy = match (
-                    p.get("DestinationZone2").map(|s| s.as_str()),
-                    p.get("LibraryPosition2").map(|s| s.as_str()),
-                ) {
-                    (None, _) | (Some("Library"), Some("-1")) | (Some("Library"), None) => false,
-                    (Some("Graveyard"), _) => true,
-                    _ => {
-                        fail("Dig rest destination");
-                        return None;
-                    }
+                let zone =
+                    |z: Option<&String>, pos: Option<&String>, default: &str| -> Option<String> {
+                        Some(match z.map(|s| s.as_str()).unwrap_or(default) {
+                            "Hand" => "hand".into(),
+                            "Battlefield" => "battlefield".into(),
+                            "Exile" => "exile".into(),
+                            "Graveyard" => "graveyard".into(),
+                            "Library" => {
+                                let pos: i32 = pos.map(|s| s.parse().ok()).unwrap_or(Some(-1))?;
+                                if pos != 0 && pos != -1 {
+                                    fail("Dig library position");
+                                    return None;
+                                }
+                                format!("library:{pos}")
+                            }
+                            d => {
+                                fail(format!("Dig destination {d}"));
+                                return None;
+                            }
+                        })
+                    };
+                let to = zone(p.get("DestinationZone"), p.get("LibraryPosition"), "Hand")?;
+                let rest = zone(
+                    p.get("DestinationZone2"),
+                    p.get("LibraryPosition2"),
+                    "Library",
+                )?;
+                tgt = self.add_target(&p)?;
+                let who = self.player(&p, tgt)?;
+                let n = self.amount(p.get("DigNum"), 1)?;
+                let (take, all) = match p.get("ChangeNum").map(|s| s.as_str()) {
+                    None => (Some(Amount::N(1)), false),
+                    Some("All") => (None, true),
+                    Some("Any") => (None, false),
+                    Some(x) => (Some(self.amount(Some(&x.to_string()), 1)?), false),
                 };
-                if p.get("Defined").map(|d| d != "You").unwrap_or(false) {
-                    fail("Dig of another player's library");
+                let several = matches!(who, PlayerRef::EachPlayer | PlayerRef::EachOpponent);
+                if several && !all {
+                    fail("Dig with a choice in several libraries");
                     return None;
                 }
-                let Some(n) = p
-                    .get("DigNum")
-                    .map(|s| s.as_str())
-                    .unwrap_or("1")
-                    .parse::<u32>()
-                    .ok()
-                else {
-                    fail("Dig variable number");
+                if who != PlayerRef::You
+                    && to == "battlefield"
+                    && !p.get("GainControl").map(|s| s == "True").unwrap_or(false)
+                {
+                    fail("Dig onto the battlefield under its owner's control");
                     return None;
-                };
-                let take: u32 = match p.get("ChangeNum").map(|s| s.as_str()) {
-                    None => 1,
-                    Some("All") => n,
-                    Some(x) => match x.parse() {
-                        Ok(k) => k,
-                        Err(_) => {
-                            fail("Dig variable number");
-                            return None;
-                        }
-                    },
-                };
+                }
                 let filter = match p.get("ChangeValid") {
                     Some(v) => valid(v)?,
                     None => Selector::default(),
                 };
-                out.push(Effect::Dig {
+                let random_order = p.contains_key("RestRandomOrder");
+                let fixed_n = match &n {
+                    Amount::N(k) => Some(*k),
+                    _ => None,
+                };
+                let fixed_take = match (&take, all) {
+                    (Some(Amount::N(k)), _) => Some(*k),
+                    _ => None,
+                };
+                let rest_many = match (fixed_n, fixed_take) {
+                    (Some(n), Some(t)) => n - t > 1,
+                    _ => true,
+                };
+                if rest == "library:0" && !random_order && rest_many {
+                    self.notes
+                        .push("the cards put back on top keep their order (not chosen)".into());
+                }
+                if p.contains_key("ExileFaceDown") {
+                    self.notes
+                        .push("cards exiled face down are exiled face up".into());
+                }
+                out.push(Effect::DigEx {
+                    who,
                     n,
                     take,
+                    all,
                     filter,
-                    rest_to_graveyard: rest_gy,
-                    to_battlefield: dig_dest == "Battlefield",
-                    mandatory: !p.contains_key("Optional")
-                        && p.get("ChangeNum").map(|s| s == "All").unwrap_or(false),
+                    optional: p.contains_key("Optional"),
+                    to,
+                    tapped: p.contains_key("Tapped"),
+                    rest,
+                    random_order,
                 });
             }
             "Charm" => {

@@ -1394,7 +1394,7 @@ impl HeuristicPilot {
         let score = |o: &ObjectView| -> i32 {
             let d = &defs[o.def as usize];
             match purpose {
-                "search" => {
+                _ if purpose == "search" || purpose.starts_with("dig: pick cards to put") => {
                     if is_land_def(d) {
                         let need = self.hand_color_needs(view, defs);
                         let have = self.produced_colors(view, defs);

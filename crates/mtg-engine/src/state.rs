@@ -518,6 +518,20 @@ pub enum Awaiting {
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
     },
+    /// `Effect::DigEx`: the picked cards go to `to`, the rest of `cards` to `rest`.
+    DigEx {
+        cards: Vec<ObjectId>,
+        to: String,
+        tapped: bool,
+        rest: String,
+        random_order: bool,
+    },
+    /// `Effect::SearchEx`: the picked cards from `player`'s library go to `to`.
+    SearchEx {
+        player: PlayerId,
+        to: String,
+        tapped: bool,
+    },
 }
 
 /// An ability or spell in the middle of resolving (resumable across decisions).
