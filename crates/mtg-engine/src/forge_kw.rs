@@ -249,3 +249,18 @@ pub(super) fn turned_face_up(vc: &str) -> Option<TriggerEvent> {
     };
     Some(TriggerEvent::Kw(crate::kwext::KwTrigger::TurnedFaceUp(sel)))
 }
+
+/// "Transformed$ True" on a ChangeZone to the battlefield: the card enters transformed.
+pub(super) fn enter_transformed(t: &str, out: &mut Vec<Effect>) -> Option<()> {
+    match (t, out.as_slice()) {
+        ("True", [Effect::ReturnToBattlefield { what, .. }]) => {
+            let what = what.clone();
+            out.insert(0, Effect::Kw(KwEffect::EnterTransformed { what }));
+            Some(())
+        }
+        _ => {
+            fail("param Transformed");
+            None
+        }
+    }
+}

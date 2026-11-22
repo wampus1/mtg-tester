@@ -57,6 +57,17 @@ pub static FACE_DOWN: once_cell::sync::Lazy<crate::behavior::FaceDef> =
 pub enum KwTrigger {
     /// A permanent matching the selector is turned face up (`self_only`: this one).
     TurnedFaceUp(Selector),
+    /// A permanent matching the selector transforms (`self_only`: this one).
+    Transformed(Selector),
+}
+
+/// Does any face of the card transform or flip itself (so the layout is represented)?
+pub fn faces_change_state(faces: &[crate::behavior::FaceDef]) -> bool {
+    faces.iter().any(|f| {
+        serde_json::to_string(f)
+            .map(|s| s.contains("\"SetState\"") || s.contains("\"EnterTransformed\""))
+            .unwrap_or(false)
+    })
 }
 
 /// Static abilities of this module.
@@ -89,6 +100,10 @@ pub enum KwEffect {
     },
     /// Turn this face-down permanent face up (a special action: it doesn't use the stack).
     TurnFaceUp,
+    /// This permanent transforms (double-faced) or flips (`flip`: flip cards, one way only).
+    SetState { flip: bool },
+    /// The objects, put onto the battlefield by the next effect, enter transformed.
+    EnterTransformed { what: ObjRef },
 }
 
 impl KwEffect {
@@ -98,6 +113,9 @@ impl KwEffect {
                 format!("if {what:?} would die this turn, exile it instead")
             }
             KwEffect::TurnFaceUp => "turn this face up".into(),
+            KwEffect::SetState { flip: true } => "flip this".into(),
+            KwEffect::SetState { flip: false } => "transform this".into(),
+            KwEffect::EnterTransformed { what } => format!("{what:?} enters transformed"),
         }
     }
     /// Shift target indices by `k` (multi-target expansion).
@@ -108,7 +126,12 @@ impl KwEffect {
                     *i += k;
                 }
             }
-            KwEffect::TurnFaceUp => {}
+            KwEffect::EnterTransformed { what } => {
+                if let ObjRef::Target(i) = what {
+                    *i += k;
+                }
+            }
+            KwEffect::TurnFaceUp | KwEffect::SetState { .. } => {}
         }
     }
 }
@@ -126,6 +149,9 @@ pub struct GameExt {
     /// Face-down spells and permanents.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub face_down: Vec<ObjectId>,
+    /// Cards that enter the battlefield transformed when they next move there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enter_transformed: Vec<ObjectId>,
 }
 
 impl GameState {
@@ -137,6 +163,16 @@ impl GameState {
     /// After `move_to` moved `old` (in zone `from`) to `new` in zone `to`: a face-down spell
     /// that resolves stays face down; anything else that changes zones is turned face up.
     pub(crate) fn kx_moved(&mut self, old: ObjectId, new: ObjectId, from: Zone, to: Zone) {
+        if let Some(i) = self.kx.enter_transformed.iter().position(|&x| x == old) {
+            self.kx.enter_transformed.remove(i);
+            let d = &self.defs[self.obj(new).def as usize];
+            if to == Zone::Battlefield
+                && d.layout == mtg_cards::Layout::Transform
+                && d.faces.len() >= 2
+            {
+                self.obj_mut(new).face = 1;
+            }
+        }
         if let Some(i) = self.kx.face_down.iter().position(|&x| x == old) {
             self.kx.face_down.remove(i);
             if from == Zone::Stack && to == Zone::Battlefield {
@@ -230,6 +266,38 @@ impl GameState {
             _ => false,
         });
         self.event_object_ctx = prev;
+    }
+
+    /// Transform (or flip) a permanent: the same object with its other face up (rule 712.18).
+    pub fn kx_set_state(&mut self, id: ObjectId, flip: bool) {
+        let Some(o) = self.try_obj(id) else {
+            return;
+        };
+        if o.zone != Zone::Battlefield || self.is_face_down(id) {
+            return;
+        }
+        let d = &self.defs[o.def as usize];
+        let ok = match d.layout {
+            mtg_cards::Layout::Transform => !flip,
+            mtg_cards::Layout::Flip => flip && o.face == 0,
+            _ => false,
+        };
+        if !ok || d.faces.len() < 2 {
+            return;
+        }
+        let nf = if o.face == 0 { 1 } else { 0 };
+        self.obj_mut(id).face = nf;
+        self.bf_version += 1;
+        if !flip {
+            let prev = self.event_object_ctx.replace(id);
+            self.scan_triggers_pub(|st, src, ev| match ev {
+                crate::script::TriggerEvent::Kw(KwTrigger::Transformed(sel)) => {
+                    st.matches(sel, st.obj(src).controller, Some(src), id)
+                }
+                _ => false,
+            });
+            self.event_object_ctx = prev;
+        }
     }
 
     /// A source dealt damage to an object (for "a creature dealt damage this way").
@@ -346,6 +414,14 @@ impl GameState {
             KwEffect::TurnFaceUp => {
                 if self.try_obj(r.source).is_some() {
                     self.kx_turn_face_up(r.source);
+                }
+            }
+            KwEffect::SetState { flip } => self.kx_set_state(r.source, flip),
+            KwEffect::EnterTransformed { what } => {
+                for o in self.objects_of(&what, r) {
+                    if self.try_obj(o).is_some() && !self.kx.enter_transformed.contains(&o) {
+                        self.kx.enter_transformed.push(o);
+                    }
                 }
             }
         }

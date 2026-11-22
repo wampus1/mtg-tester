@@ -1145,8 +1145,12 @@ pub(crate) fn tier_of(faces: &[FaceDef], notes: &mut Vec<String>, card: &Card, d
     let layout_note = match &card.layout {
         Layout::Split => Some("split card: only the left half can be cast"),
         Layout::Adventure => Some("adventure: only the main card can be cast"),
-        Layout::Flip => Some("flip card: does not flip"),
-        Layout::Transform => Some("transforming card: does not transform"),
+        Layout::Flip if !crate::kwext::faces_change_state(faces) => {
+            Some("flip card: does not flip")
+        }
+        Layout::Transform if !crate::kwext::faces_change_state(faces) => {
+            Some("transforming card: does not transform")
+        }
         Layout::Meld => Some("meld card: does not meld"),
         Layout::Prototype => Some("prototype: only the full version can be cast"),
         Layout::Mutate => Some("mutate: cast only as a normal creature"),

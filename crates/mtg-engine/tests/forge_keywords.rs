@@ -33,6 +33,30 @@ fn fdef(
     mtg_engine::forge::translate(&c, &text).unwrap_or_else(|| panic!("no translation for {name}"))
 }
 
+/// A transforming double-faced card: front `name` (cost, types, P/T), back `back` (types, P/T).
+fn dfc(
+    name: &str,
+    cost: &str,
+    types: &str,
+    pt: (&str, &str),
+    back: &str,
+    back_types: &str,
+    back_pt: (&str, &str),
+    script: &str,
+    back_script: &str,
+) -> CardDef {
+    install_subtypes();
+    let mut c = card(name, cost, types, "(see script)", Some(pt));
+    let b = card(back, "", back_types, "(see script)", Some(back_pt));
+    let mut bf = b.faces[0].clone();
+    bf.mana_cost = mtg_cards::ManaCost::none();
+    c.faces.push(bf);
+    c.layout = mtg_cards::Layout::Transform;
+    c.name = format!("{name} // {back}");
+    let text = format!("Name:{name}\n{script}\nALTERNATE\nName:{back}\n{back_script}");
+    mtg_engine::forge::translate(&c, &text).unwrap_or_else(|| panic!("no translation for {name}"))
+}
+
 struct World {
     st: GameState,
     defs: Arc<Vec<CardDef>>,
@@ -331,6 +355,45 @@ fn morph_face_down_and_turn_face_up() {
     assert_eq!((c.power, c.toughness), (6, 6), "megamorph counter");
     assert!(c.keywords.has(mtg_engine::behavior::Keyword::Trample));
     assert_eq!(st.hand(0).len(), h + 1, "turned-face-up trigger");
+    assert!(
+        st.check_invariants().is_empty(),
+        "{:?}",
+        st.check_invariants()
+    );
+}
+
+#[test]
+fn transform_keeps_the_object_and_flips_characteristics() {
+    let d = dfc(
+        "Test Pup",
+        "{1}{G}",
+        "Creature — Human",
+        ("1", "1"),
+        "Test Wolf",
+        "Creature — Bear",
+        ("3", "3"),
+        "A:AB$ SetState | Cost$ 1 | Defined$ Self | Mode$ Transform | SpellDescription$ Transform CARDNAME.",
+        "K:Flying\nT:Mode$ Transformed | ValidCard$ Card.Self | Execute$ TrigDraw | TriggerDescription$ When this transforms into CARDNAME, draw a card.\nSVar:TrigDraw:DB$ Draw | NumCards$ 1\nA:AB$ SetState | Cost$ 2 | Defined$ Self | Mode$ Transform | SpellDescription$ Transform CARDNAME.",
+    );
+    assert_eq!(d.tier, Tier::A, "{:?} {:?}", d.faces[1].lines, d.notes);
+    let mut w = world(
+        vec![d],
+        &["Test Pup // Test Wolf", "Forest", "Forest", "Forest"],
+        &[],
+        &[],
+    );
+    let st = &mut w.st;
+    let id = on_battlefield(st, "Test Pup // Test Wolf")[0];
+    st.obj_mut(id).counters.insert(CounterKind::PlusOne, 1);
+    let h = st.hand(0).len();
+    assert!(activate(st, "Test Pup // Test Wolf", 0, |_| true));
+    assert!(st.try_obj(id).is_some(), "same object");
+    let c = st.chars(id);
+    assert_eq!((c.power, c.toughness), (4, 4), "back face plus its counter");
+    assert!(c.keywords.has(mtg_engine::behavior::Keyword::Flying));
+    assert_eq!(st.hand(0).len(), h + 1, "transformed trigger");
+    assert!(activate(st, "Test Pup // Test Wolf", 0, |_| true));
+    assert_eq!(st.chars(id).power, 2, "transformed back");
     assert!(
         st.check_invariants().is_empty(),
         "{:?}",

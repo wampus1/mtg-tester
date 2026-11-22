@@ -830,6 +830,7 @@ impl<'a> Tx<'a> {
         }
         let mut p = params(body);
         let replace_dying = p.remove("ReplaceDyingDefined");
+        let enter_transformed = p.remove("Transformed");
         let api = p.get("AB").or(p.get("SP")).or(p.get("DB"))?.clone();
         if !p.contains_key("AB")
             && ["IsPresent", "PlayerTurn", "CheckSVar"]
@@ -2988,10 +2989,31 @@ impl<'a> Tx<'a> {
                 return None;
             }
             "Cleanup" => {}
+            "SetState" => {
+                allow!("Mode");
+                let flip = match p.get("Mode").map(|s| s.as_str()) {
+                    Some("Transform") => false,
+                    Some("Flip") => true,
+                    m => {
+                        fail(format!("SetState mode {}", m.unwrap_or("none")));
+                        return None;
+                    }
+                };
+                if p.contains_key("ValidTgts")
+                    || p.get("Defined").map(|d| d != "Self").unwrap_or(false)
+                {
+                    fail("SetState of another object");
+                    return None;
+                }
+                out.push(Effect::Kw(crate::kwext::KwEffect::SetState { flip }));
+            }
             other => {
                 fail(format!("api {other}"));
                 return None;
             }
+        }
+        if let Some(t) = &enter_transformed {
+            kw::enter_transformed(t, &mut out)?;
         }
         if let Some(d) = &replace_dying {
             self.kw_replace_dying(d, &api, &p, n_targets_before, &mut out)?;
@@ -4267,6 +4289,12 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
         }
         "Cycled" if vc == Some("Card.Self") => TriggerEvent::CycledSelf,
         "TurnFaceUp" => kw::turned_face_up(vc?)?,
+        "Transformed" => match kw::turned_face_up(vc?)? {
+            TriggerEvent::Kw(crate::kwext::KwTrigger::TurnedFaceUp(s)) => {
+                TriggerEvent::Kw(crate::kwext::KwTrigger::Transformed(s))
+            }
+            e => e,
+        },
         "Taps" if vc == Some("Card.Self") => TriggerEvent::BecomesTappedSelf,
         "BecomesTarget"
             if p.get("ValidTarget")
