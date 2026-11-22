@@ -291,6 +291,29 @@ pub enum Amount {
         yes: i32,
         no: i32,
     },
+    /// Basic land types among lands the controller controls.
+    Domain,
+    /// Card types among cards in the controller's graveyard (delirium).
+    GraveyardCardTypes,
+    /// Cards the controller drew this turn.
+    DrawnThisTurn,
+    /// Life the controller's opponents lost this turn, in total.
+    OpponentsLifeLostThisTurn,
+    /// Party size of the controller (Cleric, Rogue, Warrior, Wizard; up to one each).
+    Party,
+    /// Objects that moved to zone `to` ("battlefield", "graveyard", "exile", "hand",
+    /// "stack" = cast) this turn, from `from` if given, matching the selector as they last
+    /// existed (types, controller, token only).
+    EnteredThisTurn {
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        filter: Selector,
+    },
+    /// Sum of two amounts.
+    Sum(Box<Amount>, Box<Amount>),
+    /// Product of two amounts.
+    Product(Box<Amount>, Box<Amount>),
     /// Forge arithmetic on an amount: plus, minus, nminus (n - amount), times, halfup,
     /// halfdown, negative, limitmax, limitmin.
     Math {
@@ -1405,6 +1428,13 @@ pub fn describe(e: &Effect) -> String {
         Amount::EventAmount => "that much".into(),
         Amount::Compare { yes, no, .. } => format!("{yes} or {no}"),
         Amount::Math { op, n, .. } => format!("an amount ({op} {n})"),
+        Amount::Domain => "the number of basic land types among your lands".into(),
+        Amount::GraveyardCardTypes => "the card types in your graveyard".into(),
+        Amount::DrawnThisTurn => "the cards you drew this turn".into(),
+        Amount::OpponentsLifeLostThisTurn => "the life your opponents lost this turn".into(),
+        Amount::Party => "your party size".into(),
+        Amount::EnteredThisTurn { to, .. } => format!("the matching cards put into {to} this turn"),
+        Amount::Sum(..) | Amount::Product(..) => "a computed amount".into(),
     };
     match e {
         Draw { who, n } => format!("{who:?} draws {}", amt(n)),

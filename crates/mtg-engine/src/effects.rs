@@ -1873,6 +1873,8 @@ impl GameState {
                 .map(|&o| self.chars(o).power.max(0))
                 .sum(),
             Amount::Math { amount, op, n } => Amount::apply_op(op, self.amount(amount, r), *n),
+            Amount::Sum(a, b) => self.amount(a, r) + self.amount(b, r),
+            Amount::Product(a, b) => self.amount(a, r) * self.amount(b, r),
             other => self.eval_amount(other, r.controller, Some(r.source)),
         }
     }
@@ -1937,6 +1939,114 @@ impl GameState {
             }
             Amount::Math { amount, op, n } => {
                 Amount::apply_op(op, self.eval_amount(amount, me, src), *n)
+            }
+            Amount::Sum(a, b) => self.eval_amount(a, me, src) + self.eval_amount(b, me, src),
+            Amount::Product(a, b) => self.eval_amount(a, me, src) * self.eval_amount(b, me, src),
+            Amount::Domain => {
+                let mut n = 0;
+                for t in ["Plains", "Island", "Swamp", "Mountain", "Forest"] {
+                    if self.battlefield_of(me).any(|l| {
+                        let tl = self.types_of(l);
+                        tl.has(CardType::Land) && tl.has_sub(t)
+                    }) {
+                        n += 1;
+                    }
+                }
+                n
+            }
+            Amount::GraveyardCardTypes => {
+                let mut seen: Vec<CardType> = vec![];
+                for &c in &self.zones.graveyard[me as usize] {
+                    for t in &self.face_of(c).type_line.types {
+                        if !seen.contains(t) {
+                            seen.push(*t);
+                        }
+                    }
+                }
+                seen.len() as i32
+            }
+            Amount::DrawnThisTurn => self.player(me).cards_drawn_this_turn as i32,
+            Amount::OpponentsLifeLostThisTurn => self
+                .seats
+                .iter()
+                .filter(|&&q| q != me)
+                .map(|&q| self.player(q).life_lost_this_turn as i32)
+                .sum(),
+            Amount::Party => {
+                // Largest set of distinct party roles filled by distinct creatures.
+                let roles = ["Cleric", "Rogue", "Warrior", "Wizard"];
+                let masks: Vec<u8> = self
+                    .battlefield_of(me)
+                    .filter(|&c| self.is_creature(c))
+                    .map(|c| {
+                        let tl = self.types_of(c);
+                        let all = self.face_of(c).keywords.has(Keyword::Changeling);
+                        roles
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, r)| all || tl.has_sub(r))
+                            .fold(0u8, |m, (i, _)| m | (1 << i))
+                    })
+                    .filter(|&m| m != 0)
+                    .collect();
+                fn best(masks: &[u8], used: u8) -> i32 {
+                    match masks.split_first() {
+                        None => 0,
+                        Some((&m, rest)) => {
+                            let mut b = best(rest, used);
+                            for i in 0..4 {
+                                if m & (1 << i) != 0 && used & (1 << i) == 0 {
+                                    b = b.max(1 + best(rest, used | (1 << i)));
+                                }
+                            }
+                            b
+                        }
+                    }
+                }
+                best(&masks, 0)
+            }
+            Amount::EnteredThisTurn { to, from, filter } => {
+                let zk = |z: &Zone| -> &'static str {
+                    match z {
+                        Zone::Battlefield => "battlefield",
+                        Zone::Graveyard(_) => "graveyard",
+                        Zone::Exile => "exile",
+                        Zone::Hand(_) => "hand",
+                        Zone::Stack => "stack",
+                        Zone::Library(_) => "library",
+                        _ => "other",
+                    }
+                };
+                self.zone_log
+                    .iter()
+                    .filter(|e| {
+                        zk(&e.to) == to
+                            && from.as_deref().map(|f| zk(&e.from) == f).unwrap_or(true)
+                            && e.from != e.to
+                    })
+                    .filter(|e| {
+                        let d = &self.defs[e.def as usize];
+                        let f = &d.faces[(e.face as usize).min(d.faces.len() - 1)];
+                        let tl = &f.type_line;
+                        let ctrl = if to == "stack" || zk(&e.from) == "battlefield" {
+                            e.controller
+                        } else {
+                            e.owner
+                        };
+                        (filter.any_type.is_empty() || filter.any_type.iter().any(|t| tl.has(*t)))
+                            && filter.all_types.iter().all(|t| tl.has(*t))
+                            && !filter.not_types.iter().any(|t| tl.has(*t))
+                            && (filter.subtypes.is_empty()
+                                || filter.subtypes.iter().any(|s| tl.has_sub(s)))
+                            && !filter.not_subtypes.iter().any(|s| tl.has_sub(s))
+                            && filter.token.map(|t| t == e.is_token).unwrap_or(true)
+                            && match filter.controller {
+                                Some(Who::You) => ctrl == me,
+                                Some(Who::Opponents) => ctrl != me,
+                                _ => true,
+                            }
+                    })
+                    .count() as i32
             }
             Amount::IfKicked(a, b) => {
                 if src_obj.map(|o| o.kicked).unwrap_or(false) {
@@ -2161,6 +2271,7 @@ impl GameState {
                 return;
             }
             Effect::ChooseOne { who, .. } if bound.is_none() && multi(who) => {
+                r.previous_accum = false;
                 let ps = self.players_of(who, r, None);
                 for p in ps.into_iter().rev() {
                     r.queue.push((e.clone(), Some(p)));
@@ -2172,6 +2283,7 @@ impl GameState {
             {
                 // A new choice replaces the source's chosen cards; then each chooser (APNAP)
                 // makes one choice per listed card type.
+                r.previous_accum = false;
                 let fresh = !(bound.is_some() && multi(who));
                 if fresh {
                     self.chosen_cards.insert(r.source, vec![]);
