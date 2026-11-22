@@ -264,3 +264,22 @@ pub(super) fn enter_transformed(t: &str, out: &mut Vec<Effect>) -> Option<()> {
         }
     }
 }
+
+/// "K:Protection:<Valid>:<desc>", "Protection from each color", "Protection from everything".
+/// Protection stops damage, blocking, targeting and Auras/Equipment attaching by targeting.
+pub(super) fn protection(head: &str, arg: &str, fd: &mut FaceDef) -> Option<LineStatus> {
+    match head {
+        "Protection from each color" => {
+            for c in mtg_cards::Color::ALL {
+                fd.keywords.insert(Keyword::protection_from(c));
+            }
+        }
+        "Protection from everything" => fd.kx.protections.push(Selector::default()),
+        _ => {
+            let v = arg.split(':').next().unwrap_or("");
+            let sel = valid(v)?;
+            fd.kx.protections.push(sel);
+        }
+    }
+    Some(LineStatus::Implemented)
+}

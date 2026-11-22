@@ -4067,6 +4067,9 @@ fn keyword_line(
             fd.enters_tapped = true
         }
         "Morph" | "Megamorph" | "Disguise" => return kw::morph(head, arg, fd),
+        "Protection" | "Protection from each color" | "Protection from everything" => {
+            return kw::protection(head, arg, fd)
+        }
         _ => {
             fail(format!("keyword {head}"));
             return None;

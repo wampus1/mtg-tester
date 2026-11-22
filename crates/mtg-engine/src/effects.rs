@@ -317,6 +317,7 @@ impl GameState {
                         || tl.has(CardType::Battle))
                         && self.matches(&spec.filter, me, src, id)
                         && self.can_target(me, id)
+                        && !self.kx_protected(id, src)
                     {
                         out.push(Target::Object(id));
                     }
@@ -325,7 +326,10 @@ impl GameState {
             }
             TargetKind::Permanent => {
                 for &id in &self.zones.battlefield {
-                    if self.matches(&spec.filter, me, src, id) && self.can_target(me, id) {
+                    if self.matches(&spec.filter, me, src, id)
+                        && self.can_target(me, id)
+                        && !self.kx_protected(id, src)
+                    {
                         out.push(Target::Object(id));
                     }
                 }

@@ -26,6 +26,10 @@ pub struct FaceExt {
     /// face up for this cost.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub morph: Option<Morph>,
+    /// Protection from sources matching these selectors (artifacts, multicolored, a subtype,
+    /// everything); colors use the protection keywords.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub protections: Vec<Selector>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,6 +302,30 @@ impl GameState {
             });
             self.event_object_ctx = prev;
         }
+    }
+
+    /// Is permanent `id` protected from source `src` (protection keywords for colors, and the
+    /// selector protections of this module)?
+    pub fn kx_protected(&self, id: ObjectId, src: Option<ObjectId>) -> bool {
+        let Some(s) = src.filter(|&s| s != id && self.try_obj(s).is_some()) else {
+            return false;
+        };
+        if self
+            .try_obj(id)
+            .map(|o| o.zone != Zone::Battlefield)
+            .unwrap_or(true)
+        {
+            return false;
+        }
+        let f = self.face_of(id);
+        let kw = self.chars(id).keywords;
+        if crate::behavior::Keyword::protected_from(kw, self.chars(s).colors) {
+            return true;
+        }
+        let ctrl = self.obj(id).controller;
+        f.kx.protections
+            .iter()
+            .any(|sel| self.matches(sel, ctrl, Some(id), s))
     }
 
     /// A source dealt damage to an object (for "a creature dealt damage this way").

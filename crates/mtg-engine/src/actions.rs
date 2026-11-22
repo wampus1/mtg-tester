@@ -866,7 +866,11 @@ impl GameState {
                     .as_ref()
                     .map(|s| self.matches(s, p, Some(card), t))
                     .unwrap_or(true);
-                types_ok && ctrl_ok && sel_ok && self.can_target(p, t)
+                types_ok
+                    && ctrl_ok
+                    && sel_ok
+                    && self.can_target(p, t)
+                    && !self.kx_protected(t, Some(card))
             })
             .map(Target::Object)
             .collect()
@@ -1434,6 +1438,7 @@ impl GameState {
                                 && self.is_creature(t)
                                 && self.obj(src).attached_to != Some(t)
                                 && self.can_target(p, t)
+                                && !self.kx_protected(t, Some(src))
                             {
                                 out.push(Action::Activate {
                                     source: src,

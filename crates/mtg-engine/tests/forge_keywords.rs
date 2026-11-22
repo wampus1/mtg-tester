@@ -400,3 +400,42 @@ fn transform_keeps_the_object_and_flips_characteristics() {
         st.check_invariants()
     );
 }
+
+#[test]
+fn protection_from_a_card_type() {
+    let ward = fdef(
+        "Test Warden",
+        "{1}{W}",
+        "Creature — Human",
+        Some(("2", "2")),
+        None,
+        "K:Protection:Artifact:artifacts",
+    );
+    let zap = fdef("Test Zap", "{1}", "Artifact", None, None, "A:AB$ DealDamage | Cost$ T | ValidTgts$ Creature | NumDmg$ 1 | SpellDescription$ 1 damage.");
+    assert_eq!(ward.tier, Tier::A, "{:?}", ward.front().lines);
+    let mut w = world(
+        vec![ward, zap],
+        &["Test Zap", "Bear"],
+        &["Test Warden"],
+        &[],
+    );
+    let st = &mut w.st;
+    let warden = on_battlefield(st, "Test Warden")[0];
+    let bear = on_battlefield(st, "Bear")[0];
+    assert!(
+        !activate(st, "Test Zap", 0, |t| t == [Target::Object(warden)]),
+        "can't be targeted by an artifact's ability"
+    );
+    st.deal_damage(
+        on_battlefield(st, "Test Zap")[0],
+        DamageTarget::Object(warden),
+        3,
+        false,
+    );
+    assert_eq!(
+        st.obj(warden).damage,
+        0,
+        "damage from artifacts is prevented"
+    );
+    assert!(activate(st, "Test Zap", 0, |t| t == [Target::Object(bear)]));
+}

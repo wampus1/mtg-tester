@@ -70,7 +70,9 @@ impl GameState {
         if a.keywords.has(Keyword::Skulk) && b.power > a.power {
             return false;
         }
-        if Keyword::protected_from(a.keywords, b.colors) {
+        if Keyword::protected_from(a.keywords, b.colors)
+            || self.kx_protected(attacker, Some(blocker))
+        {
             return false;
         }
         // Landwalk: unblockable while the defending player controls a land of that type.
@@ -366,7 +368,8 @@ impl GameState {
                 .try_obj(o)
                 .map(|x| x.zone == Zone::Battlefield)
                 .unwrap_or(false)
-                && Keyword::protected_from(self.chars(o).keywords, ch.colors)
+                && (Keyword::protected_from(self.chars(o).keywords, ch.colors)
+                    || self.kx_protected(o, Some(src)))
             {
                 return; // protection: damage from sources of that color is prevented
             }
