@@ -1030,6 +1030,100 @@ impl<'a> Tx<'a> {
         r
     }
 
+    /// "Put a +1/+1 counter on a creature you control" (`Choices$` on PutCounter/GainControl):
+    /// the activator (or `Chooser`) chooses the card(s) on resolution, then the effect applies to
+    /// the chosen cards.
+    fn inline_choice(
+        &mut self,
+        body: &str,
+        p: &BTreeMap<String, String>,
+        depth: u32,
+    ) -> Option<Vec<Effect>> {
+        if p.contains_key("Defined") {
+            fail("inline choice with Defined");
+            return None;
+        }
+        if self
+            .face
+            .svars
+            .values()
+            .chain(self.face.lines.iter().map(|l| &l.1))
+            .any(|v| v.contains("ChosenCard"))
+        {
+            fail("inline choice on a card that also uses chosen cards");
+            return None;
+        }
+        let who = match p.get("Chooser").map(|s| s.as_str()) {
+            None | Some("You") => PlayerRef::You,
+            Some(c) => {
+                fail(format!("inline choice chooser {c}"));
+                return None;
+            }
+        };
+        if p.get("ChoiceZone")
+            .map(|z| z != "Battlefield")
+            .unwrap_or(false)
+        {
+            fail("inline choice zone");
+            return None;
+        }
+        let filter = valid(p.get("Choices")?)?;
+        let n = self.amount(p.get("ChoiceAmount"), 1)?;
+        let min = match p.get("MinChoiceAmount") {
+            Some(m) => self.amount(Some(m), 0)?,
+            None => n.clone(),
+        };
+        // The same line, acting on the chosen cards.
+        let rest: Vec<&str> = body
+            .split(" | ")
+            .filter(|part| {
+                let k = part.split('$').next().unwrap_or("").trim();
+                !matches!(
+                    k,
+                    "Choices"
+                        | "ChoiceZone"
+                        | "ChoiceAmount"
+                        | "MinChoiceAmount"
+                        | "Chooser"
+                        | "ChoiceTitle"
+                        | "ChoicesDesc"
+                )
+            })
+            .collect();
+        let body2 = format!("{} | Defined$ ChosenCard", rest.join(" | "));
+        let choose = Effect::ChooseCards {
+            who,
+            zone: "battlefield".into(),
+            filter,
+            n,
+            min,
+            own: false,
+            of: None,
+            each_type: vec![],
+            random: false,
+            harmful: false,
+            remember: false,
+        };
+        let mut out = self.effects_inner(&body2, depth + 1)?;
+        // The choice belongs to the line itself: inside its condition / "you may" wrapper.
+        fn insert(effs: &mut Vec<Effect>, c: Effect) {
+            match effs.first_mut() {
+                Some(Effect::If {
+                    effects, otherwise, ..
+                }) if otherwise.is_empty() => insert(effects, c),
+                Some(Effect::May { effects })
+                | Some(Effect::PayThen { effects, .. })
+                | Some(Effect::Unless { effects, .. }) => insert(effects, c),
+                _ => {
+                    effs.insert(0, c);
+                    mark_choice_harm(effs);
+                }
+            }
+        }
+        insert(&mut out, choose);
+        Some(out)
+    }
+
     fn effects_inner(&mut self, body: &str, depth: u32) -> Option<Vec<Effect>> {
         if depth > 8 {
             return None;
@@ -1046,6 +1140,12 @@ impl<'a> Tx<'a> {
             // Activation restrictions are only translated for activated abilities.
             fail("restriction on a spell or sub-ability");
             return None;
+        }
+        if matches!(api.as_str(), "PutCounter" | "GainControl")
+            && p.contains_key("Choices")
+            && !p.contains_key("ValidTgts")
+        {
+            return self.inline_choice(body, &p, depth);
         }
         let mut out = vec![];
         let tgt;

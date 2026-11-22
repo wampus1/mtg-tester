@@ -438,6 +438,40 @@ fn generic_choice_each_player_with_temp_remember() {
 }
 
 #[test]
+fn put_counter_on_a_chosen_creature() {
+    // "Put a +1/+1 counter on a creature you control" (not targeted), only if kicked... here: always.
+    let sp = fdef(
+        "Counter Test",
+        "{G}",
+        "Sorcery",
+        None,
+        "A:SP$ PutCounter | Choices$ Creature.YouCtrl | CounterType$ P1P1 | CounterNum$ 2 | SpellDescription$ Put two +1/+1 counters on a creature you control.",
+    );
+    assert_eq!(sp.tier, Tier::A, "{:?}", sp.front().lines);
+    let mut w = world(
+        vec![sp],
+        &["Forest", "Bear", "Big Bear"],
+        &["Bear"],
+        &["Counter Test"],
+    );
+    let st = &mut w.st;
+    let pick = |st: &GameState, p: u8, purpose: &str, o: &[ObjectId]| {
+        assert_eq!(p, 0);
+        assert_eq!(purpose, "choose (helpful)");
+        assert!(o.iter().all(|&x| st.obj(x).controller == 0));
+        o.iter().copied().find(|&x| st.name(x) == "Bear")
+    };
+    cast(st, "Counter Test", &pick);
+    let pw: Vec<(String, i32)> = st
+        .battlefield_of(0)
+        .filter(|&o| st.name(o).contains("Bear"))
+        .map(|o| (st.name(o), st.chars(o).power))
+        .collect();
+    assert!(pw.contains(&("Bear".into(), 4)), "{pw:?}");
+    assert!(pw.contains(&("Big Bear".into(), 5)), "{pw:?}");
+}
+
+#[test]
 fn two_piles_fact_or_fiction() {
     let sp = fdef(
         "Piles Test",
