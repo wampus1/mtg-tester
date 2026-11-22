@@ -20,6 +20,7 @@ impl GameState {
             objects: BTreeMap::new(),
             next_id: 1,
             next_timestamp: 1,
+            zone_log: vec![],
             zones: Zones {
                 library: vec![vec![]; n],
                 hand: vec![vec![]; n],
@@ -109,6 +110,7 @@ impl GameState {
                 life_gained_this_turn: 0,
                 spells_cast_this_turn: 0,
                 attackers_this_turn: 0,
+                life_lost_this_turn: 0,
                 starting_cards: (s.commanders.len() + s.library.len()) as u32,
                 life_ledger: 0,
             });
@@ -457,6 +459,15 @@ impl GameState {
                 c.blocks.remove(&id);
             }
         }
+        self.zone_log.push(crate::state::ZoneLogEntry {
+            def: old.def,
+            face: old.face,
+            from,
+            to,
+            controller: old.controller,
+            owner: old.owner,
+            is_token: old.is_token,
+        });
         self.objects.remove(&id);
         self.declined_commander_moves.retain(|&x| x != id);
         self.eot_pumps.retain(|e| e.object != id);
@@ -533,6 +544,9 @@ impl GameState {
         }
         let pl = self.player_mut(p);
         pl.life += delta;
+        if delta < 0 {
+            pl.life_lost_this_turn += (-delta) as u32;
+        }
         pl.life_ledger += delta;
         let life = pl.life;
         if delta > 0 && self.turn.number > 0 {
@@ -754,7 +768,9 @@ impl GameState {
             pl.life_gained_this_turn = 0;
             pl.spells_cast_this_turn = 0;
             pl.attackers_this_turn = 0;
+            pl.life_lost_this_turn = 0;
         }
+        self.zone_log.clear();
         self.player_mut(p).turns_taken += 1;
         let pt = self.player(p).turns_taken;
         self.emit(EventKind::TurnStart {

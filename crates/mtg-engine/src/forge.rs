@@ -613,6 +613,150 @@ fn split_math(sv: &str) -> Result<(&str, Option<(&'static str, i32)>), String> {
     }
 }
 
+/// Arithmetic by another SVar ("Count$Valid Creature/Plus.Y"): `None` if the operand is a
+/// number (plain `split_math`), else the combined amount (or a failure).
+fn var_math(sv: &str, resolve: &dyn Fn(&str) -> Option<Amount>) -> Option<Option<Amount>> {
+    let (base, ops) = sv.split_once('/')?;
+    let ops = ops.split('/').next().unwrap_or("");
+    let (name, var) = ops.split_once('.')?;
+    if var.parse::<i32>().is_ok() {
+        return None;
+    }
+    let Some(body) = SVAR_CTX.with(|c| c.borrow().get(var).cloned()) else {
+        fail(format!("amount math {name} by a variable"));
+        return Some(None);
+    };
+    let (Some(a), Some(b)) = (resolve(base), resolve(&body)) else {
+        return Some(None);
+    };
+    let neg = |x: Amount| Amount::Math {
+        amount: Box::new(x),
+        op: "negative".into(),
+        n: 0,
+    };
+    Some(Some(match name {
+        "Plus" => Amount::Sum(Box::new(a), Box::new(b)),
+        "NMinus" => Amount::Sum(Box::new(b), Box::new(neg(a))),
+        "Minus" => Amount::Sum(Box::new(a), Box::new(neg(b))),
+        "Times" => Amount::Product(Box::new(a), Box::new(b)),
+        _ => {
+            fail(format!("amount math {name} by a variable"));
+            return Some(None);
+        }
+    }))
+}
+
+/// Forge's "Count$Metalcraft.A.B"-style switches: (condition amount, threshold, A, B).
+fn switch_amount(sv: &str) -> Option<Amount> {
+    let rest = sv.strip_prefix("Count$")?;
+    let mut it = rest.split('.');
+    let key = it.next()?;
+    let (a, b) = (it.next()?, it.next()?);
+    let (yes, no): (i32, i32) = (a.parse().ok()?, b.parse().ok()?);
+    let (amount, n) = match key {
+        "Metalcraft" => (
+            Amount::Count(Selector {
+                any_type: vec![CardType::Artifact],
+                controller: Some(Who::You),
+                ..Default::default()
+            }),
+            3,
+        ),
+        "Delirium" => (Amount::GraveyardCardTypes, 4),
+        "Threshold" => (
+            Amount::CountZone {
+                zone: "graveyard".into(),
+                filter: Selector {
+                    controller: Some(Who::You),
+                    ..Default::default()
+                },
+            },
+            7,
+        ),
+        "Hellbent" => {
+            let hand = Amount::CountZone {
+                zone: "hand".into(),
+                filter: Selector {
+                    controller: Some(Who::You),
+                    ..Default::default()
+                },
+            };
+            return Some(Amount::Compare {
+                amount: Box::new(hand),
+                cmp: crate::script::Cmp::EQ,
+                n: 0,
+                yes,
+                no,
+            });
+        }
+        "Morbid" => (
+            Amount::EnteredThisTurn {
+                to: "graveyard".into(),
+                from: Some("battlefield".into()),
+                filter: Selector {
+                    any_type: vec![CardType::Creature],
+                    ..Default::default()
+                },
+            },
+            1,
+        ),
+        _ => return None,
+    };
+    Some(Amount::Compare {
+        amount: Box::new(amount),
+        cmp: crate::script::Cmp::GE,
+        n,
+        yes,
+        no,
+    })
+}
+
+/// "Count$ThisTurnEntered_Graveyard_from_Battlefield_Creature", "Count$ThisTurnCast_Card.YouCtrl".
+fn entered_amount(sv: &str) -> Option<Amount> {
+    let zone = |z: &str| -> Option<String> {
+        Some(
+            match z {
+                "Battlefield" => "battlefield",
+                "Graveyard" => "graveyard",
+                "Exile" => "exile",
+                "Hand" => "hand",
+                _ => return None,
+            }
+            .to_string(),
+        )
+    };
+    let (to, from, v) = if let Some(v) = sv.strip_prefix("Count$ThisTurnCast_") {
+        ("stack".to_string(), None, v)
+    } else {
+        let r = sv.strip_prefix("Count$ThisTurnEntered_")?;
+        let (to_s, rest) = r.split_once('_')?;
+        match rest.strip_prefix("from_") {
+            Some(r2) => {
+                let (fr, v) = r2.split_once('_')?;
+                (zone(to_s)?, Some(zone(fr)?), v)
+            }
+            None => (zone(to_s)?, None, rest),
+        }
+    };
+    let filter = valid(v)?;
+    // Only last-known types, controller and token status are recorded.
+    let reduced = Selector {
+        any_type: filter.any_type.clone(),
+        all_types: filter.all_types.clone(),
+        not_types: filter.not_types.clone(),
+        subtypes: filter.subtypes.clone(),
+        not_subtypes: filter.not_subtypes.clone(),
+        controller: filter.controller.clone(),
+        token: filter.token,
+        ..Default::default()
+    };
+    if reduced != filter {
+        fail("amount of cards entered this turn with a property");
+        return None;
+    }
+    Some(Amount::EnteredThisTurn { to, from, filter })
+}
+
 fn with_math(a: Amount, m: Option<(&'static str, i32)>) -> Amount {
     match m {
         None => a,
@@ -626,6 +770,41 @@ fn with_math(a: Amount, m: Option<(&'static str, i32)>) -> Amount {
 
 /// A Forge SVar count expression as an amount (no resolution context needed except X).
 fn svar_amount(sv: &str) -> Option<Amount> {
+    if !sv.starts_with("Count$Compare") {
+        if let Some(r) = var_math(sv, &|x| svar_amount(x)) {
+            return r;
+        }
+    }
+    if let Some(a) = switch_amount(sv).or_else(|| {
+        (sv.starts_with("Count$ThisTurnEntered_") || sv.starts_with("Count$ThisTurnCast_"))
+            .then(|| entered_amount(sv))
+            .flatten()
+    }) {
+        return Some(a);
+    }
+    if let Some(v) = sv.strip_prefix("SVar$") {
+        let body = SVAR_CTX.with(|c| c.borrow().get(v).cloned())?;
+        if body.starts_with("SVar$") {
+            return None;
+        }
+        return svar_amount(&body);
+    }
+    match sv {
+        "Count$Domain" => return Some(Amount::Domain),
+        "Count$YouDrewThisTurn" => return Some(Amount::DrawnThisTurn),
+        "Count$LifeOppsLostThisTurn" => return Some(Amount::OpponentsLifeLostThisTurn),
+        "Count$Party" => return Some(Amount::Party),
+        "Count$CardsInYourHand" => {
+            return Some(Amount::CountZone {
+                zone: "hand".into(),
+                filter: Selector {
+                    controller: Some(Who::You),
+                    ..Default::default()
+                },
+            })
+        }
+        _ => {}
+    }
     if sv.contains('/') && !sv.starts_with("Count$Compare") {
         let (base, m) = match split_math(sv) {
             Ok(x) => x,
@@ -754,6 +933,11 @@ impl<'a> Tx<'a> {
 
     /// An SVar's expression as an amount, with this ability's context (targets, remembered).
     fn svar_value(&self, sv: &str) -> Option<Amount> {
+        if !sv.starts_with("Count$Compare") {
+            if let Some(r) = var_math(sv, &|x| self.svar_value(x)) {
+                return r;
+            }
+        }
         if sv.contains('/') && !sv.starts_with("Count$Compare") {
             let (base, m) = match split_math(sv) {
                 Ok(x) => x,
@@ -5351,6 +5535,29 @@ fn condition_one(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Optio
         }
         if c == "NotPlayerTurn" {
             return Some(Some(Condition::NotYourTurn));
+        }
+        if c == "Delirium" || c == "Metalcraft" || c == "Hellbent" {
+            let amount = match c.as_str() {
+                "Delirium" => Amount::GraveyardCardTypes,
+                "Metalcraft" => Amount::Count(Selector {
+                    any_type: vec![CardType::Artifact],
+                    controller: Some(Who::You),
+                    ..Default::default()
+                }),
+                _ => Amount::CountZone {
+                    zone: "hand".into(),
+                    filter: Selector {
+                        controller: Some(Who::You),
+                        ..Default::default()
+                    },
+                },
+            };
+            let (min, max) = match c.as_str() {
+                "Delirium" => (4, None),
+                "Metalcraft" => (3, None),
+                _ => (0, Some(0)),
+            };
+            return Some(Some(Condition::AmountIn { amount, min, max }));
         }
         if c == "Threshold" {
             // Seven or more cards in your graveyard.

@@ -259,3 +259,46 @@ fn conditional_combat_restriction_and_combined_conditions() {
     assert_eq!(st.restricted(c), (false, false), "three creatures");
     assert_eq!(st.chars(b).power, 3);
 }
+
+#[test]
+fn turn_history_and_player_amounts() {
+    let morbid = fdef("Morb", "{G}", "Instant", None, None, "A:SP$ GainLife | LifeAmount$ X | SpellDescription$ Gain 1 life, or 3 if a creature died this turn.\nSVar:X:Count$Morbid.3.1");
+    let dom = fdef("Dom", "{G}", "Instant", None, None, "A:SP$ Draw | NumCards$ X | SpellDescription$ Draw a card for each basic land type among lands you control plus cards you drew this turn.\nSVar:X:Count$Domain/Plus.Y\nSVar:Y:Count$YouDrewThisTurn");
+    let storm = fdef("Storm", "{G}", "Instant", None, None, "A:SP$ LoseLife | Defined$ Player.Opponent | LifeAmount$ X | SpellDescription$ Each opponent loses life equal to the number of spells you cast this turn.\nSVar:X:Count$ThisTurnCast_Card.YouCtrl");
+    for d in [&morbid, &dom, &storm] {
+        assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.front().lines);
+    }
+    let mut w = world(
+        vec![morbid, dom, storm],
+        &["Forest", "Island", "Forest", "Forest", "Forest", "Bear"],
+        &[],
+        &["Morb", "Dom", "Storm"],
+    );
+    let st = &mut w.st;
+    let life = st.player(0).life;
+    assert!(cast(st, "Morb"));
+    assert_eq!(st.player(0).life, life + 1, "nothing died");
+    let bear = on_battlefield(st, "Bear")[0];
+    st.move_to(bear, Zone::Graveyard(0), false);
+    let morb2 = st.zones.graveyard[0]
+        .iter()
+        .copied()
+        .find(|&c| st.name(c) == "Morb")
+        .unwrap();
+    // Return the spell to hand to cast it again after the death.
+    let id = st.move_to(morb2, Zone::Hand(0), false);
+    let _ = id;
+    assert!(cast(st, "Morb"));
+    assert_eq!(st.player(0).life, life + 4, "a creature died this turn");
+    let drawn = st.player(0).cards_drawn_this_turn as usize;
+    let h = st.hand(0).len();
+    assert!(cast(st, "Dom"));
+    assert_eq!(
+        st.hand(0).len(),
+        h - 1 + 2 + drawn,
+        "Forest and Island, plus draws"
+    );
+    let opp = st.player(1).life;
+    assert!(cast(st, "Storm"));
+    assert_eq!(st.player(1).life, opp - 4, "four spells cast this turn");
+}

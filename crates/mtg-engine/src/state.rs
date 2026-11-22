@@ -326,6 +326,9 @@ pub struct Player {
     /// Creatures this player attacked with this turn (raid).
     #[serde(default)]
     pub attackers_this_turn: u32,
+    /// Life this player lost this turn.
+    #[serde(default)]
+    pub life_lost_this_turn: u32,
     /// Starting card count (for conservation checks).
     pub starting_cards: u32,
     /// Sum of all life changes (for ledger consistency checks).
@@ -790,6 +793,9 @@ pub struct Chars {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct GameState {
+    /// Zone changes this turn (last known information), for "entered ... this turn" counts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zone_log: Vec<ZoneLogEntry>,
     pub config: GameConfig,
     #[serde(skip)]
     pub defs: Arc<Vec<CardDef>>,
@@ -974,4 +980,16 @@ impl GameState {
     pub fn is_over(&self) -> bool {
         self.result.is_some()
     }
+}
+
+/// One zone change this turn, as the object last existed before it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ZoneLogEntry {
+    pub def: DefIdx,
+    pub face: u8,
+    pub from: Zone,
+    pub to: Zone,
+    pub controller: PlayerId,
+    pub owner: PlayerId,
+    pub is_token: bool,
 }
