@@ -396,3 +396,14 @@ pub(super) fn opening_hand(
             .into(),
     ))
 }
+
+/// "DB$ ReplaceDamage | Amount$ N": prevent N of that damage (kind "minus:N").
+pub(super) fn prevent_some(rp: &BTreeMap<String, String>) -> Option<String> {
+    if rp.get("DB").map(|s| s.as_str()) != Some("ReplaceDamage")
+        || rp.keys().any(|k| !["DB", "Amount"].contains(&k.as_str()))
+    {
+        return None;
+    }
+    let n: u32 = rp.get("Amount")?.parse().ok()?;
+    Some(format!("minus:{n}"))
+}

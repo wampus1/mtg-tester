@@ -474,3 +474,32 @@ fn graveyard_replacements() {
     assert_eq!(st.zones.exile.len(), 1);
     assert_eq!(st.zones.library[0].len(), lib + 1, "colossus shuffled in");
 }
+
+#[test]
+fn fog_effect_and_partial_prevention() {
+    let fog = fdef("Test Fog", "{G}", "Instant", None, None, "A:SP$ Effect | ReplacementEffects$ RPrevent | SpellDescription$ Prevent all combat damage that would be dealt to players this turn.\nSVar:RPrevent:Event$ DamageDone | Prevent$ True | IsCombat$ True | ActiveZones$ Command | ValidTarget$ Player | Description$ Prevent combat damage to players.");
+    let seraph = fdef("Test Seraph", "{3}{W}", "Creature — Human", Some(("3", "4")), None, "R:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card.OppCtrl,Emblem.OppCtrl | ValidTarget$ You | ReplaceWith$ DBReplace | PreventionEffect$ True | Description$ Prevent 1 of damage an opponent's source would deal to you.\nSVar:DBReplace:DB$ ReplaceDamage | Amount$ 1");
+    for d in [&fog, &seraph] {
+        assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.front().lines);
+    }
+    let mut w = world(
+        vec![fog, seraph],
+        &["Bear"],
+        &["Test Seraph"],
+        &["Test Fog"],
+    );
+    let st = &mut w.st;
+    let bear = on_battlefield(st, "Bear")[0];
+    st.deal_damage(bear, DamageTarget::Player(1), 2, false);
+    assert_eq!(st.player(1).life, 39, "one of the two damage prevented");
+    add_mana(st, 0, mtg_engine::mana::ManaType::G, 1);
+    assert!(cast(st, "Test Fog", |_| true));
+    st.deal_damage(bear, DamageTarget::Player(1), 5, true);
+    assert_eq!(st.player(1).life, 39, "combat damage to players prevented");
+    st.deal_damage(bear, DamageTarget::Player(1), 3, false);
+    assert_eq!(
+        st.player(1).life,
+        37,
+        "noncombat damage still dealt (minus one)"
+    );
+}

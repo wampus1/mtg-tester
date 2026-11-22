@@ -393,7 +393,7 @@ impl GameState {
         if mods.is_empty() {
             return n;
         }
-        let (mut plus, mut double, mut prevent) = (0, 0u32, false);
+        let (mut plus, mut double, mut prevent, mut minus) = (0, 0u32, false, 0i32);
         for (ctrl, msrc, ti, st) in mods {
             let StaticDef::DamageMod {
                 source,
@@ -436,6 +436,9 @@ impl GameState {
                     if let Some(x) = k.strip_prefix("plus:").and_then(|x| x.parse::<i32>().ok()) {
                         plus += x;
                     }
+                    if let Some(x) = k.strip_prefix("minus:").and_then(|x| x.parse::<i32>().ok()) {
+                        minus += x;
+                    }
                 }
             }
         }
@@ -443,7 +446,12 @@ impl GameState {
             return 0;
         }
         // The affected player's controller orders replacements; additions first, then doubling.
-        let mut m = n + plus;
+        // Partial prevention ("prevent 1 of that damage") applies first, as the affected player
+        // would choose.
+        let mut m = (n - minus).max(0) + plus;
+        if n - minus <= 0 {
+            return 0;
+        }
         for _ in 0..double.min(10) {
             m *= 2;
         }

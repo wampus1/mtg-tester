@@ -1776,7 +1776,15 @@ impl<'a> Tx<'a> {
                     .split(',')
                     .filter(|x| !x.is_empty())
                 {
-                    let rp = params(self.face.svars.get(name.trim())?);
+                    let mut rp = params(self.face.svars.get(name.trim())?);
+                    // The effect's replacements work from the command zone (where effects live).
+                    if rp
+                        .get("ActiveZones")
+                        .map(|z| z == "Command")
+                        .unwrap_or(false)
+                    {
+                        rp.remove("ActiveZones");
+                    }
                     let mut tmp = FaceDef::default();
                     replacement_line(&rp, self.face, &mut tmp)?;
                     match (tmp.statics.pop(), tmp.statics.is_empty()) {
@@ -6498,7 +6506,9 @@ fn damage_replacement(
     } else {
         let rw = face.svars.get(p.get("ReplaceWith")?)?;
         let rp = params(rw);
-        if rp.get("DB").map(|s| s != "ReplaceEffect").unwrap_or(true)
+        if let Some(n) = kw::prevent_some(&rp) {
+            n
+        } else if rp.get("DB").map(|s| s != "ReplaceEffect").unwrap_or(true)
             || rp
                 .get("VarName")
                 .map(|s| s != "DamageAmount")
@@ -6507,17 +6517,18 @@ fn damage_replacement(
         {
             fail("damage replacement effect");
             return None;
-        }
-        let x = face.svars.get(rp.get("VarValue")?)?;
-        match x.strip_prefix("ReplaceCount$DamageAmount/") {
-            Some("Twice") => "double".to_string(),
-            Some(r) if r.starts_with("Plus.") => format!(
-                "plus:{}",
-                r.trim_start_matches("Plus.").parse::<i32>().ok()?
-            ),
-            _ => {
-                fail(format!("damage replacement amount {x}"));
-                return None;
+        } else {
+            let x = face.svars.get(rp.get("VarValue")?)?;
+            match x.strip_prefix("ReplaceCount$DamageAmount/") {
+                Some("Twice") => "double".to_string(),
+                Some(r) if r.starts_with("Plus.") => format!(
+                    "plus:{}",
+                    r.trim_start_matches("Plus.").parse::<i32>().ok()?
+                ),
+                _ => {
+                    fail(format!("damage replacement amount {x}"));
+                    return None;
+                }
             }
         }
     };
