@@ -26,6 +26,11 @@ impl GameState {
             return s.or.iter().any(|x| self.matches(x, me, src, id));
         }
         let o = self.obj(id);
+        if let Some(n) = &s.name {
+            if &self.face_of(id).name != n && &self.def_of(id).name != n {
+                return false;
+            }
+        }
         let tl = self.types_of(id);
         if !s.any_type.is_empty() && !s.any_type.iter().any(|t| tl.has(*t)) {
             return false;
@@ -230,6 +235,11 @@ impl GameState {
             return s.or.iter().any(|x| self.matches_base(x, me, src, id));
         }
         let o = self.obj(id);
+        if let Some(n) = &s.name {
+            if &self.face_of(id).name != n && &self.def_of(id).name != n {
+                return false;
+            }
+        }
         let tl = &self.face_of(id).type_line;
         if !s.any_type.is_empty() && !s.any_type.iter().any(|t| tl.has(*t)) {
             return false;
@@ -552,6 +562,11 @@ impl GameState {
                 .any(|x| self.matches_card_face(x, src, card, face));
         }
         let f = &self.def_of(card).faces[face as usize];
+        if let Some(n) = &s.name {
+            if &f.name != n && &self.def_of(card).name != n {
+                return false;
+            }
+        }
         let tl = &f.type_line;
         if !((s.any_type.is_empty() || s.any_type.iter().any(|t| tl.has(*t)))
             && s.all_types.iter().all(|t| tl.has(*t))
@@ -3337,6 +3352,7 @@ impl GameState {
                 to,
                 tapped,
                 mandatory,
+                also,
             } => {
                 let Some(&p) = self.players_of(&who, r, bound).first() else {
                     return;
@@ -3344,10 +3360,16 @@ impl GameState {
                 if self.player(p).kind != PlayerKind::Active {
                     return;
                 }
-                let opts: Vec<ObjectId> = self
-                    .library(p)
-                    .iter()
-                    .copied()
+                let mut pool: Vec<ObjectId> = self.library(p).to_vec();
+                for z in &also {
+                    match z.as_str() {
+                        "graveyard" => pool.extend(self.zones.graveyard[p as usize].iter()),
+                        "hand" => pool.extend(self.zones.hand[p as usize].iter()),
+                        _ => {}
+                    }
+                }
+                let opts: Vec<ObjectId> = pool
+                    .into_iter()
                     .filter(|&id| self.matches(&filter, p, Some(r.source), id))
                     .collect();
                 let max = match &n {
