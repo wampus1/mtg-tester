@@ -52,6 +52,7 @@ impl GameState {
             temp_effects: vec![],
             at_end_step: vec![],
             linked_exiles: vec![],
+            chosen_cards: BTreeMap::new(),
             control_until_eot: vec![],
             delayed: vec![],
             trigger_uses: vec![],
@@ -63,6 +64,7 @@ impl GameState {
             bf_version: 0,
             static_cache: Default::default(),
             restrict_cache: Default::default(),
+            kx: Default::default(),
             temp_remembered: std::cell::Cell::new(usize::MAX),
             event_object_ctx: None,
             event_amount_ctx: None,
@@ -186,6 +188,7 @@ impl GameState {
                 chosen_color: None,
                 alt: 0,
                 effect_cast: 0,
+                entered_turn: 0,
             },
         );
         id
@@ -409,6 +412,15 @@ impl GameState {
     /// Move an object to another zone. It becomes a new object (rule 400.7); returns the new id.
     /// Library destination: `top` = true puts it on top, otherwise on the bottom.
     pub fn move_to(&mut self, id: ObjectId, to: Zone, top: bool) -> ObjectId {
+        let to = {
+            let t = self.kx_redirect(id, to);
+            if t != to && matches!(t, Zone::Library(_)) {
+                if let Zone::Library(p) = t {
+                    self.kx.shuffle_after.push(p);
+                }
+            }
+            t
+        };
         let old = self.obj(id).clone();
         let from = old.zone;
         if from == Zone::Battlefield || to == Zone::Battlefield {
@@ -450,8 +462,10 @@ impl GameState {
         self.eot_pumps.retain(|e| e.object != id);
         self.animations.retain(|e| e.object != id);
         let new = self.create_object(old.def, old.owner, to);
+        let turn = self.turn.number;
         {
             let o = self.obj_mut(new);
+            o.entered_turn = turn;
             o.commander = old.commander;
             o.is_token = old.is_token;
             o.controller = if to == Zone::Stack || to == Zone::Battlefield {
@@ -481,6 +495,7 @@ impl GameState {
                 to,
             });
         }
+        self.kx_moved(id, new, from, to);
         if from == Zone::Battlefield && matches!(to, Zone::Graveyard(_)) {
             self.on_dies(&old, new, &attached_lki);
         }
@@ -665,6 +680,7 @@ impl GameState {
             }
         }
         // Everyone kept: begin the first turn.
+        self.kx_opening_hands();
         self.flow = Flow::StepStart;
         let first = self.first_active_seat().unwrap_or(0);
         self.begin_turn(first);

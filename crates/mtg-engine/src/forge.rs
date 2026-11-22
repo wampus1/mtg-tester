@@ -11,6 +11,9 @@ use crate::Step;
 use mtg_cards::{Card, CardType, ManaCost};
 use std::collections::BTreeMap;
 
+#[path = "forge_kw.rs"]
+mod kw;
+
 pub const FORGE_TRANSLATOR_VERSION: &str = "forge-v1";
 
 thread_local! {
@@ -174,6 +177,8 @@ struct Tx<'a> {
     peeked_one: bool,
     /// Translating a "whenever a player casts" trigger ("the triggered spell" is the cast spell).
     cast_trigger: bool,
+    /// Zone of the cards chosen by a ChooseCard earlier in this ability.
+    chosen_zone: Option<String>,
 }
 
 fn known_or_fail(p: &BTreeMap<String, String>, allowed: &[&str]) -> Option<()> {
@@ -247,8 +252,19 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "OppOwn",
                         "YouDontCtrl",
                         "IsCommander",
+                        "Self",
+                        "attacking",
+                        "blocking",
+                        "Legendary",
+                        "nonLegendary",
+                        "IsRemembered",
+                        "ChosenType",
+                        "ChosenColor",
                     ]
                     .contains(p)
+                    && !p.starts_with("counters_")
+                    && stat_prop(p).is_none()
+                    && color_prop(p).is_none()
                     && !(p.starts_with("non") && ctype(&p[3..]).flatten().is_some())
             })
             .unwrap_or(expr);
@@ -309,13 +325,23 @@ fn valid_inner(expr: &str) -> Option<Selector> {
         let p = match p.strip_prefix('!') {
             Some("token") => "nonToken",
             Some("Token") => "nonToken",
+            Some("ChosenCard") => "nonChosenCard",
             Some(x) if ctype(x).flatten().is_some() => {
                 sel.not_types.push(ctype(x).flatten().unwrap());
                 continue;
             }
-            Some(_) => return None,
+            Some(x) => {
+                // Negated history/state properties.
+                if !state_prop(x, false, &mut sel) {
+                    return None;
+                }
+                continue;
+            }
             None => p,
         };
+        if state_prop(p, true, &mut sel) {
+            continue;
+        }
         match p {
             n if n.starts_with("named") && n.len() > 5 => {
                 sel.name = Some(n[5..].replace(';', ","));
@@ -335,6 +361,8 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "tapped" => sel.tapped = Some(true),
             "attacking" => sel.attacking = Some(true),
             "ChosenType" => sel.chosen_type = true,
+            "ChosenCard" | "ChosenCardStrict" => sel.chosen_card = Some(true),
+            "nonChosenCard" => sel.chosen_card = Some(false),
             "IsRemembered" => sel.remembered = true,
             "ChosenColor" => sel.chosen_color = true,
             "Self" => sel.self_only = true,
@@ -383,6 +411,90 @@ fn valid_inner(expr: &str) -> Option<Selector> {
         }
     }
     Some(sel)
+}
+
+/// Leave/dies triggers match the object after it moved: state and history properties
+/// would need last known information.
+fn lki_free(s: Selector) -> Option<Selector> {
+    if s.uses_state() {
+        fail("leaves/dies trigger on a state property (needs last known information)");
+        return None;
+    }
+    Some(s)
+}
+
+/// Game-state and history properties ("kicked", "wasCastFromYourHand", "HasCounters",
+/// "cmcLEX" with a computed X ...). `want` is false for a negated ("!") property.
+fn state_prop(p: &str, want: bool, sel: &mut Selector) -> bool {
+    let cast = |sel: &mut Selector, from: Option<&str>, by_you: bool| {
+        sel.was_cast = Some(want);
+        sel.cast_from = from.map(|s| s.to_string());
+        if by_you && want && sel.controller.is_none() {
+            sel.controller = Some(Who::You);
+        }
+    };
+    match p {
+        "kicked" => sel.kicked = Some(want),
+        "notkicked" => sel.kicked = Some(!want),
+        "wasCast" => cast(sel, None, false),
+        "wasCastByYou" => cast(sel, None, true),
+        "wasNotCast" => {
+            sel.was_cast = Some(!want);
+        }
+        "wasCastFromHand" | "wasCastFromYourHand" => cast(sel, Some("hand"), false),
+        "wasCastFromYourHandByYou" | "wasCastFromHandByYou" => cast(sel, Some("hand"), true),
+        "wasCastFromGraveyard" | "wasCastFromYourGraveyard" => cast(sel, Some("graveyard"), false),
+        "wasCastFromYourGraveyardByYou" | "wasCastFromGraveyardByYou" => {
+            cast(sel, Some("graveyard"), true)
+        }
+        "wasCastFromExile" => cast(sel, Some("exile"), false),
+        "ThisTurnEntered" => sel.entered_this_turn = Some(want),
+        "HasCounters" => sel.has_counters = Some(want),
+        "equipped" => sel.equipped = Some(want),
+        "enchanted" => sel.enchanted = Some(want),
+        "modified" => sel.modified = Some(want),
+        "wasDealtDamageThisTurn" => sel.damaged = Some(want),
+        "attackedThisCombat" => sel.attacked_this_combat = Some(want),
+        "blockedThisCombat" => sel.blocked_this_combat = Some(want),
+        "attacking" if !want => sel.attacking = Some(false),
+        "blocking" if !want => sel.blocking = Some(false),
+        "tapped" if !want => sel.tapped = Some(false),
+        "untapped" if !want => sel.tapped = Some(true),
+        _ if want && p.starts_with("non") && is_subtype(&p[3..]) && ctype(&p[3..]).is_none() => {
+            sel.not_subtypes.push(p[3..].to_string())
+        }
+        _ if !want && is_subtype(p) && ctype(p).is_none() => sel.not_subtypes.push(p.to_string()),
+        _ if want && stat_amount_prop(p).is_some() => {
+            sel.compare_amount.push(stat_amount_prop(p).unwrap())
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// "cmcLEX" / "powerGTY" where X is an SVar other than the paid X.
+fn stat_amount_prop(p: &str) -> Option<(crate::script::StatKind, crate::script::Cmp, Amount)> {
+    use crate::script::StatKind;
+    let (stat, rest) = if let Some(r) = p.strip_prefix("power") {
+        (StatKind::Power, r)
+    } else if let Some(r) = p.strip_prefix("toughness") {
+        (StatKind::Toughness, r)
+    } else if let Some(r) = p.strip_prefix("cmc") {
+        (StatKind::ManaValue, r)
+    } else {
+        return None;
+    };
+    if rest.len() < 3 || rest[2..].parse::<i32>().is_ok() {
+        return None;
+    }
+    let cmp = crate::script::Cmp::parse(&rest[..2])?;
+    let var = &rest[2..];
+    let body = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
+    if body == "Count$xPaid" {
+        return None;
+    }
+    let a = svar_amount(&body)?;
+    Some((stat, cmp, a))
 }
 
 /// Forge color properties: "White", "nonBlack" -> (color bits, negated).
@@ -465,8 +577,65 @@ thread_local! {
     static SVAR_CTX: std::cell::RefCell<BTreeMap<String, String>> = std::cell::RefCell::new(BTreeMap::new());
 }
 
+/// Forge's arithmetic suffix ("Count$Valid Creature/Plus.1"): the base expression and the
+/// operator. `Err` for an operator we do not support.
+fn split_math(sv: &str) -> Result<(&str, Option<(&'static str, i32)>), String> {
+    let Some((base, ops)) = sv.split_once('/') else {
+        return Ok((sv, None));
+    };
+    let ops = ops.split('/').next().unwrap_or("");
+    let (name, num) = match ops.split_once('.') {
+        Some((a, b)) => (a, Some(b)),
+        None => (ops, None),
+    };
+    let n: Option<i32> = num.and_then(|x| x.parse().ok());
+    if num.is_some() && n.is_none() {
+        return Err(format!("amount math {name} by a variable"));
+    }
+    // Order matters: Forge tests with "contains", NMinus before Minus.
+    let op: &'static str = match name {
+        "Plus" => "plus",
+        "NMinus" => "nminus",
+        "Minus" => "minus",
+        "Twice" | "Double" => return Ok((base, Some(("times", 2)))),
+        "Thrice" => return Ok((base, Some(("times", 3)))),
+        "HalfUp" => return Ok((base, Some(("halfup", 0)))),
+        "HalfDown" => return Ok((base, Some(("halfdown", 0)))),
+        "Negative" => return Ok((base, Some(("negative", 0)))),
+        "Times" => "times",
+        "LimitMax" => "limitmax",
+        "LimitMin" => "limitmin",
+        o => return Err(format!("amount math {o}")),
+    };
+    match n {
+        Some(n) => Ok((base, Some((op, n)))),
+        None => Err(format!("amount math {name} without a number")),
+    }
+}
+
+fn with_math(a: Amount, m: Option<(&'static str, i32)>) -> Amount {
+    match m {
+        None => a,
+        Some((op, n)) => Amount::Math {
+            amount: Box::new(a),
+            op: op.into(),
+            n,
+        },
+    }
+}
+
 /// A Forge SVar count expression as an amount (no resolution context needed except X).
 fn svar_amount(sv: &str) -> Option<Amount> {
+    if sv.contains('/') && !sv.starts_with("Count$Compare") {
+        let (base, m) = match split_math(sv) {
+            Ok(x) => x,
+            Err(e) => {
+                fail(e);
+                return None;
+            }
+        };
+        return Some(with_math(svar_amount(base)?, m));
+    }
     if sv == "Count$xPaid" {
         return Some(Amount::X);
     }
@@ -518,25 +687,8 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         let b: i32 = it.next()?.parse().ok()?;
         return Some(Amount::IfKicked(a, b));
     }
-    if let Some(r) = sv.strip_prefix("Count$Compare ") {
-        // "Count$Compare Y GE1.A.B": A if the SVar Y compares true, else B.
-        let mut it = r.split_whitespace();
-        let var = it.next()?;
-        let rest = it.next()?;
-        let mut parts = rest.split('.');
-        let cmpn = parts.next()?;
-        let (yes, no): (i32, i32) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-        let cmp = crate::script::Cmp::parse(cmpn.get(..2)?)?;
-        let n: i32 = cmpn.get(2..)?.parse().ok()?;
-        let inner = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
-        let a = svar_amount(&inner)?;
-        return Some(Amount::Compare {
-            amount: Box::new(a),
-            cmp,
-            n,
-            yes,
-            no,
-        });
+    if sv.starts_with("Count$Compare ") {
+        return compare_amount(sv, &|inner| svar_amount(inner));
     }
     match sv {
         "Count$LifeYouGainedThisTurn" => return Some(Amount::LifeGainedThisTurn),
@@ -552,6 +704,28 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         sv.split([' ', '/']).next().unwrap_or(sv)
     ));
     None
+}
+
+/// "Count$Compare Y GE1.A.B": A if the SVar Y compares true, else B.
+fn compare_amount(sv: &str, inner_amount: &dyn Fn(&str) -> Option<Amount>) -> Option<Amount> {
+    let r = sv.strip_prefix("Count$Compare ")?;
+    let mut it = r.split_whitespace();
+    let var = it.next()?;
+    let rest = it.next()?;
+    let mut parts = rest.split('.');
+    let cmpn = parts.next()?;
+    let (yes, no): (i32, i32) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let cmp = crate::script::Cmp::parse(cmpn.get(..2)?)?;
+    let n: i32 = cmpn.get(2..)?.parse().ok()?;
+    let inner = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
+    let a = inner_amount(&inner)?;
+    Some(Amount::Compare {
+        amount: Box::new(a),
+        cmp,
+        n,
+        yes,
+        no,
+    })
 }
 
 fn mana_cost(s: &str) -> Option<ManaCost> {
@@ -575,11 +749,26 @@ impl<'a> Tx<'a> {
             fail(format!("amount {s}"));
             return None;
         };
+        self.svar_value(sv)
+    }
+
+    /// An SVar's expression as an amount, with this ability's context (targets, remembered).
+    fn svar_value(&self, sv: &str) -> Option<Amount> {
+        if sv.contains('/') && !sv.starts_with("Count$Compare") {
+            let (base, m) = match split_math(sv) {
+                Ok(x) => x,
+                Err(e) => {
+                    fail(e);
+                    return None;
+                }
+            };
+            return Some(with_math(self.svar_value(base)?, m));
+        }
         if sv == "Count$xPaid" {
             return Some(Amount::X);
         }
         let last = self.targets.len().checked_sub(1).map(|x| x as u8);
-        match sv.as_str() {
+        match sv {
             "Targeted$CardPower" | "TargetedLKI$CardPower" => return last.map(Amount::TargetPower),
             "Targeted$CardManaCost" | "TargetedLKI$CardManaCost" => {
                 return last.map(Amount::TargetManaValue)
@@ -599,6 +788,9 @@ impl<'a> Tx<'a> {
                 return Some(Amount::PreviousPower)
             }
             _ => {}
+        }
+        if sv.starts_with("Count$Compare ") {
+            return compare_amount(sv, &|inner| self.svar_value(inner));
         }
         svar_amount(sv)
     }
@@ -788,6 +980,7 @@ impl<'a> Tx<'a> {
                     ObjRef::Previous
                 }
                 "TopOfLibrary" if self.peeked_one => ObjRef::Previous,
+                "ChosenCard" => ObjRef::Chosen,
                 // Block triggers: the creature that is not this one is the triggering object.
                 "TriggeredAttacker" | "TriggeredAttackerLKICopy" if self.block_trigger => {
                     if self.self_trigger {
@@ -844,7 +1037,9 @@ impl<'a> Tx<'a> {
         if depth > 8 {
             return None;
         }
-        let p = params(body);
+        let mut p = params(body);
+        let replace_dying = p.remove("ReplaceDyingDefined");
+        let enter_transformed = p.remove("Transformed");
         let api = p.get("AB").or(p.get("SP")).or(p.get("DB"))?.clone();
         if !p.contains_key("AB")
             && ["IsPresent", "PlayerTurn", "CheckSVar"]
@@ -896,6 +1091,7 @@ impl<'a> Tx<'a> {
                     }
                     Some("Self") => ObjRef::This,
                     Some("Remembered") if self.remembered => ObjRef::Previous,
+                    Some("ChosenCard") => ObjRef::Chosen,
                     Some(d) => {
                         fail(format!("damage source {d}"));
                         return None;
@@ -942,8 +1138,11 @@ impl<'a> Tx<'a> {
                             | "Remembered"
                             | "Enchanted"
                             | "Equipped"
+                            | "ChosenCard"
                     )
-                );
+                ) && !(self.iter_player
+                    && !self.remembered
+                    && p.get("Defined").map(|d| d == "Remembered").unwrap_or(false));
                 match tgt {
                     Some(t) => out.push(Effect::DamageTarget { target: t, n }),
                     None if defined_obj => out.push(Effect::DamageFrom {
@@ -1377,24 +1576,25 @@ impl<'a> Tx<'a> {
                         who: self.player(&p, tgt)?,
                         n: Amount::N(99),
                     });
-                    if let Some(sub) = p.get("SubAbility") {
-                        let body = self.face.svars.get(sub)?.clone();
-                        out.extend(self.effects(&body, depth + 1)?);
-                    }
-                    return Some(out);
-                }
-                if p.get("Mode").map(|m| m != "TgtChoose").unwrap_or(false) {
+                } else if p.get("Mode").map(|m| m != "TgtChoose").unwrap_or(false) {
                     fail(format!(
                         "discard mode {}",
                         p.get("Mode").cloned().unwrap_or_default()
                     ));
                     return None;
+                } else {
+                    tgt = self.add_target(&p)?;
+                    let n = self.amount(p.get("NumCards"), 1)?;
+                    if p.get("Optional").map(|o| o == "True").unwrap_or(false) && n != Amount::N(1)
+                    {
+                        self.notes
+                            .push("'discard up to N': either N cards or none are discarded".into());
+                    }
+                    out.push(Effect::Discard {
+                        who: self.player(&p, tgt)?,
+                        n,
+                    });
                 }
-                tgt = self.add_target(&p)?;
-                out.push(Effect::Discard {
-                    who: self.player(&p, tgt)?,
-                    n: self.amount(p.get("NumCards"), 1)?,
-                });
             }
             "Sacrifice" => {
                 allow!("SacValid", "Amount");
@@ -1556,6 +1756,7 @@ impl<'a> Tx<'a> {
                     )),
                     Some("Remembered") if self.remembered => Some(ObjRef::Previous),
                     Some("Self") => Some(ObjRef::This),
+                    Some("ChosenCard") => Some(ObjRef::Chosen),
                     Some(r) => {
                         fail(format!("Effect remembers {r}"));
                         return None;
@@ -1799,6 +2000,7 @@ impl<'a> Tx<'a> {
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    chosen_zone: None,
                     block_trigger: false,
                     blocker_self: false,
                     peeked_one: false,
@@ -3329,15 +3531,351 @@ impl<'a> Tx<'a> {
                     exile_after,
                 });
             }
+            "GenericChoice" => {
+                allow!(
+                    "Choices",
+                    "AtRandom",
+                    "FallbackAbility",
+                    "ShowChoice",
+                    "ChoicePrompt",
+                    "TempRemember"
+                );
+                let bind = match p.get("TempRemember").map(|s| s.as_str()) {
+                    None => false,
+                    Some("Chooser") if !self.iter_player => true,
+                    Some(t) => {
+                        fail(format!("GenericChoice TempRemember {t}"));
+                        return None;
+                    }
+                };
+                if p.get("AtRandom").map(|s| s != "True").unwrap_or(false) {
+                    fail("GenericChoice AtRandom variant");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let player_tgt = tgt.filter(|&t| {
+                    matches!(
+                        self.targets[t as usize].kind,
+                        TargetKind::Player | TargetKind::Opponent
+                    )
+                });
+                // Object targets are used by the options; the chooser is Defined (default you).
+                let who = match player_tgt {
+                    Some(t) if !p.contains_key("Defined") => PlayerRef::Target(t),
+                    _ => self.player(&p, None)?,
+                };
+                let saved_remembered = self.remembered;
+                let one = |tx: &mut Self, name: &str| -> Option<(String, Vec<Effect>)> {
+                    let body = tx.face.svars.get(name.trim())?.clone();
+                    let had = tx.targets.len();
+                    tx.remembered = saved_remembered;
+                    // "TempRemember$ Chooser": "Remembered" players are the chooser.
+                    tx.iter_player |= bind;
+                    let effs = tx.effects(&body, depth + 1);
+                    if bind {
+                        tx.iter_player = false;
+                    }
+                    let effs = effs?;
+                    if tx.targets.len() > had {
+                        fail("GenericChoice option with targets");
+                        return None;
+                    }
+                    let bp = params(&body);
+                    let label = bp.get("SpellDescription").cloned().unwrap_or_else(|| {
+                        effs.iter().map(describe).collect::<Vec<_>>().join(", ")
+                    });
+                    Some((label, effs))
+                };
+                let mut options = vec![];
+                for name in p.get("Choices")?.split(',') {
+                    options.push(one(self, name)?);
+                }
+                let fallback = match p.get("FallbackAbility") {
+                    Some(f) => one(self, f)?.1,
+                    None => vec![],
+                };
+                self.remembered = saved_remembered;
+                if options.is_empty() {
+                    fail("GenericChoice without choices");
+                    return None;
+                }
+                out.push(Effect::ChooseOne {
+                    who,
+                    options,
+                    fallback,
+                    random: p.contains_key("AtRandom"),
+                    bind,
+                });
+            }
+            "TwoPiles" => {
+                allow!(
+                    "DefinedCards",
+                    "Separator",
+                    "Chooser",
+                    "ChosenPile",
+                    "UnchosenPile",
+                    "FaceDown",
+                    "Zone"
+                );
+                if !(p
+                    .get("DefinedCards")
+                    .map(|s| s == "Remembered")
+                    .unwrap_or(false)
+                    && self.remembered)
+                    || p.get("Zone").map(|z| z != "Library").unwrap_or(false)
+                {
+                    fail("TwoPiles of other cards");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let sep_ok = matches!(
+                    p.get("Separator").map(|s| s.as_str()),
+                    Some("Opponent") | Some("You") | Some("Targeted") | Some("TargetedPlayer")
+                );
+                if !sep_ok {
+                    fail("TwoPiles separator");
+                    return None;
+                }
+                let chooser = match p.get("Chooser").map(|s| s.as_str()) {
+                    None => self.player(&p, tgt)?,
+                    Some("You") => PlayerRef::You,
+                    Some("Opponent") => {
+                        self.notes
+                            .push("'an opponent' chooses: the first opponent in turn order".into());
+                        PlayerRef::EachOpponent
+                    }
+                    Some("Targeted") | Some("TargetedPlayer") if tgt.is_some() => {
+                        PlayerRef::Target(tgt?)
+                    }
+                    Some(c) => {
+                        fail(format!("TwoPiles chooser {c}"));
+                        return None;
+                    }
+                };
+                self.notes.push(
+                    "the piles are separated by a fixed rule: the highest mana value card alone"
+                        .into(),
+                );
+                let pile = |tx: &mut Self, k: &str| -> Option<Vec<Effect>> {
+                    match p.get(k) {
+                        None => Some(vec![]),
+                        Some(n) => {
+                            let body = tx.face.svars.get(n)?.clone();
+                            tx.remembered = true;
+                            let had = tx.targets.len();
+                            let e = tx.effects(&body, depth + 1)?;
+                            if tx.targets.len() > had {
+                                fail("TwoPiles pile with targets");
+                                return None;
+                            }
+                            Some(e)
+                        }
+                    }
+                };
+                let chosen = pile(self, "ChosenPile")?;
+                let unchosen = pile(self, "UnchosenPile")?;
+                out.push(Effect::TwoPiles {
+                    what: ObjRef::Previous,
+                    chooser,
+                    chosen,
+                    unchosen,
+                });
+            }
+            "SacrificeAll" => {
+                allow!("ValidCards");
+                if p.contains_key("Defined") {
+                    fail("SacrificeAll Defined");
+                    return None;
+                }
+                out.push(Effect::SacrificeAll {
+                    filter: valid(p.get("ValidCards")?)?,
+                });
+            }
+            "ChooseCard" => {
+                let mut target_only = false;
+                allow!(
+                    "Choices",
+                    "ChoiceZone",
+                    "Amount",
+                    "MinAmount",
+                    "ControlledByPlayer",
+                    "AtRandom",
+                    "RememberChosen",
+                    "ChooseEach",
+                    "ChoiceTitle",
+                    "ChoiceDesc",
+                    "FromDesc",
+                    "RevealTitle",
+                    "Secretly",
+                    "LockInText",
+                    "ChoiceTitleAppend"
+                );
+                tgt = self.add_target(&p)?;
+                if let Some(t) = tgt {
+                    if !matches!(
+                        self.targets[t as usize].kind,
+                        TargetKind::Player | TargetKind::Opponent
+                    ) {
+                        // "Choose target creature": only targets; the sub-abilities use them.
+                        if p.keys().any(|k| {
+                            matches!(
+                                k.as_str(),
+                                "Choices"
+                                    | "ChoiceZone"
+                                    | "Amount"
+                                    | "MinAmount"
+                                    | "ControlledByPlayer"
+                                    | "AtRandom"
+                                    | "RememberChosen"
+                                    | "ChooseEach"
+                            )
+                        }) || self.multi > 1
+                        {
+                            fail("ChooseCard with object targets");
+                            return None;
+                        }
+                        target_only = true;
+                    }
+                }
+                if target_only {
+                    // Nothing else happens here.
+                } else {
+                    let who = self.player(&p, tgt)?;
+                    let last_tgt = self.targets.len().checked_sub(1).map(|x| x as u8);
+                    // "...TargetedPlayerCtrl": only cards of the targeted player.
+                    let mut of: Option<PlayerRef> = None;
+                    let choices = p.get("Choices").map(|s| s.as_str()).unwrap_or("Card");
+                    let mut alts = vec![];
+                    for alt in choices.split(',') {
+                        let (head, props) = alt.split_once('.').unwrap_or((alt, ""));
+                        let mut keep = vec![];
+                        for q in props.split('+').filter(|q| !q.is_empty()) {
+                            let r = match q {
+                                "TargetedPlayerCtrl" => last_tgt.map(PlayerRef::Target),
+                                "RememberedPlayerCtrl" if self.iter_player => {
+                                    Some(PlayerRef::Iterated)
+                                }
+                                _ => {
+                                    keep.push(q);
+                                    continue;
+                                }
+                            };
+                            let Some(r) = r else {
+                                fail(format!("ChooseCard choices {q}"));
+                                return None;
+                            };
+                            if of.as_ref().map(|o| *o != r).unwrap_or(false) {
+                                fail("ChooseCard choices of different players");
+                                return None;
+                            }
+                            of = Some(r);
+                        }
+                        alts.push(if keep.is_empty() {
+                            head.to_string()
+                        } else {
+                            format!("{head}.{}", keep.join("+"))
+                        });
+                    }
+                    let filter = valid(&alts.join(","))?;
+                    let mut own = false;
+                    match p.get("ControlledByPlayer").map(|s| s.as_str()) {
+                        None => {}
+                        Some("Chooser") => own = true,
+                        Some("Targeted") | Some("TargetedPlayer") if last_tgt.is_some() => {
+                            of = last_tgt.map(PlayerRef::Target)
+                        }
+                        Some("You") => of = Some(PlayerRef::You),
+                        Some(c) => {
+                            fail(format!("ChooseCard ControlledByPlayer {c}"));
+                            return None;
+                        }
+                    }
+                    let zone = match p.get("ChoiceZone").map(|s| s.as_str()) {
+                        None | Some("Battlefield") => "battlefield",
+                        Some("Hand") => "hand",
+                        Some("Graveyard") => "graveyard",
+                        Some("Exile") => "exile",
+                        Some(z) => {
+                            fail(format!("ChooseCard zone {z}"));
+                            return None;
+                        }
+                    };
+                    let mandatory = p.get("Mandatory").map(|s| s == "True").unwrap_or(false);
+                    let random = p.get("AtRandom").map(|s| s == "True").unwrap_or(false);
+                    let mut each_type = vec![];
+                    let (n, min) = if let Some(each) = p.get("ChooseEach") {
+                        for t in each.split(" & ") {
+                            match ctype(t.trim()) {
+                                Some(Some(ct)) => each_type.push(ct),
+                                _ => {
+                                    fail(format!("ChooseCard ChooseEach {each}"));
+                                    return None;
+                                }
+                            }
+                        }
+                        (Amount::N(1), Amount::N(mandatory as i32))
+                    } else {
+                        if p.get("Amount").map(|s| s == "Random").unwrap_or(false) {
+                            fail("ChooseCard random amount");
+                            return None;
+                        }
+                        let n = self.amount(p.get("Amount"), 1)?;
+                        let min = match p.get("MinAmount") {
+                            _ if !mandatory => Amount::N(0),
+                            Some(m) => self.amount(Some(m), 0)?,
+                            None => n.clone(),
+                        };
+                        (n, min)
+                    };
+                    self.chosen_zone = Some(zone.to_string());
+                    out.push(Effect::ChooseCards {
+                        who,
+                        zone: zone.into(),
+                        filter,
+                        n,
+                        min,
+                        own,
+                        of,
+                        each_type,
+                        random,
+                        harmful: false,
+                        remember: p.contains_key("RememberChosen"),
+                    });
+                }
+            }
             "Charm" => {
                 fail("api Charm (in ability/trigger)");
                 return None;
             }
             "Cleanup" => {}
+            "SetState" => {
+                allow!("Mode");
+                let flip = match p.get("Mode").map(|s| s.as_str()) {
+                    Some("Transform") => false,
+                    Some("Flip") => true,
+                    m => {
+                        fail(format!("SetState mode {}", m.unwrap_or("none")));
+                        return None;
+                    }
+                };
+                if p.contains_key("ValidTgts")
+                    || p.get("Defined").map(|d| d != "Self").unwrap_or(false)
+                {
+                    fail("SetState of another object");
+                    return None;
+                }
+                out.push(Effect::Kw(crate::kwext::KwEffect::SetState { flip }));
+            }
             other => {
                 fail(format!("api {other}"));
                 return None;
             }
+        }
+        if let Some(t) = &enter_transformed {
+            kw::enter_transformed(t, &mut out)?;
+        }
+        if let Some(d) = &replace_dying {
+            self.kw_replace_dying(d, &api, &p, n_targets_before, &mut out)?;
         }
         if let (Some(uc), true, true) = (
             p.get("UnlessCost"),
@@ -3369,6 +3907,7 @@ impl<'a> Tx<'a> {
                 Some("TargetedController") | Some("Targeted") => {
                     PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
                 }
+                Some("Remembered") if self.iter_player => PlayerRef::Iterated,
                 other => {
                     fail(format!("UnlessPayer {}", other.unwrap_or("none")));
                     return None;
@@ -3438,6 +3977,7 @@ impl<'a> Tx<'a> {
             // "If the remembered/targeted card is a creature ...".
             let what = match def.as_str() {
                 "Remembered" | "RememberedLKI" if self.remembered => ObjRef::Previous,
+                "ChosenCard" => ObjRef::Chosen,
                 "Targeted" | "ParentTarget" => {
                     ObjRef::Target(self.targets.len().checked_sub(1)? as u8)
                 }
@@ -3491,7 +4031,23 @@ impl<'a> Tx<'a> {
                     q.insert(to.to_string(), v.clone());
                 }
             }
-            if let Some(c) = condition(&q, self.face)? {
+            let ctx_amount = q
+                .get("CheckSVar")
+                .and_then(|k| self.face.svars.get(k))
+                .filter(|b| {
+                    !q.contains_key("IsPresent") && b.starts_with("Remembered")
+                        || !q.contains_key("IsPresent") && b.starts_with("Targeted")
+                })
+                .cloned();
+            let cond = match ctx_amount {
+                Some(body) => {
+                    let amount = self.svar_value(&body)?;
+                    let (min, max) = cmp_range(q.get("SVarCompare"))?;
+                    Some(Condition::AmountIn { amount, min, max })
+                }
+                None => condition(&q, self.face)?,
+            };
+            if let Some(c) = cond {
                 out = vec![Effect::If {
                     condition: c,
                     effects: out,
@@ -3500,18 +4056,167 @@ impl<'a> Tx<'a> {
             }
         }
         // Objects moved by this effect are "remembered" for the next effect in the chain.
-        self.remembered = p.contains_key("RememberChanged")
+        let api_remembers = match api.as_str() {
+            "Destroy" | "DestroyAll" => p.contains_key("RememberDestroyed"),
+            "Discard" => p.contains_key("RememberDiscarded"),
+            "Sacrifice" => p.contains_key("RememberSacrificed"),
+            _ => false,
+        };
+        // Forge's remembered list lasts until a Cleanup clears it: effects that neither move
+        // objects nor remember anything keep the previous effect's objects available.
+        let keep = self.remembered
+            && !p.keys().any(|k| k.starts_with("Remember"))
+            && !(api == "Cleanup" && p.contains_key("ClearRemembered"))
+            && out.iter().all(keeps_previous);
+        let (was_target, was_peek) = (self.remembered_target, self.peeked_one);
+        self.remembered = keep
+            || api_remembers
+            || p.contains_key("RememberChanged")
             || p.contains_key("RememberTargets")
             || p.contains_key("RememberLKI")
             || (matches!(api.as_str(), "PeekAndReveal" | "RevealHand")
                 && (p.contains_key("RememberRevealed") || p.contains_key("RememberPeeked")));
         self.peeked_one = self.remembered && peek_one;
         self.remembered_target = self.remembered && self.targets.len() > n_targets_before;
+        if api == "ChooseCard" && p.contains_key("RememberChosen") {
+            self.remembered = true;
+        }
+        if keep {
+            self.peeked_one = was_peek;
+            self.remembered_target = was_target;
+        }
         if let Some(sub) = p.get("SubAbility") {
             let body = self.face.svars.get(sub)?.clone();
             out.extend(self.effects(&body, depth + 1)?);
         }
+        if api == "ChooseCard" {
+            mark_choice_harm(&mut out);
+        }
         Some(out)
+    }
+}
+
+/// Is an effect on these objects bad for them (destroy, exile, sacrifice, damage, ...)?
+/// None when the effect does not refer to them.
+fn harms(e: &Effect, is_them: &dyn Fn(&ObjRef) -> bool) -> Option<bool> {
+    use Effect::*;
+    match e {
+        Destroy { what }
+        | Exile { what }
+        | Bounce { what }
+        | Tap { what }
+        | SacrificeObj { what }
+        | PutOnLibrary { what, .. }
+        | GainControl { what, .. }
+        | ExileLinked { what }
+        | SkipNextUntap { what }
+        | AtEndStep { what, .. }
+            if is_them(what) =>
+        {
+            Some(true)
+        }
+        SacrificeAll { filter } if is_them(&ObjRef::Each(filter.clone())) => Some(true),
+        DamageFrom {
+            to: DamageTo::Objects(o),
+            ..
+        } if is_them(o) => Some(true),
+        AddCounters {
+            what,
+            kind: crate::state::CounterKind::MinusOne,
+            ..
+        } if is_them(what) => Some(true),
+        PumpBy { what, negate, .. } if is_them(what) => Some(negate.0 || negate.1),
+        Pump {
+            what,
+            power,
+            toughness,
+            ..
+        } if is_them(what) => Some(*power < 0 || *toughness < 0),
+        Untap { what }
+        | AddCounters { what, .. }
+        | AddNamedCounters { what, .. }
+        | ReturnToBattlefield { what, .. }
+        | CopyToken { what, .. }
+        | GainProtection { what, .. }
+        | Regenerate { what }
+        | Animate { what, .. }
+            if is_them(what) =>
+        {
+            Some(false)
+        }
+        If {
+            effects, otherwise, ..
+        } => effects
+            .iter()
+            .chain(otherwise.iter())
+            .find_map(|x| harms(x, is_them)),
+        May { effects } | PayThen { effects, .. } | Unless { effects, .. } => {
+            effects.iter().find_map(|x| harms(x, is_them))
+        }
+        _ => None,
+    }
+}
+
+/// Set the chooser hint of the first `ChooseCards` in `out` from the effects after it: the
+/// chosen cards are harmed ("destroy the chosen creature") or spared ("destroy all others").
+fn mark_choice_harm(out: &mut [Effect]) {
+    let Some(i) = out
+        .iter()
+        .position(|e| matches!(e, Effect::ChooseCards { .. }))
+    else {
+        return;
+    };
+    let chosen = |o: &ObjRef| {
+        matches!(o, ObjRef::Chosen)
+            || matches!(o, ObjRef::Each(s) if s.chosen_card == Some(true)
+                || s.or.iter().any(|x| x.chosen_card == Some(true)))
+    };
+    let others = |o: &ObjRef| {
+        matches!(o, ObjRef::Each(s) if s.chosen_card == Some(false)
+            || s.or.iter().any(|x| x.chosen_card == Some(false)))
+    };
+    let mut verdict = None;
+    for e in &out[i + 1..] {
+        if let Some(h) = harms(e, &chosen) {
+            verdict = Some(h);
+            break;
+        }
+        if let Some(h) = harms(e, &others) {
+            verdict = Some(!h);
+            break;
+        }
+    }
+    if let Effect::ChooseCards { harmful, .. } = &mut out[i] {
+        *harmful = verdict.unwrap_or(false);
+    }
+}
+
+/// Effects that neither move objects nor change the resolution's remembered objects.
+fn keeps_previous(e: &Effect) -> bool {
+    match e {
+        Effect::Draw { .. }
+        | Effect::GainLife { .. }
+        | Effect::LoseLife { .. }
+        | Effect::DamageTarget { .. }
+        | Effect::DamagePlayers { .. }
+        | Effect::DamageEach { .. }
+        | Effect::DamageFrom { .. }
+        | Effect::Tap { .. }
+        | Effect::Untap { .. }
+        | Effect::Pump { .. }
+        | Effect::PumpBy { .. }
+        | Effect::AddCounters { .. }
+        | Effect::AddNamedCounters { .. }
+        | Effect::PlayerCounters { .. }
+        | Effect::AddMana { .. }
+        | Effect::GainProtection { .. } => true,
+        Effect::If {
+            effects, otherwise, ..
+        } => effects.iter().all(keeps_previous) && otherwise.iter().all(keeps_previous),
+        Effect::May { effects }
+        | Effect::Unless { effects, .. }
+        | Effect::PayThen { effects, .. } => effects.iter().all(keeps_previous),
+        _ => false,
     }
 }
 
@@ -4087,8 +4792,8 @@ fn keyword_line(
                 _ => match amt.parse::<i32>() {
                     Ok(n) => (n, false),
                     Err(_) => {
-                        fail(format!("etbCounter amount {amt}"));
-                        return None;
+                        kw::etb_counter_amount(&kind, amt, fd, fd_svars)?;
+                        return Some(LineStatus::Implemented);
                     }
                 },
             };
@@ -4319,6 +5024,7 @@ fn keyword_line(
                     iter_player: false,
                     self_trigger: false,
                     cast_trigger: false,
+                    chosen_zone: None,
                     block_trigger: false,
                     blocker_self: false,
                     peeked_one: false,
@@ -4387,6 +5093,11 @@ fn keyword_line(
         "CARDNAME enters tapped." | "CARDNAME enters the battlefield tapped." => {
             fd.enters_tapped = true
         }
+        "Morph" | "Megamorph" | "Disguise" => return kw::morph(head, arg, fd),
+        "MayEffectFromOpeningHand" => return kw::opening_hand(arg, fd, fd_svars),
+        "Protection" | "Protection from each color" | "Protection from everything" => {
+            return kw::protection(head, arg, fd)
+        }
         _ => {
             fail(format!("keyword {head}"));
             return None;
@@ -4396,20 +5107,61 @@ fn keyword_line(
 }
 
 /// Translate IsPresent / CheckSVar / Condition parameters into a condition.
+/// A Forge comparison ("GE3", default "GE1") as an inclusive range.
+fn cmp_range(s: Option<&String>) -> Option<(u32, Option<u32>)> {
+    let s = s.map(|x| x.as_str()).unwrap_or("GE1");
+    if s.len() < 3 {
+        return None;
+    }
+    let (op, n) = s.split_at(2);
+    let n: u32 = n.parse().ok()?;
+    Some(match op {
+        "GE" => (n, None),
+        "EQ" => (n, Some(n)),
+        "LE" => (0, Some(n)),
+        "LT" => (0, Some(n.checked_sub(1)?)),
+        "GT" => (n + 1, None),
+        _ => return None,
+    })
+}
+
 fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Condition>> {
-    let cmp = |s: Option<&String>| -> Option<(u32, Option<u32>)> {
-        let s = s.map(|x| x.as_str()).unwrap_or("GE1");
-        let (op, n) = s.split_at(2);
-        let n: u32 = n.parse().ok()?;
-        Some(match op {
-            "GE" => (n, None),
-            "EQ" => (n, Some(n)),
-            "LE" => (0, Some(n)),
-            "LT" => (0, Some(n.checked_sub(1)?)),
-            "GT" => (n + 1, None),
-            _ => return None,
-        })
-    };
+    // Several restrictions at once: each translated separately, all must hold.
+    let groups: [&[&str]; 3] = [
+        &[
+            "IsPresent",
+            "PresentCompare",
+            "PresentDefined",
+            "PresentZone",
+            "PresentPlayer",
+        ],
+        &["CheckSVar", "SVarCompare"],
+        &["Condition"],
+    ];
+    let present: Vec<&[&str]> = groups
+        .iter()
+        .copied()
+        .filter(|g| p.contains_key(g[0]))
+        .collect();
+    if present.len() > 1 {
+        let mut all = vec![];
+        for g in present {
+            let q: BTreeMap<String, String> = p
+                .iter()
+                .filter(|(k, _)| g.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if let Some(c) = condition_one(&q, face)? {
+                all.push(c);
+            }
+        }
+        return Some(Some(Condition::All(all)));
+    }
+    condition_one(p, face)
+}
+
+fn condition_one(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Condition>> {
+    let cmp = cmp_range;
     if let (Some(ip), Some("Self")) = (
         p.get("IsPresent"),
         p.get("PresentDefined").map(|s| s.as_str()),
@@ -4540,7 +5292,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                     "Card.Self" | "Card.Self+Creature" | "Creature.Self",
                 ) => TriggerEvent::DiesSelf,
                 ("Battlefield", "Graveyard", v) => {
-                    TriggerEvent::Dies(valid(v).filter(|s| s.or.is_empty())?)
+                    TriggerEvent::Dies(lki_free(valid(v).filter(|s| s.or.is_empty())?)?)
                 }
                 (_, "Battlefield", v) => {
                     let s = valid(v)?;
@@ -4567,7 +5319,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                         TriggerEvent::LeavesSelf(to)
                     } else {
                         TriggerEvent::Leaves {
-                            filter: valid(v)?,
+                            filter: lki_free(valid(v)?)?,
                             to,
                         }
                     }
@@ -4589,7 +5341,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             ) {
                 (_, "Battlefield") => TriggerEvent::Enters(valid(vcs)?),
                 ("Battlefield", "Graveyard") => {
-                    TriggerEvent::Dies(valid(vcs).filter(|s| s.or.is_empty())?)
+                    TriggerEvent::Dies(lki_free(valid(vcs).filter(|s| s.or.is_empty())?)?)
                 }
                 (o, d) => {
                     fail(format!("trigger ChangesZoneAll {o}->{d}"));
@@ -4608,6 +5360,13 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             TriggerEvent::YouCastTargetingSelf(valid(vc.unwrap_or("Card"))?)
         }
         "Cycled" if vc == Some("Card.Self") => TriggerEvent::CycledSelf,
+        "TurnFaceUp" => kw::turned_face_up(vc?)?,
+        "Transformed" => match kw::turned_face_up(vc?)? {
+            TriggerEvent::Kw(crate::kwext::KwTrigger::TurnedFaceUp(s)) => {
+                TriggerEvent::Kw(crate::kwext::KwTrigger::Transformed(s))
+            }
+            e => e,
+        },
         "Taps" if vc == Some("Card.Self") => TriggerEvent::BecomesTappedSelf,
         "BecomesTarget"
             if p.get("ValidTarget")
@@ -4918,7 +5677,64 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
     })
 }
 
+/// A static with an "as long as" restriction: the inner static, applied while it holds.
+fn conditional_static(
+    p: &BTreeMap<String, String>,
+    face: &ForgeFace,
+    fd: &mut FaceDef,
+) -> Option<()> {
+    let cond = condition(p, face)?.unwrap();
+    let mut q = p.clone();
+    for k in [
+        "IsPresent",
+        "PresentCompare",
+        "PresentDefined",
+        "PresentZone",
+        "PresentPlayer",
+        "CheckSVar",
+        "SVarCompare",
+        "Condition",
+    ] {
+        q.remove(k);
+    }
+    let mut tmp = fd.clone();
+    tmp.statics.clear();
+    let kw_before = tmp.keywords;
+    static_line(&q, face, &mut tmp)?;
+    if tmp.keywords != kw_before && tmp.statics.is_empty() && tmp.cda_count.is_none() {
+        // "As long as ..., this has flying": a conditional self keyword grant.
+        let added = KeywordSet(tmp.keywords.0 & !kw_before.0);
+        tmp.statics.push(StaticDef::Buff {
+            scope: crate::behavior::BuffScope::SelfOnly,
+            power: Amount::N(0),
+            toughness: Amount::N(0),
+            negate: (false, false),
+            keywords: added,
+        });
+        tmp.keywords = kw_before;
+    }
+    if tmp.keywords != kw_before || tmp.statics.len() != 1 || tmp.cda_count.is_some() {
+        fail("conditional self keyword");
+        return None;
+    }
+    let inner = tmp.statics.pop().unwrap();
+    fd.statics.push(StaticDef::Conditional {
+        condition: cond,
+        inner: Box::new(inner),
+    });
+    Some(())
+}
+
 fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef) -> Option<()> {
+    if matches!(
+        p.get("Mode").map(|s| s.as_str()),
+        Some("Continuous" | "CantBlockBy" | "CantAttack" | "CantBlock" | "CantAttack,CantBlock")
+    ) && (p.contains_key("IsPresent")
+        || p.contains_key("CheckSVar")
+        || p.contains_key("Condition"))
+    {
+        return conditional_static(p, face, fd);
+    }
     match p.get("Mode")?.as_str() {
         "AlternativeCost" => {
             known_or_fail(
@@ -4933,6 +5749,8 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                     "IsPresent",
                     "PresentCompare",
                     "Condition",
+                    "CheckSVar",
+                    "SVarCompare",
                 ],
             )?;
             let self_spell = p.get("ValidSA").map(|s| s == "Spell.Self").unwrap_or(false)
@@ -4990,19 +5808,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             if exile.is_some() || sac.is_some() {
                 set_static_note("the card exiled or permanent sacrificed for the alternative cost is chosen by a fixed rule (lowest mana value)");
             }
-            let mut q = p.clone();
-            q.remove("Condition");
-            let mut cond = condition(&q, face)?;
-            if let Some(c) = p.get("Condition") {
-                let mut q2 = BTreeMap::new();
-                q2.insert("Condition".to_string(), c.clone());
-                let c2 = condition(&q2, face)?;
-                if cond.is_some() && c2.is_some() {
-                    fail("several alternative cost conditions");
-                    return None;
-                }
-                cond = cond.or(c2);
-            }
+            let cond = condition(p, face)?;
             fd.alt_costs.push(AltCost {
                 cost,
                 condition: cond,
@@ -5165,6 +5971,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             fd.statics
                 .push(StaticDef::FlashFor(valid(p.get("ValidCard")?)?));
         }
+        "RaiseCost" => kw::raise_cost(p, face, fd)?,
         m if m != "Continuous" && m != "ReduceCost" => {
             fail(format!("static {m}"));
             return None;
@@ -5433,48 +6240,6 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             };
             fd.statics.push(StaticDef::GrantMana { filter, ability: m });
         }
-        "Continuous"
-            if p.contains_key("IsPresent")
-                || p.contains_key("CheckSVar")
-                || p.contains_key("Condition") =>
-        {
-            let cond = condition(p, face)?.unwrap();
-            let mut q = p.clone();
-            for k in [
-                "IsPresent",
-                "PresentCompare",
-                "CheckSVar",
-                "SVarCompare",
-                "Condition",
-            ] {
-                q.remove(k);
-            }
-            let mut tmp = fd.clone();
-            tmp.statics.clear();
-            let kw_before = tmp.keywords;
-            static_line(&q, face, &mut tmp)?;
-            if tmp.keywords != kw_before && tmp.statics.is_empty() && tmp.cda_count.is_none() {
-                // "As long as ..., this has flying": a conditional self keyword grant.
-                let added = KeywordSet(tmp.keywords.0 & !kw_before.0);
-                tmp.statics.push(StaticDef::Buff {
-                    scope: crate::behavior::BuffScope::SelfOnly,
-                    power: Amount::N(0),
-                    toughness: Amount::N(0),
-                    negate: (false, false),
-                    keywords: added,
-                });
-                tmp.keywords = kw_before;
-            }
-            if tmp.keywords != kw_before || tmp.statics.len() != 1 || tmp.cda_count.is_some() {
-                fail("conditional self keyword");
-                return None;
-            }
-            let inner = tmp.statics.pop().unwrap();
-            fd.statics.push(StaticDef::Conditional {
-                condition: cond,
-                inner: Box::new(inner),
-            });
-        }
         "Continuous" => {
             known_or_fail(
                 p,
@@ -5626,7 +6391,9 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                         && sel.counters.is_empty()
                         && sel.basic == false
                         && sel.commander.is_none()
-                        && sel.max_mv.is_none();
+                        && sel.max_mv.is_none()
+                        && sel.not_subtypes.is_empty()
+                        && !sel.uses_state();
                     match fixed_pt {
                         Some((pw, tg)) if simple => {
                             let mut f = Filter {
@@ -5963,6 +6730,11 @@ fn replacement_line(
     if p.get("Event").map(|s| s.as_str()) == Some("DamageDone") {
         return damage_replacement(p, face, fd);
     }
+    if p.get("Event").map(|s| s.as_str()) == Some("Moved")
+        && p.get("Destination").map(|s| s.as_str()) == Some("Graveyard")
+    {
+        return kw::grave_replacement(p, face, fd);
+    }
     if p.get("Event").map(|s| s.as_str()) == Some("Untap")
         && p.get("ValidStepTurnToController").map(|s| s.as_str()) == Some("You")
         && p.get("Layer").map(|s| s.as_str()) == Some("CantHappen")
@@ -6207,6 +6979,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();
+    fd.kx = Default::default();
     let had_cda_note = fd
         .lines
         .iter()
@@ -6259,6 +7032,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             iter_player: false,
             self_trigger: false,
             cast_trigger: false,
+            chosen_zone: None,
             block_trigger: false,
             blocker_self: false,
             peeked_one: false,
@@ -6515,6 +7289,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            chosen_zone: None,
                             block_trigger: false,
                             blocker_self: false,
                             peeked_one: false,
@@ -6656,6 +7431,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 iter_player: false,
                                 self_trigger: false,
                                 cast_trigger: false,
+                                chosen_zone: None,
                                 block_trigger: false,
                                 blocker_self: false,
                                 peeked_one: false,
@@ -6859,6 +7635,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             iter_player: false,
                             self_trigger: false,
                             cast_trigger: false,
+                            chosen_zone: None,
                             block_trigger: false,
                             blocker_self: false,
                             peeked_one: false,

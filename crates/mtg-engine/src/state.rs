@@ -193,6 +193,9 @@ pub struct GameObject {
     /// graveyard.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub effect_cast: u8,
+    /// Turn number on which it entered its current zone.
+    #[serde(default)]
+    pub entered_turn: u32,
 }
 
 fn is_zero_u8(x: &u8) -> bool {
@@ -537,11 +540,35 @@ pub enum Awaiting {
         payer: PlayerId,
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
+        /// The player the effects are bound to (inside "for each player").
+        #[serde(default)]
+        bound: Option<PlayerId>,
     },
     PayThen {
         payer: PlayerId,
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
+    },
+    /// "Choose one": yes takes the first remaining option, no moves on to the next one.
+    ChooseOne {
+        player: PlayerId,
+        #[serde(default)]
+        bound: Option<PlayerId>,
+        options: Vec<(String, Vec<crate::script::Effect>)>,
+    },
+    /// Two piles: yes takes `a`, no takes `b`.
+    TwoPiles {
+        a: Vec<ObjectId>,
+        b: Vec<ObjectId>,
+        chosen: Vec<crate::script::Effect>,
+        unchosen: Vec<crate::script::Effect>,
+        #[serde(default)]
+        bound: Option<PlayerId>,
+    },
+    /// The picked cards are added to the source's chosen cards.
+    ChooseCards {
+        player: PlayerId,
+        remember: bool,
     },
     /// `Effect::DigEx`: the picked cards go to `to`, the rest of `cards` to `rest`.
     DigEx {
@@ -591,6 +618,10 @@ pub struct Resolution {
     #[serde(default)]
     pub target_lki: Vec<(Option<PlayerId>, i32, u32)>,
     pub awaiting: Option<Awaiting>,
+    /// A multi-player discard/sacrifice is being applied player by player: each adds the
+    /// cards it moved to `previous` instead of replacing them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub previous_accum: bool,
 }
 
 /// A temporary or permanent continuous effect created by a spell or ability.
@@ -822,6 +853,9 @@ pub struct GameState {
     /// "Exile ... until this leaves the battlefield": (host, exiled card).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_exiles: Vec<(ObjectId, ObjectId)>,
+    /// Cards chosen for a source object by `Effect::ChooseCards` (source -> chosen cards).
+    #[serde(default, with = "vecmap", skip_serializing_if = "BTreeMap::is_empty")]
+    pub chosen_cards: BTreeMap<ObjectId, Vec<ObjectId>>,
     /// Token definitions by token key (appended to `defs` at game start).
     pub token_defs: BTreeMap<String, DefIdx>,
     /// Incremented whenever battlefield membership or attachment order changes.
@@ -848,6 +882,9 @@ pub struct GameState {
     /// Permanents with combat-restriction statics, per battlefield version.
     #[serde(skip)]
     pub restrict_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,
+    /// State of keyword / replacement mechanics (see `kwext`).
+    #[serde(default)]
+    pub kx: crate::kwext::GameExt,
 }
 
 impl std::fmt::Debug for GameState {
@@ -878,6 +915,9 @@ impl GameState {
         &self.defs[self.obj(id).def as usize]
     }
     pub fn face_of(&self, id: ObjectId) -> &crate::behavior::FaceDef {
+        if self.is_face_down(id) {
+            return &crate::kwext::FACE_DOWN;
+        }
         let o = self.obj(id);
         let d = &self.defs[o.def as usize];
         &d.faces[(o.face as usize).min(d.faces.len() - 1)]

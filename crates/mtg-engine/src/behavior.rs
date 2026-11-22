@@ -423,6 +423,8 @@ pub enum StaticDef {
         negate: (bool, bool),
         keywords: KeywordSet,
     },
+    /// Static abilities of keyword / replacement mechanics (see `kwext`).
+    Kw(crate::kwext::KwStatic),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
@@ -516,6 +518,9 @@ pub struct FaceDef {
     /// Alternative costs (overload, free-if-commander spells).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alt_costs: Vec<crate::script::AltCost>,
+    /// Keyword / replacement mechanics (see `kwext`).
+    #[serde(default)]
+    pub kx: crate::kwext::FaceExt,
     pub lines: Vec<LineReport>,
 }
 
@@ -890,6 +895,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         must_attack: false,
         flashback: None,
         alt_costs: vec![],
+        kx: Default::default(),
         lines: vec![],
     };
     let (p, pok) = parse_pt(&f.power);
@@ -1139,8 +1145,12 @@ pub(crate) fn tier_of(faces: &[FaceDef], notes: &mut Vec<String>, card: &Card, d
     let layout_note = match &card.layout {
         Layout::Split => Some("split card: only the left half can be cast"),
         Layout::Adventure => Some("adventure: only the main card can be cast"),
-        Layout::Flip => Some("flip card: does not flip"),
-        Layout::Transform => Some("transforming card: does not transform"),
+        Layout::Flip if !crate::kwext::faces_change_state(faces) => {
+            Some("flip card: does not flip")
+        }
+        Layout::Transform if !crate::kwext::faces_change_state(faces) => {
+            Some("transforming card: does not transform")
+        }
         Layout::Meld => Some("meld card: does not meld"),
         Layout::Prototype => Some("prototype: only the full version can be cast"),
         Layout::Mutate => Some("mutate: cast only as a normal creature"),
