@@ -5073,6 +5073,7 @@ fn keyword_line(
         }
         "Morph" | "Megamorph" | "Disguise" => return kw::morph(head, arg, fd),
         "MayEffectFromOpeningHand" => return kw::opening_hand(arg, fd, fd_svars),
+        "Cumulative upkeep" => return kw::cumulative_upkeep(arg, fd),
         "Protection" | "Protection from each color" | "Protection from everything" => {
             return kw::protection(head, arg, fd)
         }

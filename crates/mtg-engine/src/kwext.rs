@@ -130,6 +130,9 @@ pub enum KwEffect {
     SetState { flip: bool },
     /// The objects, put onto the battlefield by the next effect, enter transformed.
     EnterTransformed { what: ObjRef },
+    /// Cumulative upkeep: put an age counter on this, then sacrifice it unless you pay `cost`
+    /// for each age counter on it.
+    CumulativeUpkeep { cost: ManaCost },
 }
 
 impl KwEffect {
@@ -142,6 +145,7 @@ impl KwEffect {
             KwEffect::SetState { flip: true } => "flip this".into(),
             KwEffect::SetState { flip: false } => "transform this".into(),
             KwEffect::EnterTransformed { what } => format!("{what:?} enters transformed"),
+            KwEffect::CumulativeUpkeep { cost } => format!("cumulative upkeep {cost}"),
         }
     }
     /// Shift target indices by `k` (multi-target expansion).
@@ -157,7 +161,9 @@ impl KwEffect {
                     *i += k;
                 }
             }
-            KwEffect::TurnFaceUp | KwEffect::SetState { .. } => {}
+            KwEffect::TurnFaceUp
+            | KwEffect::SetState { .. }
+            | KwEffect::CumulativeUpkeep { .. } => {}
         }
     }
 }
@@ -531,6 +537,33 @@ impl GameState {
                 }
             }
             KwEffect::SetState { flip } => self.kx_set_state(r.source, flip),
+            KwEffect::CumulativeUpkeep { cost } => {
+                let here = self
+                    .try_obj(r.source)
+                    .map(|o| o.zone == Zone::Battlefield)
+                    .unwrap_or(false);
+                if here {
+                    let age = CounterKind::named("AGE");
+                    let n = self.modified_quantity(r.source, Some(age), 1);
+                    let c = self.obj_mut(r.source).counters.entry(age).or_insert(0);
+                    *c += n;
+                    let k = (*c).clamp(0, 50) as u32;
+                    let mut total = ManaCost::generic(0);
+                    for _ in 0..k {
+                        total = total.plus(&cost);
+                    }
+                    r.queue.push((
+                        crate::script::Effect::Unless {
+                            payer: crate::script::PlayerRef::You,
+                            cost: total,
+                            effects: vec![crate::script::Effect::SacrificeObj {
+                                what: ObjRef::This,
+                            }],
+                        },
+                        None,
+                    ));
+                }
+            }
             KwEffect::EnterTransformed { what } => {
                 for o in self.objects_of(&what, r) {
                     if self.try_obj(o).is_some() && !self.kx.enter_transformed.contains(&o) {

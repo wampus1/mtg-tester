@@ -407,3 +407,23 @@ pub(super) fn prevent_some(rp: &BTreeMap<String, String>) -> Option<String> {
     let n: u32 = rp.get("Amount")?.parse().ok()?;
     Some(format!("minus:{n}"))
 }
+
+/// "K:Cumulative upkeep:<mana>".
+pub(super) fn cumulative_upkeep(arg: &str, fd: &mut FaceDef) -> Option<LineStatus> {
+    let cost_s = arg.split(':').next().unwrap_or("");
+    if cost_s.contains('<') || cost_s.is_empty() {
+        fail("cumulative upkeep with a non-mana cost");
+        return None;
+    }
+    let cost = mana_cost(cost_s)?;
+    fd.triggers.push(TriggerDef {
+        condition: None,
+        event: TriggerEvent::UpkeepYours,
+        targets: vec![],
+        effects: vec![Effect::Kw(KwEffect::CumulativeUpkeep { cost })],
+        text: format!("Cumulative upkeep {cost_s}"),
+        modes: vec![],
+        once_per_turn: false,
+    });
+    Some(LineStatus::Implemented)
+}

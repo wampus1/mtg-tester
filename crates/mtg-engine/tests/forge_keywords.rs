@@ -503,3 +503,36 @@ fn fog_effect_and_partial_prevention() {
         "noncombat damage still dealt (minus one)"
     );
 }
+
+#[test]
+fn cumulative_upkeep_sacrifices_when_unpaid() {
+    let d = fdef(
+        "Test Mammoth",
+        "{1}{G}",
+        "Creature — Bear",
+        Some(("5", "5")),
+        None,
+        "K:Cumulative upkeep:1",
+    );
+    assert_eq!(d.tier, Tier::A, "{:?}", d.front().lines);
+    let mut w = world(vec![d], &["Test Mammoth", "Forest"], &[], &[]);
+    let st = &mut w.st;
+    pass_until(st, Step::Main1, 2);
+    let id = on_battlefield(st, "Test Mammoth");
+    assert_eq!(
+        id.len(),
+        1,
+        "first upkeep: one age counter, paid with the Forest"
+    );
+    let age = st
+        .obj(id[0])
+        .counters
+        .get(&CounterKind::named("AGE"))
+        .copied();
+    assert_eq!(age, Some(1));
+    pass_until(st, Step::Main1, 3);
+    assert!(
+        on_battlefield(st, "Test Mammoth").is_empty(),
+        "two age counters: {{2}} can't be paid with one Forest"
+    );
+}
