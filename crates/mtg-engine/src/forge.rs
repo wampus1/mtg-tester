@@ -4067,6 +4067,7 @@ fn keyword_line(
             fd.enters_tapped = true
         }
         "Morph" | "Megamorph" | "Disguise" => return kw::morph(head, arg, fd),
+        "MayEffectFromOpeningHand" => return kw::opening_hand(arg, fd, fd_svars),
         "Protection" | "Protection from each color" | "Protection from everything" => {
             return kw::protection(head, arg, fd)
         }
@@ -5653,6 +5654,11 @@ fn replacement_line(
 ) -> Option<LineStatus> {
     if p.get("Event").map(|s| s.as_str()) == Some("DamageDone") {
         return damage_replacement(p, face, fd);
+    }
+    if p.get("Event").map(|s| s.as_str()) == Some("Moved")
+        && p.get("Destination").map(|s| s.as_str()) == Some("Graveyard")
+    {
+        return kw::grave_replacement(p, face, fd);
     }
     if p.get("Event").map(|s| s.as_str()) == Some("Untap")
         && p.get("ValidStepTurnToController").map(|s| s.as_str()) == Some("You")

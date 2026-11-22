@@ -409,7 +409,15 @@ impl GameState {
     /// Move an object to another zone. It becomes a new object (rule 400.7); returns the new id.
     /// Library destination: `top` = true puts it on top, otherwise on the bottom.
     pub fn move_to(&mut self, id: ObjectId, to: Zone, top: bool) -> ObjectId {
-        let to = self.kx_redirect(id, to);
+        let to = {
+            let t = self.kx_redirect(id, to);
+            if t != to && matches!(t, Zone::Library(_)) {
+                if let Zone::Library(p) = t {
+                    self.kx.shuffle_after.push(p);
+                }
+            }
+            t
+        };
         let old = self.obj(id).clone();
         let from = old.zone;
         if from == Zone::Battlefield || to == Zone::Battlefield {
@@ -667,6 +675,7 @@ impl GameState {
             }
         }
         // Everyone kept: begin the first turn.
+        self.kx_opening_hands();
         self.flow = Flow::StepStart;
         let first = self.first_active_seat().unwrap_or(0);
         self.begin_turn(first);

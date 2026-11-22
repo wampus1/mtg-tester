@@ -439,3 +439,38 @@ fn protection_from_a_card_type() {
     );
     assert!(activate(st, "Test Zap", 0, |t| t == [Target::Object(bear)]));
 }
+
+#[test]
+fn graveyard_replacements() {
+    let rip = fdef("Test Peace", "{1}{W}", "Enchantment", None, None, "R:Event$ Moved | ActiveZones$ Battlefield | Destination$ Graveyard | ValidCard$ Card.OppOwn | ReplaceWith$ Exile | Description$ Opponents' cards are exiled instead.\nSVar:Exile:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Exile | Defined$ ReplacedCard");
+    let colossus = fdef("Test Colossus", "{12}", "Artifact Creature — Golem", Some(("11", "11")), None, "R:Event$ Moved | Destination$ Graveyard | ValidCard$ Card.Self | ReplaceWith$ DBShuffle | Description$ Shuffle it into its owner's library instead.\nSVar:DBShuffle:DB$ ChangeZone | Hidden$ True | Origin$ All | Destination$ Library | Defined$ ReplacedCard | Reveal$ True | Shuffle$ True");
+    for d in [&rip, &colossus] {
+        assert_eq!(d.tier, Tier::A, "{}: {:?}", d.name, d.front().lines);
+    }
+    let mut w = world(
+        vec![rip, colossus],
+        &["Test Peace", "Bear", "Test Colossus"],
+        &["Bear"],
+        &[],
+    );
+    let st = &mut w.st;
+    let lib = st.zones.library[0].len();
+    for id in st.zones.battlefield.clone() {
+        if st.is_creature(id) {
+            let owner = st.obj(id).owner;
+            st.move_to(id, Zone::Graveyard(owner), false);
+        }
+    }
+    assert_eq!(
+        st.zones.graveyard[0].len(),
+        1,
+        "A's bear: A is not an opponent"
+    );
+    assert_eq!(
+        st.zones.graveyard[1].len(),
+        0,
+        "the opponent's bear is exiled"
+    );
+    assert_eq!(st.zones.exile.len(), 1);
+    assert_eq!(st.zones.library[0].len(), lib + 1, "colossus shuffled in");
+}

@@ -30,6 +30,22 @@ pub struct FaceExt {
     /// everything); colors use the protection keywords.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub protections: Vec<Selector>,
+    /// "If this would be put into a graveyard [from the battlefield], put it ... instead".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub self_grave_replace: Option<GraveReplace>,
+    /// "If this is in your opening hand, you may begin the game with it on the battlefield."
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub opening_hand_battlefield: bool,
+}
+
+/// Where a card goes instead of a graveyard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraveReplace {
+    /// Only when it would go there from the battlefield ("would die").
+    #[serde(default)]
+    pub from_battlefield: bool,
+    /// "exile" | "hand" | "library_shuffle"
+    pub to: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +102,12 @@ pub enum KwStatic {
         cost: ManaCost,
         #[serde(default)]
         your_turn: bool,
+    },
+    /// "If a card matching `filter` would be put into a graveyard [from the battlefield],
+    /// put it ... instead" (Rest in Peace, Leyline of the Void, Anafenza).
+    GraveReplace {
+        filter: Selector,
+        replace: GraveReplace,
     },
 }
 
@@ -150,6 +172,9 @@ pub struct GameExt {
     /// Damage dealt to objects this turn: (source, recipient, turn).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub damaged: Vec<(ObjectId, ObjectId, u32)>,
+    /// Libraries to shuffle after a replaced zone change ("shuffle it into its owner's library").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shuffle_after: Vec<PlayerId>,
     /// Face-down spells and permanents.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub face_down: Vec<ObjectId>,
@@ -167,6 +192,12 @@ impl GameState {
     /// After `move_to` moved `old` (in zone `from`) to `new` in zone `to`: a face-down spell
     /// that resolves stays face down; anything else that changes zones is turned face up.
     pub(crate) fn kx_moved(&mut self, old: ObjectId, new: ObjectId, from: Zone, to: Zone) {
+        if let Zone::Library(p) = to {
+            if let Some(i) = self.kx.shuffle_after.iter().position(|&x| x == p) {
+                self.kx.shuffle_after.remove(i);
+                self.shuffle_library(p);
+            }
+        }
         if let Some(i) = self.kx.enter_transformed.iter().position(|&x| x == old) {
             self.kx.enter_transformed.remove(i);
             let d = &self.defs[self.obj(new).def as usize];
@@ -304,6 +335,23 @@ impl GameState {
         }
     }
 
+    /// Before the first turn: opening-hand cards that begin the game on the battlefield
+    /// (always done).
+    pub(crate) fn kx_opening_hands(&mut self) {
+        for p in self.seats.clone() {
+            let cards: Vec<ObjectId> = self
+                .hand(p)
+                .iter()
+                .copied()
+                .filter(|&c| self.face_of(c).kx.opening_hand_battlefield)
+                .collect();
+            for c in cards {
+                let n = self.move_to(c, Zone::Battlefield, false);
+                self.enter_battlefield(n, p);
+            }
+        }
+    }
+
     /// Is permanent `id` protected from source `src` (protection keywords for colors, and the
     /// selector protections of this module)?
     pub fn kx_protected(&self, id: ObjectId, src: Option<ObjectId>) -> bool {
@@ -337,11 +385,49 @@ impl GameState {
         }
     }
 
+    /// "Put it ... instead of into a graveyard": the replacing zone, if any applies.
+    fn kx_grave_replace(&self, id: ObjectId, from: Zone, owner: PlayerId) -> Option<Zone> {
+        let dest = |g: &GraveReplace| -> Option<Zone> {
+            if g.from_battlefield && from != Zone::Battlefield {
+                return None;
+            }
+            Some(match g.to.as_str() {
+                "exile" => Zone::Exile,
+                "hand" => Zone::Hand(owner),
+                _ => Zone::Library(owner),
+            })
+        };
+        if !self.is_face_down(id) {
+            if let Some(g) = &self.face_of(id).kx.self_grave_replace {
+                if let Some(z) = dest(g) {
+                    return Some(z);
+                }
+            }
+        }
+        for s in self.static_sources() {
+            for st in &self.face_of(s).statics {
+                if let StaticDef::Kw(KwStatic::GraveReplace { filter, replace }) = st {
+                    if self.matches(filter, self.obj(s).controller, Some(s), id) {
+                        if let Some(z) = dest(replace) {
+                            return Some(z);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Replacement effects on a zone change: the zone the object actually goes to.
     pub(crate) fn kx_redirect(&self, id: ObjectId, to: Zone) -> Zone {
         let Some(o) = self.try_obj(id) else {
             return to;
         };
+        if let Zone::Graveyard(owner) = to {
+            if let Some(z) = self.kx_grave_replace(id, o.zone, owner) {
+                return z;
+            }
+        }
         if o.zone == Zone::Battlefield
             && matches!(to, Zone::Graveyard(_))
             && self

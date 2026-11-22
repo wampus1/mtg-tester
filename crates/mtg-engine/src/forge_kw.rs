@@ -283,3 +283,116 @@ pub(super) fn protection(head: &str, arg: &str, fd: &mut FaceDef) -> Option<Line
     }
     Some(LineStatus::Implemented)
 }
+
+/// "R:Event$ Moved | Destination$ Graveyard | ReplaceWith$ ...": put it elsewhere instead.
+pub(super) fn grave_replacement(
+    p: &BTreeMap<String, String>,
+    face: &ForgeFace,
+    fd: &mut FaceDef,
+) -> Option<LineStatus> {
+    known_or_fail(
+        p,
+        &[
+            "Event",
+            "Destination",
+            "Origin",
+            "ValidCard",
+            "ReplaceWith",
+            "ActiveZones",
+        ],
+    )?;
+    let from_battlefield = match p.get("Origin").map(|s| s.as_str()) {
+        None => false,
+        Some("Battlefield") => true,
+        Some(o) => {
+            fail(format!("graveyard replacement from {o}"));
+            return None;
+        }
+    };
+    let rw = params(face.svars.get(p.get("ReplaceWith")?)?);
+    let defined_ok = matches!(
+        rw.get("Defined").map(|s| s.as_str()),
+        Some("ReplacedCard") | Some("Self")
+    );
+    let extra = rw.keys().any(|k| {
+        ![
+            "DB",
+            "Hidden",
+            "Origin",
+            "Destination",
+            "Defined",
+            "Reveal",
+            "Shuffle",
+            "StackDescription",
+            "SpellDescription",
+        ]
+        .contains(&k.as_str())
+    });
+    let to = match (
+        rw.get("DB").map(|s| s.as_str()),
+        rw.get("Destination").map(|s| s.as_str()),
+        rw.get("Shuffle").map(|s| s.as_str()),
+    ) {
+        (Some("ChangeZone"), Some("Exile"), None) => "exile",
+        (Some("ChangeZone"), Some("Hand"), None) => "hand",
+        (Some("ChangeZone"), Some("Library"), Some("True")) => "library_shuffle",
+        _ => {
+            fail("graveyard replacement effect");
+            return None;
+        }
+    };
+    if !defined_ok || extra {
+        fail("graveyard replacement effect");
+        return None;
+    }
+    let replace = crate::kwext::GraveReplace {
+        from_battlefield,
+        to: to.into(),
+    };
+    let vc = p.get("ValidCard").map(|s| s.as_str()).unwrap_or("Card");
+    let active_bf = p
+        .get("ActiveZones")
+        .map(|s| s == "Battlefield")
+        .unwrap_or(false);
+    if vc == "Card.Self" && !(active_bf && !from_battlefield) {
+        fd.kx.self_grave_replace = Some(replace);
+        return Some(LineStatus::Implemented);
+    }
+    if !active_bf {
+        fail("graveyard replacement outside the battlefield");
+        return None;
+    }
+    let filter = valid(vc)?;
+    fd.statics
+        .push(StaticDef::Kw(KwStatic::GraveReplace { filter, replace }));
+    Some(LineStatus::Implemented)
+}
+
+/// "K:MayEffectFromOpeningHand:FromHand" (Leylines): begin the game with it on the battlefield.
+pub(super) fn opening_hand(
+    arg: &str,
+    fd: &mut FaceDef,
+    svars: &BTreeMap<String, String>,
+) -> Option<LineStatus> {
+    let sv = params(svars.get(arg)?);
+    let ok = arg == "FromHand"
+        && sv.get("DB").map(|s| s == "ChangeZone").unwrap_or(false)
+        && sv.get("Defined").map(|s| s == "Self").unwrap_or(false)
+        && sv.get("Origin").map(|s| s == "Hand").unwrap_or(false)
+        && sv
+            .get("Destination")
+            .map(|s| s == "Battlefield")
+            .unwrap_or(false)
+        && sv.keys().all(|k| {
+            ["DB", "Defined", "Origin", "Destination", "SpellDescription"].contains(&k.as_str())
+        });
+    if !ok {
+        fail(format!("opening hand effect {arg}"));
+        return None;
+    }
+    fd.kx.opening_hand_battlefield = true;
+    Some(LineStatus::Approximated(
+        "always begins the game on the battlefield when in the opening hand (the choice is fixed)"
+            .into(),
+    ))
+}
