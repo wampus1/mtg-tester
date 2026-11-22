@@ -111,7 +111,126 @@ impl GameState {
                 return false;
             }
         }
-        self.matches_extra(s, id, true)
+        self.matches_extra(s, id, true) && self.matches_state(s, me, src, id, true)
+    }
+
+    /// Checks of the game-state selector fields (history, attachments, computed comparisons).
+    pub(crate) fn matches_state(
+        &self,
+        s: &Selector,
+        me: PlayerId,
+        src: Option<ObjectId>,
+        id: ObjectId,
+        layered: bool,
+    ) -> bool {
+        let o = self.obj(id);
+        if !s.not_subtypes.is_empty() {
+            let tl = if layered {
+                self.types_of(id)
+            } else {
+                self.face_of(id).type_line.clone()
+            };
+            let changeling =
+                self.face_of(id).keywords.has(Keyword::Changeling) && tl.has(CardType::Creature);
+            if s.not_subtypes.iter().any(|st| tl.has_sub(st) || changeling) {
+                return false;
+            }
+        }
+        if s.kicked.map(|k| o.kicked != k).unwrap_or(false) {
+            return false;
+        }
+        if let Some(w) = s.was_cast {
+            let from_ok = match s.cast_from.as_deref() {
+                None => true,
+                Some("hand") => matches!(o.cast_from, Some(Zone::Hand(_))),
+                Some("graveyard") => matches!(o.cast_from, Some(Zone::Graveyard(_))),
+                Some("exile") => matches!(o.cast_from, Some(Zone::Exile)),
+                Some(_) => false,
+            };
+            let cast = (o.was_cast || o.zone == Zone::Stack) && from_ok;
+            if cast != w {
+                return false;
+            }
+        }
+        if let Some(e) = s.entered_this_turn {
+            let entered = o.entered_turn == self.turn.number;
+            if entered != e {
+                return false;
+            }
+        }
+        if let Some(h) = s.has_counters {
+            if o.counters.values().any(|&n| n > 0) != h {
+                return false;
+            }
+        }
+        if s.equipped.is_some() || s.enchanted.is_some() || s.modified.is_some() {
+            let mut equipped = false;
+            let mut enchanted = false;
+            let mut own_aura = false;
+            for &a in &self.zones.battlefield {
+                let ao = self.obj(a);
+                if ao.attached_to != Some(id) {
+                    continue;
+                }
+                let tl = &self.face_of(a).type_line;
+                if tl.has_sub("Equipment") {
+                    equipped = true;
+                }
+                if tl.has_sub("Aura") {
+                    enchanted = true;
+                    if ao.controller == o.controller {
+                        own_aura = true;
+                    }
+                }
+            }
+            let modified = equipped || own_aura || o.counters.values().any(|&n| n > 0);
+            if s.equipped.map(|x| x != equipped).unwrap_or(false)
+                || s.enchanted.map(|x| x != enchanted).unwrap_or(false)
+                || s.modified.map(|x| x != modified).unwrap_or(false)
+            {
+                return false;
+            }
+        }
+        if let Some(d) = s.damaged {
+            if (o.zone == Zone::Battlefield && o.damage > 0) != d {
+                return false;
+            }
+        }
+        if s.attacked_this_combat.is_some() || s.blocked_this_combat.is_some() {
+            let att = self
+                .combat
+                .as_ref()
+                .map(|c| c.attackers.iter().any(|a| a.id == id))
+                .unwrap_or(false);
+            let blk = self
+                .combat
+                .as_ref()
+                .map(|c| c.blocks.contains_key(&id))
+                .unwrap_or(false);
+            if s.attacked_this_combat.map(|a| a != att).unwrap_or(false)
+                || s.blocked_this_combat.map(|b| b != blk).unwrap_or(false)
+            {
+                return false;
+            }
+        }
+        for (stat, cmp, amount) in &s.compare_amount {
+            let f = self.face_of(id);
+            let v = match stat {
+                crate::script::StatKind::ManaValue => f.mana_cost.mana_value() as i32,
+                crate::script::StatKind::Power if layered && o.zone == Zone::Battlefield => {
+                    self.chars(id).power
+                }
+                crate::script::StatKind::Toughness if layered && o.zone == Zone::Battlefield => {
+                    self.chars(id).toughness
+                }
+                crate::script::StatKind::Power => f.power.unwrap_or(0),
+                crate::script::StatKind::Toughness => f.toughness.unwrap_or(0),
+            };
+            if !cmp.test(v, self.eval_amount(amount, me, src)) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Checks of the extended selector fields (colors, keywords, numeric comparisons, combat
@@ -289,6 +408,7 @@ impl GameState {
             && !(s.remembered && !self.is_temp_remembered(id))
             && self.chosen_ok(s, src, id)
             && self.matches_extra(s, id, false)
+            && self.matches_state(s, me, src, id, false)
     }
 
     pub fn legal_targets(
@@ -596,7 +716,11 @@ impl GameState {
                 return false;
             }
         }
-        self.chosen_ok_face(s, src, f)
+        if s.not_subtypes.iter().any(|st| tl.has_sub(st)) {
+            return false;
+        }
+        let me = self.obj(src).controller;
+        self.chosen_ok_face(s, src, f) && self.matches_state(s, me, Some(src), card, false)
     }
 
     fn chosen_ok_face(&self, s: &Selector, src: ObjectId, f: &crate::behavior::FaceDef) -> bool {
@@ -1006,6 +1130,7 @@ impl GameState {
                         && sel.token.map(|t| t == is_token).unwrap_or(true)
                         && (sel.subtypes.is_empty() || sel.subtypes.iter().any(|st| tl.has_sub(st)))
                         && sel.not_types.iter().all(|t| !tl.has(*t))
+                        && sel.not_subtypes.iter().all(|t| !tl.has_sub(t))
                         && sel.all_types.iter().all(|t| tl.has(*t))
                 }
                 _ => false,

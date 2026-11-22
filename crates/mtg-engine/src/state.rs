@@ -189,6 +189,9 @@ pub struct GameObject {
     /// Alternative cost used to cast this spell (0 = normal cost, k = alt_costs[k-1]).
     #[serde(default)]
     pub alt: u8,
+    /// Turn number on which it entered its current zone.
+    #[serde(default)]
+    pub entered_turn: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

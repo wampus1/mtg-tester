@@ -197,3 +197,42 @@ fn if_you_cant_sacrifice_persists_remembered() {
     let r = on_battlefield(st, "Rusty")[0];
     assert!(st.obj(r).tapped);
 }
+
+#[test]
+fn selector_state_properties() {
+    let purge = fdef("Purge", "{G}", "Sorcery", None, None, "A:SP$ DestroyAll | ValidCards$ Creature.nonHuman+cmcLEX | SpellDescription$ Destroy each non-Human creature with mana value X or less, where X is the number of lands you control.\nSVar:X:Count$Valid Land.YouCtrl");
+    let count = fdef("Count", "{G}", "Instant", None, None, "A:SP$ GainLife | LifeAmount$ X | SpellDescription$ Gain 1 life for each creature with counters.\nSVar:X:Count$Valid Creature.HasCounters");
+    assert_eq!(purge.tier, Tier::A, "{:?}", purge.front().lines);
+    assert_eq!(count.tier, Tier::A, "{:?}", count.front().lines);
+    let guy = mtg_engine::behavior::compile(&card(
+        "Guy",
+        "{W}",
+        "Creature — Human",
+        "",
+        Some(("1", "1")),
+    ));
+    let big = mtg_engine::behavior::compile(&card(
+        "Big",
+        "{3}{G}",
+        "Creature — Bear",
+        "",
+        Some(("4", "4")),
+    ));
+    let mut w = world(
+        vec![purge, count, guy, big],
+        &["Forest", "Forest", "Bear", "Bear", "Guy", "Big"],
+        &[],
+        &["Count", "Purge"],
+    );
+    let st = &mut w.st;
+    let bear = on_battlefield(st, "Bear")[0];
+    st.obj_mut(bear).counters.insert(CounterKind::PlusOne, 1);
+    let life = st.player(0).life;
+    assert!(cast(st, "Count"));
+    assert_eq!(st.player(0).life, life + 1, "one creature has counters");
+    pass_until(st, Step::Main1, 2);
+    assert!(cast(st, "Purge"));
+    assert!(on_battlefield(st, "Bear").is_empty(), "bears destroyed");
+    assert_eq!(on_battlefield(st, "Guy").len(), 1, "Human spared");
+    assert_eq!(on_battlefield(st, "Big").len(), 1, "mana value 4 > 2 lands");
+}

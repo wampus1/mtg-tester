@@ -247,8 +247,19 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "OppOwn",
                         "YouDontCtrl",
                         "IsCommander",
+                        "Self",
+                        "attacking",
+                        "blocking",
+                        "Legendary",
+                        "nonLegendary",
+                        "IsRemembered",
+                        "ChosenType",
+                        "ChosenColor",
                     ]
                     .contains(p)
+                    && !p.starts_with("counters_")
+                    && stat_prop(p).is_none()
+                    && color_prop(p).is_none()
                     && !(p.starts_with("non") && ctype(&p[3..]).flatten().is_some())
             })
             .unwrap_or(expr);
@@ -313,9 +324,18 @@ fn valid_inner(expr: &str) -> Option<Selector> {
                 sel.not_types.push(ctype(x).flatten().unwrap());
                 continue;
             }
-            Some(_) => return None,
+            Some(x) => {
+                // Negated history/state properties.
+                if !state_prop(x, false, &mut sel) {
+                    return None;
+                }
+                continue;
+            }
             None => p,
         };
+        if state_prop(p, true, &mut sel) {
+            continue;
+        }
         match p {
             "YouCtrl" | "YouOwn" => sel.controller = Some(Who::You),
             "OppCtrl" | "OppOwn" | "YouDontCtrl" => sel.controller = Some(Who::Opponents),
@@ -380,6 +400,90 @@ fn valid_inner(expr: &str) -> Option<Selector> {
         }
     }
     Some(sel)
+}
+
+/// Leave/dies triggers match the object after it moved: state and history properties
+/// would need last known information.
+fn lki_free(s: Selector) -> Option<Selector> {
+    if s.uses_state() {
+        fail("leaves/dies trigger on a state property (needs last known information)");
+        return None;
+    }
+    Some(s)
+}
+
+/// Game-state and history properties ("kicked", "wasCastFromYourHand", "HasCounters",
+/// "cmcLEX" with a computed X ...). `want` is false for a negated ("!") property.
+fn state_prop(p: &str, want: bool, sel: &mut Selector) -> bool {
+    let cast = |sel: &mut Selector, from: Option<&str>, by_you: bool| {
+        sel.was_cast = Some(want);
+        sel.cast_from = from.map(|s| s.to_string());
+        if by_you && want && sel.controller.is_none() {
+            sel.controller = Some(Who::You);
+        }
+    };
+    match p {
+        "kicked" => sel.kicked = Some(want),
+        "notkicked" => sel.kicked = Some(!want),
+        "wasCast" => cast(sel, None, false),
+        "wasCastByYou" => cast(sel, None, true),
+        "wasNotCast" => {
+            sel.was_cast = Some(!want);
+        }
+        "wasCastFromHand" | "wasCastFromYourHand" => cast(sel, Some("hand"), false),
+        "wasCastFromYourHandByYou" | "wasCastFromHandByYou" => cast(sel, Some("hand"), true),
+        "wasCastFromGraveyard" | "wasCastFromYourGraveyard" => cast(sel, Some("graveyard"), false),
+        "wasCastFromYourGraveyardByYou" | "wasCastFromGraveyardByYou" => {
+            cast(sel, Some("graveyard"), true)
+        }
+        "wasCastFromExile" => cast(sel, Some("exile"), false),
+        "ThisTurnEntered" => sel.entered_this_turn = Some(want),
+        "HasCounters" => sel.has_counters = Some(want),
+        "equipped" => sel.equipped = Some(want),
+        "enchanted" => sel.enchanted = Some(want),
+        "modified" => sel.modified = Some(want),
+        "wasDealtDamageThisTurn" => sel.damaged = Some(want),
+        "attackedThisCombat" => sel.attacked_this_combat = Some(want),
+        "blockedThisCombat" => sel.blocked_this_combat = Some(want),
+        "attacking" if !want => sel.attacking = Some(false),
+        "blocking" if !want => sel.blocking = Some(false),
+        "tapped" if !want => sel.tapped = Some(false),
+        "untapped" if !want => sel.tapped = Some(true),
+        _ if want && p.starts_with("non") && is_subtype(&p[3..]) && ctype(&p[3..]).is_none() => {
+            sel.not_subtypes.push(p[3..].to_string())
+        }
+        _ if !want && is_subtype(p) && ctype(p).is_none() => sel.not_subtypes.push(p.to_string()),
+        _ if want && stat_amount_prop(p).is_some() => {
+            sel.compare_amount.push(stat_amount_prop(p).unwrap())
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// "cmcLEX" / "powerGTY" where X is an SVar other than the paid X.
+fn stat_amount_prop(p: &str) -> Option<(crate::script::StatKind, crate::script::Cmp, Amount)> {
+    use crate::script::StatKind;
+    let (stat, rest) = if let Some(r) = p.strip_prefix("power") {
+        (StatKind::Power, r)
+    } else if let Some(r) = p.strip_prefix("toughness") {
+        (StatKind::Toughness, r)
+    } else if let Some(r) = p.strip_prefix("cmc") {
+        (StatKind::ManaValue, r)
+    } else {
+        return None;
+    };
+    if rest.len() < 3 || rest[2..].parse::<i32>().is_ok() {
+        return None;
+    }
+    let cmp = crate::script::Cmp::parse(&rest[..2])?;
+    let var = &rest[2..];
+    let body = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
+    if body == "Count$xPaid" {
+        return None;
+    }
+    let a = svar_amount(&body)?;
+    Some((stat, cmp, a))
 }
 
 /// Forge color properties: "White", "nonBlack" -> (color bits, negated).
@@ -4341,7 +4445,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                     "Card.Self" | "Card.Self+Creature" | "Creature.Self",
                 ) => TriggerEvent::DiesSelf,
                 ("Battlefield", "Graveyard", v) => {
-                    TriggerEvent::Dies(valid(v).filter(|s| s.or.is_empty())?)
+                    TriggerEvent::Dies(lki_free(valid(v).filter(|s| s.or.is_empty())?)?)
                 }
                 (_, "Battlefield", v) => {
                     let s = valid(v)?;
@@ -4368,7 +4472,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                         TriggerEvent::LeavesSelf(to)
                     } else {
                         TriggerEvent::Leaves {
-                            filter: valid(v)?,
+                            filter: lki_free(valid(v)?)?,
                             to,
                         }
                     }
@@ -4390,7 +4494,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             ) {
                 (_, "Battlefield") => TriggerEvent::Enters(valid(vcs)?),
                 ("Battlefield", "Graveyard") => {
-                    TriggerEvent::Dies(valid(vcs).filter(|s| s.or.is_empty())?)
+                    TriggerEvent::Dies(lki_free(valid(vcs).filter(|s| s.or.is_empty())?)?)
                 }
                 (o, d) => {
                     fail(format!("trigger ChangesZoneAll {o}->{d}"));
@@ -5427,7 +5531,9 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                         && sel.counters.is_empty()
                         && sel.basic == false
                         && sel.commander.is_none()
-                        && sel.max_mv.is_none();
+                        && sel.max_mv.is_none()
+                        && sel.not_subtypes.is_empty()
+                        && !sel.uses_state();
                     match fixed_pt {
                         Some((pw, tg)) if simple => {
                             let mut f = Filter {

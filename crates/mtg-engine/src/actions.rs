@@ -2157,6 +2157,7 @@ impl GameState {
                     self.obj_mut(new).x = o.x;
                     self.obj_mut(new).kicked = o.kicked;
                     self.obj_mut(new).was_cast = true;
+                    self.obj_mut(new).cast_from = o.cast_from;
                     self.enter_battlefield(new, o.controller);
                     if f.type_line.has_sub("Aura") {
                         if let Some(Target::Object(t)) = o.targets.first() {
@@ -2387,6 +2388,7 @@ impl GameState {
         let o = self.obj_mut(id);
         o.controller = controller;
         o.controlled_since = turn;
+        o.entered_turn = turn;
         o.tapped = f.enters_tapped;
         if !f.enters_tapped {
             let tapped = self.static_sources().into_iter().any(|s| {
