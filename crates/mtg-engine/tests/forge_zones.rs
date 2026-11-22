@@ -216,3 +216,55 @@ fn dig_opponents_library_to_exile_and_rest_to_graveyard() {
     assert_eq!(st.zones.graveyard[0].len(), g + 3, "spell plus two cards");
     ok(st);
 }
+
+#[test]
+fn search_variable_number_to_graveyard_and_library_positions() {
+    let entomb = fdef("Grave Tutor", "{G}", "Instant", None, "A:SP$ ChangeZone | Origin$ Library | Destination$ Graveyard | ChangeType$ Creature | ChangeNum$ X | SpellDescription$ Search for up to X creatures, put them into your graveyard.\nSVar:X:Count$Valid Land.YouCtrl");
+    assert_eq!(entomb.tier, Tier::A, "{:?}", entomb.front().lines);
+    let tuck = fdef("Tuck", "{G}", "Instant", None, "A:SP$ ChangeZone | ValidTgts$ Creature | Origin$ Battlefield | Destination$ Library | LibraryPosition$ 2 | SpellDescription$ Put target creature third from the top.");
+    assert_eq!(tuck.tier, Tier::A, "{:?}", tuck.front().lines);
+    let warp = fdef("Warp", "{G}", "Instant", None, "A:SP$ ChangeZone | ValidTgts$ Permanent | Origin$ Battlefield | Destination$ Library | Shuffle$ True | SpellDescription$ Shuffle target permanent into its owner's library.");
+    assert_eq!(warp.tier, Tier::A, "{:?}", warp.front().lines);
+    let mut w = world(
+        vec![entomb, tuck, warp],
+        &["Forest", "Forest", "Forest"],
+        &["Ogre", "Rock"],
+        &["Grave Tutor", "Tuck", "Warp"],
+    );
+    let st = &mut w.st;
+    for _ in 0..4 {
+        lib_top(st, 0, "Bear");
+    }
+    cast(st, "Grave Tutor");
+    let bears = st.zones.graveyard[0]
+        .iter()
+        .filter(|&&c| st.name(c) == "Bear")
+        .count();
+    assert_eq!(bears, 3, "X = three lands");
+    let ogre = on_battlefield(st, "Ogre")[0];
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Tuck" && targets == &vec![Target::Object(ogre)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert!(on_battlefield(st, "Ogre").is_empty());
+    assert_eq!(st.name(st.library(1)[2]), "Ogre", "third from the top");
+    let l = st.library(1).len();
+    let rock = on_battlefield(st, "Rock")[0];
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Warp" && targets == &vec![Target::Object(rock)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert!(on_battlefield(st, "Rock").is_empty());
+    assert_eq!(
+        st.library(1).len(),
+        l + 1,
+        "shuffled into its owner's library"
+    );
+    ok(st);
+}

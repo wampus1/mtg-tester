@@ -784,6 +784,9 @@ pub enum Effect {
         to: String,
         #[serde(default)]
         tapped: bool,
+        /// As many as possible must be found ("search for a card" with Forge's Mandatory).
+        #[serde(default)]
+        mandatory: bool,
     },
     /// Move objects (permanents, spells, or cards in any zone) to `to`: "hand" (owner's),
     /// "battlefield" (under their owner), "exile", "graveyard", "library:<pos>" (0 = top,

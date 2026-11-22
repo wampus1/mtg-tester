@@ -485,6 +485,12 @@ fn svar_amount(sv: &str) -> Option<Amount> {
             filter: valid(v)?,
         });
     }
+    if let Some(v) = sv.strip_prefix("Count$ValidLibrary ") {
+        return Some(Amount::CountZone {
+            zone: "library".into(),
+            filter: valid(v)?,
+        });
+    }
     if let Some(v) = sv.strip_prefix("Count$ValidHand ") {
         return Some(Amount::CountZone {
             zone: "hand".into(),
@@ -668,7 +674,17 @@ impl<'a> Tx<'a> {
                 filter: valid(vt)?,
                 optional,
             }
-        } else if p.contains_key("TgtZone") || p.contains_key("TargetType") {
+        } else if (p.contains_key("TgtZone")
+            && p.get("TgtZone").map(|s| s.as_str()) != Some("Battlefield"))
+            || p.contains_key("TargetType")
+        {
+            fail(format!(
+                "target zone {}",
+                p.get("TgtZone")
+                    .or(p.get("TargetType"))
+                    .cloned()
+                    .unwrap_or_default()
+            ));
             return None;
         } else {
             match vt.as_str() {
@@ -2361,7 +2377,15 @@ impl<'a> Tx<'a> {
                         return None;
                     }
                 }
-                let origin = p.get("Origin")?.as_str();
+                let origin = match p.get("Origin") {
+                    Some(o) => o.as_str(),
+                    // A defined object moves from wherever it is.
+                    None if p.contains_key("Defined") => "Any",
+                    None => {
+                        fail("ChangeZone without origin");
+                        return None;
+                    }
+                };
                 let dest = p.get("Destination")?.as_str();
                 if let (Some(ch), Some(dp)) = (p.get("Chooser"), p.get("DefinedPlayer")) {
                     // "Look at target opponent's hand and exile a nonland card from it."
@@ -2380,6 +2404,10 @@ impl<'a> Tx<'a> {
                     {
                         fail(format!("ChangeZone chosen {origin}->{dest}"));
                         return None;
+                    }
+                    if p.contains_key("ValidTgts") {
+                        tgt = self.add_target(&p)?;
+                        let _ = tgt;
                     }
                     let they_choose = match ch.as_str() {
                         "You" => false,
@@ -2540,26 +2568,47 @@ impl<'a> Tx<'a> {
                     );
                     return Some(out);
                 } else if origin == "Library" && p.contains_key("ChangeType") {
+                    if p.contains_key("ValidTgts") {
+                        tgt = self.add_target(&p)?;
+                        let _ = tgt;
+                    }
                     let filter = valid(p.get("ChangeType")?)?;
-                    let n: u32 = p
-                        .get("ChangeNum")
-                        .map(|s| s.parse().ok())
-                        .unwrap_or(Some(1))?;
-                    let to = match (dest, p.get("LibraryPosition").map(|s| s.as_str())) {
-                        ("Hand", None) => SearchDest::Hand,
-                        ("Battlefield", None) => SearchDest::Battlefield {
-                            tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false),
-                        },
-                        ("Library", Some("0")) if n == 1 => SearchDest::LibraryTop,
+                    let n_amt = self.amount(p.get("ChangeNum"), 1)?;
+                    let n_fixed: Option<u32> = match &n_amt {
+                        Amount::N(k) if *k >= 0 => Some(*k as u32),
+                        _ => None,
+                    };
+                    let tapped = p.get("Tapped").map(|s| s == "True").unwrap_or(false);
+                    let lpos = p.get("LibraryPosition").map(|s| s.as_str());
+                    let simple = match (dest, lpos, n_fixed) {
+                        ("Hand", None, Some(_)) => Some(SearchDest::Hand),
+                        ("Battlefield", None, Some(_)) => Some(SearchDest::Battlefield { tapped }),
+                        ("Library", Some("0"), Some(1)) => Some(SearchDest::LibraryTop),
+                        _ => None,
+                    };
+                    let to_s = match (dest, lpos) {
+                        ("Hand", None) => "hand".to_string(),
+                        ("Battlefield", None) => "battlefield".to_string(),
+                        ("Graveyard", None) => "graveyard".to_string(),
+                        ("Exile", None) => "exile".to_string(),
+                        ("Library", Some("0")) | ("Library", None) => "library:0".to_string(),
+                        ("Library", Some("-1")) => "library:-1".to_string(),
                         _ => {
                             fail(format!("search destination {dest}"));
                             return None;
                         }
                     };
+                    if p.contains_key("ExileFaceDown") {
+                        self.notes
+                            .push("cards exiled face down are exiled face up".into());
+                    }
                     let who = match p.get("DefinedPlayer").map(|s| s.as_str()) {
                         None | Some("You") => PlayerRef::You,
-                        Some("TargetedController") | Some("TargetedPlayer") => {
+                        Some("TargetedController") | Some("TargetedPlayer") | Some("Targeted") => {
                             PlayerRef::Target(self.targets.len().checked_sub(1)? as u8)
+                        }
+                        Some("TriggeredPlayer") | Some("TriggeredCardController") => {
+                            PlayerRef::EventPlayer
                         }
                         Some(d) => {
                             fail(format!("search DefinedPlayer {d}"));
@@ -2571,8 +2620,51 @@ impl<'a> Tx<'a> {
                             "'its controller may search': the search is always performed".into(),
                         );
                     }
-                    out.push(Effect::Search { filter, n, to, who });
+                    let mandatory = p.get("Mandatory").map(|s| s == "True").unwrap_or(false);
+                    match simple {
+                        Some(to) if !mandatory => out.push(Effect::Search {
+                            filter,
+                            n: n_fixed?,
+                            to,
+                            who,
+                        }),
+                        _ => {
+                            if to_s == "library:0" && n_fixed != Some(1) {
+                                self.notes.push(
+                                    "cards put on top of the library keep their order (not chosen)"
+                                        .into(),
+                                );
+                            }
+                            out.push(Effect::SearchEx {
+                                who,
+                                filter,
+                                n: Some(n_amt),
+                                to: to_s,
+                                tapped,
+                                mandatory,
+                            })
+                        }
+                    }
                 } else if p.contains_key("ValidTgts") && !p.contains_key("ChangeType") {
+                    // Library destination: shuffled in, or at a position (0 = top).
+                    let lib_to: Option<String> =
+                        if p.get("Shuffle").map(|s| s == "True").unwrap_or(false) {
+                            Some("library_shuffle".into())
+                        } else {
+                            match p
+                                .get("LibraryPosition")
+                                .map(|s| s.parse::<i32>().ok())
+                                .unwrap_or(Some(0))
+                            {
+                                Some(k) if k >= -1 => Some(format!("library:{k}")),
+                                _ => {
+                                    if dest == "Library" {
+                                        fail("library position");
+                                    }
+                                    None
+                                }
+                            }
+                        };
                     match (origin, dest) {
                         ("Battlefield", "Exile") => {
                             tgt = self.add_target(&p)?;
@@ -2589,36 +2681,59 @@ impl<'a> Tx<'a> {
                         ("Graveyard", "Hand")
                         | ("Graveyard", "Battlefield")
                         | ("Graveyard", "Library") => {
-                            if dest == "Library"
-                                && p.get("LibraryPosition").map(|s| s.as_str()).unwrap_or("0")
-                                    != "0"
-                            {
-                                fail("graveyard to library position");
-                                return None;
-                            }
                             let mut q = p.clone();
                             q.insert("TgtZone".into(), "Graveyard".into());
                             let t = self.add_target(&q)??;
-                            let to = match dest {
-                                "Hand" => SearchDest::Hand,
-                                "Library" => SearchDest::LibraryTop,
-                                _ => SearchDest::Battlefield { tapped: false },
-                            };
-                            out.push(Effect::ReturnFromGraveyard { target: t, to });
+                            let tapped = p.get("Tapped").map(|s| s == "True").unwrap_or(false);
+                            let gain = p.get("GainControl").map(|s| s == "True").unwrap_or(false);
+                            let own = self.targets[t as usize].filter.controller == Some(Who::You);
+                            match dest {
+                                "Hand" => out.push(Effect::ReturnFromGraveyard {
+                                    target: t,
+                                    to: SearchDest::Hand,
+                                }),
+                                "Battlefield" if !tapped && (gain || own) => {
+                                    out.push(Effect::ReturnFromGraveyard {
+                                        target: t,
+                                        to: SearchDest::Battlefield { tapped: false },
+                                    })
+                                }
+                                "Battlefield" => out.push(Effect::MoveTo {
+                                    what: ObjRef::Target(t),
+                                    to: if gain {
+                                        "battlefield_you".into()
+                                    } else {
+                                        "battlefield".into()
+                                    },
+                                    tapped,
+                                }),
+                                _ => out.push(Effect::MoveTo {
+                                    what: ObjRef::Target(t),
+                                    to: lib_to.clone()?,
+                                    tapped: false,
+                                }),
+                            }
                         }
                         ("Battlefield", "Library") => {
-                            let top = match p.get("LibraryPosition").map(|s| s.as_str()) {
-                                None | Some("0") => true,
-                                Some("-1") => false,
-                                Some(x) => {
-                                    fail(format!("library position {x}"));
-                                    return None;
-                                }
-                            };
                             let t = self.add_target(&p)??;
-                            out.push(Effect::PutOnLibrary {
+                            match lib_to.clone()?.as_str() {
+                                "library:0" | "library:-1" => out.push(Effect::PutOnLibrary {
+                                    what: ObjRef::Target(t),
+                                    top: lib_to.as_deref() == Some("library:0"),
+                                }),
+                                to => out.push(Effect::MoveTo {
+                                    what: ObjRef::Target(t),
+                                    to: to.to_string(),
+                                    tapped: false,
+                                }),
+                            }
+                        }
+                        ("Battlefield", "Graveyard") => {
+                            let t = self.add_target(&p)??;
+                            out.push(Effect::MoveTo {
                                 what: ObjRef::Target(t),
-                                top,
+                                to: "graveyard".into(),
+                                tapped: false,
                             });
                         }
                         ("Graveyard", "Exile") => {
@@ -2627,6 +2742,22 @@ impl<'a> Tx<'a> {
                             let t = self.add_target(&q)??;
                             out.push(Effect::Exile {
                                 what: ObjRef::Target(t),
+                            });
+                        }
+                        ("Stack", "Hand" | "Exile" | "Library" | "Graveyard")
+                            if p.get("TargetType").map(|s| s == "Spell").unwrap_or(false) =>
+                        {
+                            let t = self.add_target(&p)??;
+                            let to = match dest {
+                                "Hand" => "hand".to_string(),
+                                "Exile" => "exile".to_string(),
+                                "Graveyard" => "graveyard".to_string(),
+                                _ => lib_to.clone()?,
+                            };
+                            out.push(Effect::MoveTo {
+                                what: ObjRef::Target(t),
+                                to,
+                                tapped: false,
                             });
                         }
                         (o, d) => {
@@ -2699,13 +2830,46 @@ impl<'a> Tx<'a> {
                     if what == ObjRef::This && origin != "Battlefield" {
                         what = ObjRef::SelfCard;
                     }
+                    if origin == "Stack" && matches!(what, ObjRef::SelfCard) {
+                        fail("ChangeZone of the resolving spell itself");
+                        return None;
+                    }
+                    let gain = p.get("GainControl").map(|s| s == "True").unwrap_or(false);
+                    let tapped = p.get("Tapped").map(|s| s == "True").unwrap_or(false);
                     match dest {
-                        "Battlefield" => out.push(Effect::ReturnToBattlefield {
+                        "Battlefield" if gain => out.push(Effect::MoveTo {
                             what,
-                            tapped: p.get("Tapped").map(|s| s == "True").unwrap_or(false),
+                            to: "battlefield_you".into(),
+                            tapped,
                         }),
+                        "Battlefield" => out.push(Effect::ReturnToBattlefield { what, tapped }),
                         "Exile" => out.push(Effect::Exile { what }),
                         "Hand" => out.push(Effect::Bounce { what }),
+                        "Graveyard" => out.push(Effect::MoveTo {
+                            what,
+                            to: "graveyard".into(),
+                            tapped: false,
+                        }),
+                        "Library" => {
+                            let to = if p.get("Shuffle").map(|s| s == "True").unwrap_or(false) {
+                                "library_shuffle".to_string()
+                            } else {
+                                let pos: i32 = p
+                                    .get("LibraryPosition")
+                                    .map(|s| s.parse().ok())
+                                    .unwrap_or(Some(0))?;
+                                if pos < -1 {
+                                    fail("library position from the bottom");
+                                    return None;
+                                }
+                                format!("library:{pos}")
+                            };
+                            out.push(Effect::MoveTo {
+                                what,
+                                to,
+                                tapped: false,
+                            });
+                        }
                         d => {
                             fail(format!("ChangeZone defined to {d}"));
                             return None;

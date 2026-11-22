@@ -1732,6 +1732,7 @@ impl GameState {
                 for p in self.seats.clone() {
                     let cards: &Vec<ObjectId> = match zone.as_str() {
                         "graveyard" => &self.zones.graveyard[p as usize],
+                        "library" => &self.zones.library[p as usize],
                         _ => &self.zones.hand[p as usize],
                     };
                     n += cards
@@ -3330,6 +3331,7 @@ impl GameState {
                 n,
                 to,
                 tapped,
+                mandatory,
             } => {
                 let Some(&p) = self.players_of(&who, r, bound).first() else {
                     return;
@@ -3356,8 +3358,12 @@ impl GameState {
                     r,
                     p,
                     &purpose,
-                    opts,
-                    0,
+                    opts.clone(),
+                    if mandatory {
+                        max.min(opts.len() as u32)
+                    } else {
+                        0
+                    },
                     max,
                     Awaiting::SearchEx {
                         player: p,
@@ -3372,7 +3378,9 @@ impl GameState {
                 let mut shuffle = vec![];
                 for o in objs {
                     let owner = self.obj(o).owner;
-                    if to == "battlefield" && self.obj(o).zone == Zone::Battlefield {
+                    if to.starts_with("battlefield")
+                        && matches!(self.obj(o).zone, Zone::Battlefield | Zone::Stack)
+                    {
                         continue;
                     }
                     let n = if to == "library_shuffle" {
@@ -3380,6 +3388,11 @@ impl GameState {
                             shuffle.push(owner);
                         }
                         self.move_to(o, Zone::Library(owner), true)
+                    } else if to == "battlefield_you" {
+                        if self.obj(o).zone == Zone::Battlefield {
+                            continue;
+                        }
+                        self.put_card(o, "battlefield", r.controller, tapped)
                     } else {
                         self.put_card(o, &to, owner, tapped)
                     };
