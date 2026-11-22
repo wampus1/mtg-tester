@@ -1673,3 +1673,31 @@ fn divided_damage_assigns_lethal_first() {
         "2 + 2 kills both 2/2s"
     );
 }
+
+#[test]
+fn fireblast_daze_debuff_and_must_attack() {
+    let blast = fdef("Twin Blast", "{4}{R}{R}", "Instant", None, None, "A:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 4 | SpellDescription$ 4 damage to any target.\nS:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ Sac<2/Island> | Description$ You may sacrifice two Islands rather than pay this spell's mana cost.");
+    let ground = fdef("Ground It", "{U}", "Instant", None, None, "A:SP$ Debuff | ValidTgts$ Creature | Keywords$ Flying | SpellDescription$ Target creature loses flying until end of turn.");
+    assert_eq!(blast.tier, Tier::B, "{:?}", blast.faces[0].lines);
+    assert_eq!(ground.tier, Tier::B, "{:?}", ground.faces[0].lines);
+    let mut w = world(
+        vec![blast, ground],
+        &["Island", "Island"],
+        &[],
+        &["Twin Blast"],
+    );
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, alt, targets, .. } if st.name(*card) == "Twin Blast" && *alt > 0 && targets == &[Target::Player(1)]))
+        .expect("castable by sacrificing two Islands");
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(st.player(1).life, 36);
+    assert!(
+        on_battlefield(st, "Island").is_empty(),
+        "both Islands sacrificed"
+    );
+    assert!(st.check_invariants().is_empty());
+}

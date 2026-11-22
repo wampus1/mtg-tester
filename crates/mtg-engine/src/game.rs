@@ -49,6 +49,7 @@ impl GameState {
             resolving: None,
             pending_triggers: vec![],
             eot_pumps: vec![],
+            eot_debuffs: vec![],
             animations: vec![],
             temp_effects: vec![],
             at_end_step: vec![],
@@ -471,6 +472,7 @@ impl GameState {
         self.objects.remove(&id);
         self.declined_commander_moves.retain(|&x| x != id);
         self.eot_pumps.retain(|e| e.object != id);
+        self.eot_debuffs.retain(|e| e.0 != id);
         self.animations.retain(|e| e.object != id);
         let new = self.create_object(old.def, old.owner, to);
         let turn = self.turn.number;
@@ -885,6 +887,7 @@ impl GameState {
                     o.regen_shields = 0;
                 }
                 self.eot_pumps.clear();
+                self.eot_debuffs.clear();
                 if !self.control_until_eot.is_empty() {
                     let turn = self.turn.number;
                     for (id, prev) in std::mem::take(&mut self.control_until_eot) {

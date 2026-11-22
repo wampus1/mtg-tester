@@ -1875,6 +1875,16 @@ impl GameState {
                 .unwrap_or(0),
             Amount::EventAmount => r.event_amount.unwrap_or(0),
             Amount::PreviousCount => r.previous.len() as i32,
+            Amount::EventObjectPower => r
+                .event_object
+                .filter(|&o| self.try_obj(o).is_some())
+                .map(|o| self.chars(o).power.max(0))
+                .unwrap_or(0),
+            Amount::EventObjectManaValue => r
+                .event_object
+                .filter(|&o| self.try_obj(o).is_some())
+                .map(|o| self.face_of(o).mana_cost.mana_value() as i32)
+                .unwrap_or(0),
             Amount::PreviousManaValue => r
                 .previous
                 .iter()
@@ -1931,7 +1941,9 @@ impl GameState {
             Amount::EventAmount
             | Amount::PreviousCount
             | Amount::PreviousManaValue
-            | Amount::PreviousPower => 0,
+            | Amount::PreviousPower
+            | Amount::EventObjectPower
+            | Amount::EventObjectManaValue => 0,
             Amount::YourCounters(k) => *self.player(me).counters.get(k).unwrap_or(&0) as i32,
             Amount::AttackersThisTurn => self.player(me).attackers_this_turn as i32,
             Amount::Opponents => self
@@ -3347,9 +3359,50 @@ impl GameState {
                     ));
                 }
             }
+            Effect::LoseKeywords { what, keywords } => {
+                let mut ks = KeywordSet::default();
+                for k in keywords {
+                    ks.insert(k);
+                }
+                for o in self.objects_of(&what, r) {
+                    self.eot_debuffs.push((o, ks));
+                }
+            }
             Effect::SkipNextUntap { what } => {
                 for o in self.objects_of(&what, r) {
                     self.obj_mut(o).skip_next_untap = true;
+                }
+            }
+            Effect::RevealFromHand {
+                who,
+                filter,
+                n,
+                rule,
+            } => {
+                let n = self.amount(&n, r).max(0) as usize;
+                let me = r.controller;
+                r.previous.clear();
+                for p in self.players_of(&who, r, bound) {
+                    let mut cards: Vec<ObjectId> = self
+                        .hand(p)
+                        .iter()
+                        .copied()
+                        .filter(|&c| self.matches(&filter, me, Some(r.source), c))
+                        .collect();
+                    match rule.as_str() {
+                        "all" => {}
+                        "random" => {
+                            self.rng.shuffle("reveal", &mut cards);
+                            cards.truncate(n);
+                        }
+                        _ => {
+                            cards.sort_by_key(|&c| {
+                                std::cmp::Reverse(self.face_of(c).mana_cost.mana_value())
+                            });
+                            cards.truncate(n);
+                        }
+                    }
+                    r.previous.extend(cards);
                 }
             }
             Effect::RevealHand { who } => {
@@ -3724,6 +3777,7 @@ impl GameState {
                                 let new = self.move_to(o, Zone::Battlefield, false);
                                 self.enter_battlefield(new, r.controller);
                                 self.on_enter(new);
+                                r.previous = vec![new];
                             }
                         }
                     }

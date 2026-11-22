@@ -98,6 +98,7 @@ impl GameState {
             }
             StaticDef::GrantMana { .. }
             | StaticDef::NoMaxHandSize
+            | StaticDef::MustAttack(_)
             | StaticDef::GrantAbility { .. }
             | StaticDef::NoUntap(_)
             | StaticDef::EffectTrigger(_)
@@ -604,6 +605,9 @@ impl GameState {
         for e in self.eot_pumps.iter().filter(|e| e.object == id) {
             c.keywords = c.keywords.union(e.keywords);
             pt_mods.push((e.power, e.toughness));
+        }
+        for (_, ks) in self.eot_debuffs.iter().filter(|e| e.0 == id) {
+            c.keywords = crate::behavior::KeywordSet(c.keywords.0 & !ks.0);
         }
         for (p, t) in pt_mods {
             c.power += p;

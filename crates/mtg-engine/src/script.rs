@@ -282,6 +282,9 @@ pub enum Amount {
     /// About the objects the previous effect moved/remembered: how many, total mana value,
     /// total power.
     PreviousCount,
+    /// Power / mana value of the object that caused the trigger.
+    EventObjectPower,
+    EventObjectManaValue,
     PreviousManaValue,
     PreviousPower,
     /// The amount in the trigger event ("that much damage", "that much life").
@@ -655,6 +658,11 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<Selector>,
     },
+    /// "Target creature loses flying until end of turn."
+    LoseKeywords {
+        what: ObjRef,
+        keywords: Vec<Keyword>,
+    },
     /// "It doesn't untap during its controller's next untap step."
     /// "Gains protection from the color of your choice until end of turn" (choice by a fixed
     /// rule: the most common color among opponents' permanents), or from a given color.
@@ -716,6 +724,15 @@ pub enum Effect {
     },
     SkipNextUntap {
         what: ObjRef,
+    },
+    /// "Reveal a creature card from your hand" / "reveal any number of red cards" / "reveals a
+    /// card at random": the revealed cards from `who`'s hand are remembered. `rule`: "one"
+    /// (highest mana value), "all" (every matching card), "random".
+    RevealFromHand {
+        who: PlayerRef,
+        filter: Selector,
+        n: Amount,
+        rule: String,
     },
     /// "Target player reveals their hand": the revealed cards are remembered.
     RevealHand {
@@ -1300,6 +1317,12 @@ pub struct AltCost {
     /// Sacrifice a permanent matching this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sacrifice: Option<Selector>,
+    /// How many to sacrifice (Fireblast: two Mountains); 0 means 1.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub sacrifice_n: u32,
+    /// Return N permanents you control matching this to their owner's hand (Daze).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_to_hand: Option<(u32, Selector)>,
 }
 
 fn is_zero_u32(x: &u32) -> bool {
@@ -1429,6 +1452,8 @@ pub fn describe(e: &Effect) -> String {
         Amount::Opponents => "the number of opponents".into(),
         Amount::YourCounters(k) => format!("your {} counters", k.to_lowercase()),
         Amount::PreviousCount => "the number of those cards".into(),
+        Amount::EventObjectPower => "its power".into(),
+        Amount::EventObjectManaValue => "its mana value".into(),
         Amount::AttackersThisTurn => "the creatures you attacked with this turn".into(),
         Amount::PreviousManaValue => "its mana value".into(),
         Amount::PreviousPower => "its power".into(),
@@ -1469,7 +1494,9 @@ pub fn describe(e: &Effect) -> String {
             format!("{who:?} discards {} ({rule})", amt(n))
         }
         GainProtection { what, .. } => format!("{what:?} gains protection from a color"),
+        LoseKeywords { what, keywords } => format!("{what:?} loses {keywords:?}"),
         SkipNextUntap { what } => format!("{what:?} doesn't untap next untap step"),
+        RevealFromHand { who, rule, .. } => format!("{who:?} reveals card(s) from hand ({rule})"),
         RevealHand { who } => format!("{who:?} reveals their hand"),
         Amass { token, n } => format!("amass {} {}", token.name, amt(n)),
         ExileLinked { what } => format!("exile {what:?} until this leaves the battlefield"),
@@ -1707,6 +1734,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | Discard { who, .. }
             | DiscardSelected { who, .. }
             | TakeFromZone { who, .. }
+            | RevealFromHand { who, .. }
             | GainLife { who, .. }
             | LoseLife { who, .. }
             | DamagePlayers { who, .. }
@@ -1738,6 +1766,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | ExileLinked { what }
             | GainProtection { what, .. }
             | SkipNextUntap { what }
+            | LoseKeywords { what, .. }
             | GainControl { what, .. }
             | PutOnLibrary { what, .. }
             | SacrificeObj { what }

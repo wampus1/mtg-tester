@@ -579,6 +579,16 @@ impl GameState {
         n
     }
 
+    /// A static ability forces this creature to attack each combat if able.
+    pub(crate) fn forced_to_attack(&self, id: ObjectId) -> bool {
+        self.static_sources().into_iter().any(|s| {
+            self.face_of(s).statics.iter().any(|st| match st {
+                StaticDef::MustAttack(scope) => self.in_scope_pub(scope, s, id),
+                _ => false,
+            })
+        })
+    }
+
     /// "Can't cast" restrictions that apply to `p` right now: (source, spell filter).
     pub(crate) fn cast_bans(&self, p: PlayerId) -> Vec<(ObjectId, crate::script::Selector)> {
         let mut out = vec![];
@@ -630,15 +640,22 @@ impl GameState {
             .min_by_key(|&c| self.face_of(c).mana_cost.mana_value())
     }
 
-    fn alt_sac_choice(
+    /// The `n` permanents of `p` matching `sel` with the lowest mana value (fixed rule), or
+    /// fewer if there are not enough.
+    fn alt_perm_choices(
         &self,
         p: PlayerId,
         card: ObjectId,
         sel: &crate::script::Selector,
-    ) -> Option<ObjectId> {
-        self.battlefield_of(p)
+        n: u32,
+    ) -> Vec<ObjectId> {
+        let mut v: Vec<ObjectId> = self
+            .battlefield_of(p)
             .filter(|&c| self.matches(sel, p, Some(card), c))
-            .min_by_key(|&c| self.face_of(c).mana_cost.mana_value())
+            .collect();
+        v.sort_by_key(|&c| (self.face_of(c).mana_cost.mana_value(), c.0));
+        v.truncate(n as usize);
+        v
     }
 
     /// Non-mana parts of an alternative cost (life, exiling a card, sacrificing) can be paid.
@@ -652,7 +669,15 @@ impl GameState {
             && ac
                 .sacrifice
                 .as_ref()
-                .map(|s| self.alt_sac_choice(p, card, s).is_some())
+                .map(|s| {
+                    let n = ac.sacrifice_n.max(1);
+                    self.alt_perm_choices(p, card, s, n).len() == n as usize
+                })
+                .unwrap_or(true)
+            && ac
+                .return_to_hand
+                .as_ref()
+                .map(|(n, s)| self.alt_perm_choices(p, card, s, *n).len() == *n as usize)
                 .unwrap_or(true)
     }
 
@@ -666,9 +691,15 @@ impl GameState {
             }
         }
         if let Some(s) = &ac.sacrifice {
-            if let Some(c) = self.alt_sac_choice(p, card, s) {
+            for c in self.alt_perm_choices(p, card, s, ac.sacrifice_n.max(1)) {
                 let owner = self.obj(c).owner;
                 self.move_to(c, Zone::Graveyard(owner), false);
+            }
+        }
+        if let Some((n, s)) = &ac.return_to_hand {
+            for c in self.alt_perm_choices(p, card, s, *n) {
+                let owner = self.obj(c).owner;
+                self.move_to(c, Zone::Hand(owner), false);
             }
         }
     }
@@ -1478,12 +1509,6 @@ impl GameState {
             }
             Pending::DeclareAttackers { player } => {
                 let combat = self.combat.as_ref().unwrap();
-                let must_missing = self.potential_attackers(*player).into_iter().any(|id| {
-                    self.face_of(id).must_attack && !combat.attackers.iter().any(|a| a.id == id)
-                });
-                if !must_missing {
-                    out.push(Action::FinishDeclaration);
-                }
                 let targets: Vec<AttackTarget> = self
                     .attack_targets(*player)
                     .into_iter()
@@ -1495,6 +1520,16 @@ impl GameState {
                                 .is_some()
                     })
                     .collect();
+                // Creatures that must attack, while some attack is still possible (an
+                // unpayable attack tax means it is not able to).
+                let must_missing = !targets.is_empty()
+                    && self.potential_attackers(*player).into_iter().any(|id| {
+                        (self.face_of(id).must_attack || self.forced_to_attack(id))
+                            && !combat.attackers.iter().any(|a| a.id == id)
+                    });
+                if !must_missing {
+                    out.push(Action::FinishDeclaration);
+                }
                 for id in self.potential_attackers(*player) {
                     if combat.attackers.iter().any(|a| a.id == id) {
                         continue;

@@ -828,6 +828,9 @@ pub struct GameState {
     pub resolving: Option<Resolution>,
     pub pending_triggers: Vec<PendingTrigger>,
     pub eot_pumps: Vec<EotPump>,
+    /// "Loses flying until end of turn": keywords removed from objects until cleanup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eot_debuffs: Vec<(ObjectId, crate::behavior::KeywordSet)>,
     #[serde(default)]
     pub animations: Vec<Animation>,
     #[serde(default)]

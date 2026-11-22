@@ -153,6 +153,21 @@ Approximations added and labelled: channel-style ability cost reductions are ign
 cost is paid); clone extras (Phyrexian Metamorph's artifact type) are not added; "untap up to
 N" picks your lands by a fixed rule.
 
+**Card coverage (round 7).** **Half of commander-legal cards are now playable:** tier A 42.1%
+(45.5% popularity-weighted), B 7.9% (14.4%), so A+B = 50.0% (59.9% weighted). Forge's own engine
+source (forge-game effect classes) is now the reference for script semantics, and Scryfall's API
+for wording and rulings. Added: choice effects ("choose a card", "choose one", Fact or Fiction
+piles, sacrifice all), generalized digs and searches (variable counts, any destination, library
+positions, graveyard alternatives, casting from effects), morph, transform/flip, cost taxes,
+graveyard replacements (Rest in Peace, Leylines incl. opening hand), protection from types,
+fog-style prevention, cumulative upkeep, turn-history amounts (morbid, delirium, domain,
+metalcraft, hellbent), Forge amount arithmetic, granted activated abilities, leaves-the-battlefield,
+heroic, block, attack-alone and becomes-tapped triggers, exile until this leaves, Thoughtseize-style
+discards, divided damage, X/any-number targets, energy, echo, unearth, alternative costs
+(Force of Will, Fireblast, Daze), must-attack statics, "loses <keyword>". New labelled
+approximations: fixed-rule choices (piles, which card is revealed/discarded/sacrificed, divided
+damage), at most five targets for "X/any number of targets", keyword loss ignores timestamps.
+
 **Downloads.** `mtg` without a command sets itself up and opens the browser; the release
 workflow publishes ready-to-run zips (Windows, Mac, Linux) as the latest-build pre-release.
 
@@ -166,7 +181,7 @@ Forge, plugin SDK, packaging).
 
 ## Test suite
 `cargo test --release --workspace`: unit tests (mana solver incl. brute force with duplicate
-sources, RNG, parsing, stats), 13 rules scenarios, 12 effect scenarios, 28 Forge primitive scenarios,
+sources, RNG, parsing, stats), 13 rules scenarios, 12 effect scenarios, Forge primitive, choice, zone, keyword and condition scenario suites,
 fuzz and determinism tests, Forge translation and cross-check tests, goldfish and disruption
 reproducibility, comparison-procedure validation, anomaly and optimizer guard tests. Full-pool
 fuzz with Forge scripts: 1,500 games, 1.56 million actions, 0 invariant violations. CI workflow in `.github/workflows/ci.yml`.

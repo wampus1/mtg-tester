@@ -288,6 +288,8 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// Creatures in scope attack each combat if able.
+    MustAttack(BuffScope),
     /// Permanents in scope have this activated ability ("equipped creature has '{T}: ...'").
     GrantAbility {
         scope: BuffScope,

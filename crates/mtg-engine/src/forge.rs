@@ -159,6 +159,8 @@ struct Tx<'a> {
     multi_min: usize,
     /// The number of targets is X: the j-th target's effects need X >= j+1.
     multi_x: bool,
+    /// The last target declared before the API being translated (its parent's target).
+    parent_target: Option<u8>,
     /// A translated construct is a declared approximation (line becomes tier B).
     approx: bool,
     /// The previous effect remembered the objects it moved ("Defined$ Remembered" refers to them).
@@ -954,6 +956,29 @@ impl<'a> Tx<'a> {
         let last = self.targets.len().checked_sub(1).map(|x| x as u8);
         match sv {
             "Targeted$CardPower" | "TargetedLKI$CardPower" => return last.map(Amount::TargetPower),
+            // The parent ability's target ("target creature you control deals damage equal to
+            // its power to ...").
+            "ParentTargeted$CardPower" | "ParentTargetedLKI$CardPower" => {
+                return self.parent_target.map(Amount::TargetPower)
+            }
+            "ParentTargeted$CardManaCost" => {
+                return self.parent_target.map(Amount::TargetManaValue)
+            }
+            "TriggeredCard$CardPower" | "TriggeredCardLKICopy$CardPower" if self.self_trigger => {
+                return Some(Amount::SourcePower)
+            }
+            "TriggeredCard$CardPower"
+            | "TriggeredCardLKICopy$CardPower"
+            | "TriggeredSpellAbility$CardPower"
+                if self.cast_trigger || self.block_trigger =>
+            {
+                return Some(Amount::EventObjectPower)
+            }
+            "TriggeredCard$CardManaCost" | "TriggeredCardLKICopy$CardManaCost"
+                if self.cast_trigger =>
+            {
+                return Some(Amount::EventObjectManaValue)
+            }
             "Targeted$CardManaCost" | "TargetedLKI$CardManaCost" => {
                 return last.map(Amount::TargetManaValue)
             }
@@ -1337,6 +1362,7 @@ impl<'a> Tx<'a> {
         let mut out = vec![];
         let tgt;
         let n_targets_before = self.targets.len();
+        self.parent_target = n_targets_before.checked_sub(1).map(|x| x as u8);
         let mut peek_one = false;
         macro_rules! allow {
             ($($k:expr),*) => { known_or_fail(&p, &[$($k,)* "Condition", "ConditionDefined", "ConditionCheckSVar", "PlayerTurn", "IsPresent", "PresentCompare", "AdditionalDescription", "ConditionDescription", "NoReveal", "RememberMilled", "RememberTokens", "RememberSacrificed", "RememberDiscarded", "RememberDestroyed", "RememberDamaged", "TargetUnique", "Shuffle", "ConditionSVarCompare", "ConditionPresent", "ConditionCompare", "CheckSVar", "SVarCompare", "ActivationLimit", "ActivationPhases", "RememberChanged", "RememberLKI", "RememberTargets", "Optional", "ValidTgts", "TargetMin", "TargetMax", "Defined", "OptionalDecider", "ActivationZone", "SorcerySpeed", "TgtZone", "TargetType", "UnlessCost", "UnlessPayer", "UnlessSwitched"])? };
@@ -1504,6 +1530,52 @@ impl<'a> Tx<'a> {
                     Effect::Untap { what }
                 });
             }
+            "Reveal" => {
+                allow!(
+                    "RevealValid",
+                    "AnyNumber",
+                    "Random",
+                    "NumCards",
+                    "RememberRevealed"
+                );
+                tgt = self.add_target(&p)?;
+                let who = match (tgt, p.get("Defined").map(|s| s.as_str())) {
+                    (Some(_), _) => self.player(&p, tgt)?,
+                    (None, None) | (None, Some("You")) => PlayerRef::You,
+                    (None, Some(d)) => {
+                        fail(format!("reveal by {d}"));
+                        return None;
+                    }
+                };
+                let rule = if p.get("Random").map(|s| s == "True").unwrap_or(false) {
+                    "random"
+                } else if p.get("AnyNumber").map(|s| s == "True").unwrap_or(false) {
+                    self.notes
+                        .push("'reveal any number': all matching cards are revealed".into());
+                    "all"
+                } else {
+                    if who == PlayerRef::You {
+                        self.notes.push(
+                            "the revealed card is chosen by a fixed rule: highest mana value"
+                                .into(),
+                        );
+                    } else {
+                        fail("reveal chosen by another player");
+                        return None;
+                    }
+                    "one"
+                };
+                let filter = match p.get("RevealValid") {
+                    Some(v) => valid(v)?,
+                    None => Selector::default(),
+                };
+                out.push(Effect::RevealFromHand {
+                    who,
+                    filter,
+                    n: self.amount(p.get("NumCards"), 1)?,
+                    rule: rule.into(),
+                });
+            }
             "RevealHand" => {
                 allow!("RememberRevealed", "Look");
                 tgt = self.add_target(&p)?;
@@ -1661,6 +1733,32 @@ impl<'a> Tx<'a> {
                     condition,
                     effects: then,
                     otherwise,
+                });
+            }
+            "Debuff" => {
+                allow!("Keywords");
+                if p.contains_key("Duration") {
+                    fail("debuff duration");
+                    return None;
+                }
+                let mut kws = vec![];
+                for w in p.get("Keywords")?.split(" & ") {
+                    match Keyword::parse(w.trim()) {
+                        Some(k) => kws.push(k),
+                        None => {
+                            fail(format!("debuff keyword {w}"));
+                            return None;
+                        }
+                    }
+                }
+                tgt = self.add_target(&p)?;
+                let what = self.obj(&p, tgt)?;
+                self.notes.push(
+                    "'loses <keyword>' wins over keywords granted later this turn (timestamps not tracked)".into(),
+                );
+                out.push(Effect::LoseKeywords {
+                    what,
+                    keywords: kws,
                 });
             }
             "Amass" => {
@@ -2287,6 +2385,7 @@ impl<'a> Tx<'a> {
                     multi: 0,
                     multi_min: 0,
                     multi_x: false,
+                    parent_target: None,
                     approx: false,
                     remembered: remember.is_some(),
                     iter_player: false,
@@ -2844,7 +2943,8 @@ impl<'a> Tx<'a> {
                     "Mandatory",
                     "OriginAlternative",
                     "AlternativeMessage",
-                    "ShowCardToActivator"
+                    "ShowCardToActivator",
+                    "AtEOT"
                 );
                 match p.get("Duration").map(|s| s.as_str()) {
                     None => {}
@@ -3236,6 +3336,21 @@ impl<'a> Tx<'a> {
                                     to: lib_to.clone()?,
                                     tapped: false,
                                 }),
+                            }
+                            // "Return it ... sacrifice/exile it at the beginning of the next
+                            // end step."
+                            match (dest, p.get("AtEOT").map(|s| s.as_str())) {
+                                (_, None) => {}
+                                ("Battlefield", Some(w @ ("Sacrifice" | "Exile"))) => {
+                                    out.push(Effect::AtEndStep {
+                                        what: ObjRef::Previous,
+                                        exile: w == "Exile",
+                                    });
+                                }
+                                (_, Some(o)) => {
+                                    fail(format!("ChangeZone AtEOT {o}"));
+                                    return None;
+                                }
                             }
                         }
                         ("Battlefield", "Library") => {
@@ -4366,7 +4481,7 @@ impl<'a> Tx<'a> {
             || p.contains_key("RememberChanged")
             || p.contains_key("RememberTargets")
             || p.contains_key("RememberLKI")
-            || (matches!(api.as_str(), "PeekAndReveal" | "RevealHand")
+            || (matches!(api.as_str(), "PeekAndReveal" | "RevealHand" | "Reveal")
                 && (p.contains_key("RememberRevealed") || p.contains_key("RememberPeeked")));
         self.peeked_one = self.remembered && peek_one;
         self.remembered_target = self.remembered && self.targets.len() > n_targets_before;
@@ -5311,6 +5426,7 @@ fn keyword_line(
                     multi: 0,
                     multi_min: 0,
                     multi_x: false,
+                    parent_target: None,
                     approx: false,
                     remembered: false,
                     iter_player: false,
@@ -6080,6 +6196,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             let cs = p.get("Cost")?;
             // Mana part plus PayLife<N>, ExileFromHand<1/Valid>, Sac<1/Valid/desc>.
             let (mut life, mut exile, mut sac) = (0u32, None, None);
+            let (mut sac_n, mut ret) = (0u32, None);
             let mut mana_parts = vec![];
             for t in cs.split_whitespace() {
                 if let Some(x) = t.strip_prefix("PayLife<").and_then(|x| x.strip_suffix('>')) {
@@ -6101,14 +6218,29 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                     )?);
                 } else if let Some(x) = t.strip_prefix("Sac<").and_then(|x| x.strip_suffix('>')) {
                     let mut it = x.split('/');
-                    if it.next() != Some("1") {
+                    let Some(n) = it.next().and_then(|n| n.parse::<u32>().ok()) else {
                         fail("AlternativeCost with non-mana cost");
                         return None;
-                    }
+                    };
+                    sac_n = n;
                     sac = Some(Selector {
                         controller: Some(Who::You),
                         ..valid(it.next()?)?
                     });
+                } else if let Some(x) = t.strip_prefix("Return<").and_then(|x| x.strip_suffix('>'))
+                {
+                    let mut it = x.split('/');
+                    let Some(n) = it.next().and_then(|n| n.parse::<u32>().ok()) else {
+                        fail("AlternativeCost with non-mana cost");
+                        return None;
+                    };
+                    ret = Some((
+                        n,
+                        Selector {
+                            controller: Some(Who::You),
+                            ..valid(it.next()?)?
+                        },
+                    ));
                 } else if t.contains('<') {
                     fail("AlternativeCost with non-mana cost");
                     return None;
@@ -6121,7 +6253,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             } else {
                 mana_cost(&mana_parts.join(" "))?
             };
-            if exile.is_some() || sac.is_some() {
+            if exile.is_some() || sac.is_some() || ret.is_some() {
                 set_static_note("the card exiled or permanent sacrificed for the alternative cost is chosen by a fixed rule (lowest mana value)");
             }
             let cond = condition(p, face)?;
@@ -6133,6 +6265,8 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 life,
                 exile_from_hand: exile,
                 sacrifice: sac,
+                sacrifice_n: sac_n,
+                return_to_hand: ret,
             });
         }
         "CantBlockBy" => {
@@ -6177,9 +6311,29 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             if p.get("ValidCreature")
                 .map(|s| s == "Card.Self")
                 .unwrap_or(false)
-                && p.len() <= 3 =>
+                && p.keys().all(|k| {
+                    ["Mode", "ValidCreature", "Description", "Secondary"].contains(&k.as_str())
+                }) =>
         {
             fd.must_attack = true;
+        }
+        "MustAttack" => {
+            // "Enchanted creature attacks each combat if able", "creatures your opponents
+            // control attack each combat if able".
+            known_or_fail(p, &["Mode", "ValidCreature"])?;
+            let scope = match p.get("ValidCreature").map(|s| s.as_str()) {
+                Some("Creature.EnchantedBy")
+                | Some("Card.EnchantedBy")
+                | Some("Creature.EquippedBy") => crate::behavior::BuffScope::Attached,
+                Some(v) if !v.contains("Remembered") && !v.contains("Self") => {
+                    crate::behavior::BuffScope::Matching(valid(v)?)
+                }
+                _ => {
+                    fail("static MustAttack");
+                    return None;
+                }
+            };
+            fd.statics.push(StaticDef::MustAttack(scope));
         }
         "CantAttackUnless"
             if p.get("ValidCard").map(|s| s == "Creature").unwrap_or(false)
@@ -7346,6 +7500,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             multi: 0,
             multi_min: 0,
             multi_x: false,
+            parent_target: None,
             approx: false,
             remembered: false,
             iter_player: false,
@@ -7603,6 +7758,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             multi: 0,
                             multi_min: 0,
                             multi_x: false,
+                            parent_target: None,
                             approx: false,
                             remembered: false,
                             iter_player: false,
@@ -7745,6 +7901,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 multi: 0,
                                 multi_min: 0,
                                 multi_x: false,
+                                parent_target: None,
                                 approx: false,
                                 remembered: false,
                                 iter_player: false,
@@ -7949,6 +8106,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             multi: 0,
                             multi_min: 0,
                             multi_x: false,
+                            parent_target: None,
                             approx: false,
                             remembered: false,
                             iter_player: false,
