@@ -98,6 +98,42 @@ pub struct Selector {
     /// fields are then unused).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub or: Vec<Selector>,
+    /// Must have none of these subtypes ("non-Human").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_subtypes: Vec<String>,
+    /// Was (not) kicked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kicked: Option<bool>,
+    /// Was (not) cast; with `cast_from`, cast from that zone ("hand", "graveyard", "exile").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was_cast: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_from: Option<String>,
+    /// Entered the battlefield this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entered_this_turn: Option<bool>,
+    /// Has any counters on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_counters: Option<bool>,
+    /// Equipped / enchanted (by any Equipment / Aura).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equipped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enchanted: Option<bool>,
+    /// Modified: has counters, is equipped, or is enchanted by an Aura its controller controls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<bool>,
+    /// Was dealt damage this turn (has damage marked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged: Option<bool>,
+    /// Attacked / blocked in the current combat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attacked_this_combat: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_this_combat: Option<bool>,
+    /// Comparisons of power, toughness or mana value against a computed amount.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compare_amount: Vec<(StatKind, Cmp, Amount)>,
 }
 
 /// In a selector comparison, "X" of the resolving spell or ability ("mana value X or less").
@@ -150,6 +186,26 @@ impl Cmp {
 }
 
 impl Selector {
+    /// Uses game-state/history fields (evaluated on the object as it is now, so not usable
+    /// where last known information is needed).
+    pub fn uses_state(&self) -> bool {
+        self.kicked.is_some()
+            || self.was_cast.is_some()
+            || self.entered_this_turn.is_some()
+            || self.has_counters.is_some()
+            || self.equipped.is_some()
+            || self.enchanted.is_some()
+            || self.modified.is_some()
+            || self.damaged.is_some()
+            || self.attacked_this_combat.is_some()
+            || self.blocked_this_combat.is_some()
+            || !self.compare_amount.is_empty()
+            || self
+                .or
+                .iter()
+                .any(|o| o.uses_state() || !o.not_subtypes.is_empty())
+    }
+
     /// Needs effective characteristics (keywords, power, colors) to evaluate.
     pub fn needs_chars(&self) -> bool {
         !self.keywords.is_empty()
@@ -235,9 +291,32 @@ pub enum Amount {
         yes: i32,
         no: i32,
     },
+    /// Forge arithmetic on an amount: plus, minus, nminus (n - amount), times, halfup,
+    /// halfdown, negative, limitmax, limitmin.
+    Math {
+        amount: Box<Amount>,
+        op: String,
+        n: i32,
+    },
 }
 
 impl Amount {
+    /// Apply a `Math` operator.
+    pub fn apply_op(op: &str, v: i32, n: i32) -> i32 {
+        match op {
+            "plus" => v + n,
+            "minus" => v - n,
+            "nminus" => n - v,
+            "times" => v * n,
+            "halfup" => (v + 1).div_euclid(2),
+            "halfdown" => v.div_euclid(2),
+            "negative" => -v,
+            "limitmax" => v.min(n),
+            "limitmin" => v.max(n),
+            _ => v,
+        }
+    }
+
     pub fn fixed(n: i32) -> Amount {
         Amount::N(n)
     }
@@ -1064,6 +1143,8 @@ pub enum Condition {
     YourTurn,
     /// It is not the controller's turn.
     NotYourTurn,
+    /// All of these conditions hold.
+    All(Vec<Condition>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1323,6 +1404,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::PreviousPower => "its power".into(),
         Amount::EventAmount => "that much".into(),
         Amount::Compare { yes, no, .. } => format!("{yes} or {no}"),
+        Amount::Math { op, n, .. } => format!("an amount ({op} {n})"),
     };
     match e {
         Draw { who, n } => format!("{who:?} draws {}", amt(n)),

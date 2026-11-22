@@ -188,6 +188,7 @@ impl GameState {
                 chosen_color: None,
                 alt: 0,
                 effect_cast: 0,
+                entered_turn: 0,
             },
         );
         id
@@ -461,8 +462,10 @@ impl GameState {
         self.eot_pumps.retain(|e| e.object != id);
         self.animations.retain(|e| e.object != id);
         let new = self.create_object(old.def, old.owner, to);
+        let turn = self.turn.number;
         {
             let o = self.obj_mut(new);
+            o.entered_turn = turn;
             o.commander = old.commander;
             o.is_token = old.is_token;
             o.controller = if to == Zone::Stack || to == Zone::Battlefield {

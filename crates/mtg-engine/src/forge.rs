@@ -252,8 +252,19 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "OppOwn",
                         "YouDontCtrl",
                         "IsCommander",
+                        "Self",
+                        "attacking",
+                        "blocking",
+                        "Legendary",
+                        "nonLegendary",
+                        "IsRemembered",
+                        "ChosenType",
+                        "ChosenColor",
                     ]
                     .contains(p)
+                    && !p.starts_with("counters_")
+                    && stat_prop(p).is_none()
+                    && color_prop(p).is_none()
                     && !(p.starts_with("non") && ctype(&p[3..]).flatten().is_some())
             })
             .unwrap_or(expr);
@@ -319,9 +330,18 @@ fn valid_inner(expr: &str) -> Option<Selector> {
                 sel.not_types.push(ctype(x).flatten().unwrap());
                 continue;
             }
-            Some(_) => return None,
+            Some(x) => {
+                // Negated history/state properties.
+                if !state_prop(x, false, &mut sel) {
+                    return None;
+                }
+                continue;
+            }
             None => p,
         };
+        if state_prop(p, true, &mut sel) {
+            continue;
+        }
         match p {
             "YouCtrl" | "YouOwn" => sel.controller = Some(Who::You),
             "OppCtrl" | "OppOwn" | "YouDontCtrl" => sel.controller = Some(Who::Opponents),
@@ -388,6 +408,90 @@ fn valid_inner(expr: &str) -> Option<Selector> {
         }
     }
     Some(sel)
+}
+
+/// Leave/dies triggers match the object after it moved: state and history properties
+/// would need last known information.
+fn lki_free(s: Selector) -> Option<Selector> {
+    if s.uses_state() {
+        fail("leaves/dies trigger on a state property (needs last known information)");
+        return None;
+    }
+    Some(s)
+}
+
+/// Game-state and history properties ("kicked", "wasCastFromYourHand", "HasCounters",
+/// "cmcLEX" with a computed X ...). `want` is false for a negated ("!") property.
+fn state_prop(p: &str, want: bool, sel: &mut Selector) -> bool {
+    let cast = |sel: &mut Selector, from: Option<&str>, by_you: bool| {
+        sel.was_cast = Some(want);
+        sel.cast_from = from.map(|s| s.to_string());
+        if by_you && want && sel.controller.is_none() {
+            sel.controller = Some(Who::You);
+        }
+    };
+    match p {
+        "kicked" => sel.kicked = Some(want),
+        "notkicked" => sel.kicked = Some(!want),
+        "wasCast" => cast(sel, None, false),
+        "wasCastByYou" => cast(sel, None, true),
+        "wasNotCast" => {
+            sel.was_cast = Some(!want);
+        }
+        "wasCastFromHand" | "wasCastFromYourHand" => cast(sel, Some("hand"), false),
+        "wasCastFromYourHandByYou" | "wasCastFromHandByYou" => cast(sel, Some("hand"), true),
+        "wasCastFromGraveyard" | "wasCastFromYourGraveyard" => cast(sel, Some("graveyard"), false),
+        "wasCastFromYourGraveyardByYou" | "wasCastFromGraveyardByYou" => {
+            cast(sel, Some("graveyard"), true)
+        }
+        "wasCastFromExile" => cast(sel, Some("exile"), false),
+        "ThisTurnEntered" => sel.entered_this_turn = Some(want),
+        "HasCounters" => sel.has_counters = Some(want),
+        "equipped" => sel.equipped = Some(want),
+        "enchanted" => sel.enchanted = Some(want),
+        "modified" => sel.modified = Some(want),
+        "wasDealtDamageThisTurn" => sel.damaged = Some(want),
+        "attackedThisCombat" => sel.attacked_this_combat = Some(want),
+        "blockedThisCombat" => sel.blocked_this_combat = Some(want),
+        "attacking" if !want => sel.attacking = Some(false),
+        "blocking" if !want => sel.blocking = Some(false),
+        "tapped" if !want => sel.tapped = Some(false),
+        "untapped" if !want => sel.tapped = Some(true),
+        _ if want && p.starts_with("non") && is_subtype(&p[3..]) && ctype(&p[3..]).is_none() => {
+            sel.not_subtypes.push(p[3..].to_string())
+        }
+        _ if !want && is_subtype(p) && ctype(p).is_none() => sel.not_subtypes.push(p.to_string()),
+        _ if want && stat_amount_prop(p).is_some() => {
+            sel.compare_amount.push(stat_amount_prop(p).unwrap())
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// "cmcLEX" / "powerGTY" where X is an SVar other than the paid X.
+fn stat_amount_prop(p: &str) -> Option<(crate::script::StatKind, crate::script::Cmp, Amount)> {
+    use crate::script::StatKind;
+    let (stat, rest) = if let Some(r) = p.strip_prefix("power") {
+        (StatKind::Power, r)
+    } else if let Some(r) = p.strip_prefix("toughness") {
+        (StatKind::Toughness, r)
+    } else if let Some(r) = p.strip_prefix("cmc") {
+        (StatKind::ManaValue, r)
+    } else {
+        return None;
+    };
+    if rest.len() < 3 || rest[2..].parse::<i32>().is_ok() {
+        return None;
+    }
+    let cmp = crate::script::Cmp::parse(&rest[..2])?;
+    let var = &rest[2..];
+    let body = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
+    if body == "Count$xPaid" {
+        return None;
+    }
+    let a = svar_amount(&body)?;
+    Some((stat, cmp, a))
 }
 
 /// Forge color properties: "White", "nonBlack" -> (color bits, negated).
@@ -470,8 +574,65 @@ thread_local! {
     static SVAR_CTX: std::cell::RefCell<BTreeMap<String, String>> = std::cell::RefCell::new(BTreeMap::new());
 }
 
+/// Forge's arithmetic suffix ("Count$Valid Creature/Plus.1"): the base expression and the
+/// operator. `Err` for an operator we do not support.
+fn split_math(sv: &str) -> Result<(&str, Option<(&'static str, i32)>), String> {
+    let Some((base, ops)) = sv.split_once('/') else {
+        return Ok((sv, None));
+    };
+    let ops = ops.split('/').next().unwrap_or("");
+    let (name, num) = match ops.split_once('.') {
+        Some((a, b)) => (a, Some(b)),
+        None => (ops, None),
+    };
+    let n: Option<i32> = num.and_then(|x| x.parse().ok());
+    if num.is_some() && n.is_none() {
+        return Err(format!("amount math {name} by a variable"));
+    }
+    // Order matters: Forge tests with "contains", NMinus before Minus.
+    let op: &'static str = match name {
+        "Plus" => "plus",
+        "NMinus" => "nminus",
+        "Minus" => "minus",
+        "Twice" | "Double" => return Ok((base, Some(("times", 2)))),
+        "Thrice" => return Ok((base, Some(("times", 3)))),
+        "HalfUp" => return Ok((base, Some(("halfup", 0)))),
+        "HalfDown" => return Ok((base, Some(("halfdown", 0)))),
+        "Negative" => return Ok((base, Some(("negative", 0)))),
+        "Times" => "times",
+        "LimitMax" => "limitmax",
+        "LimitMin" => "limitmin",
+        o => return Err(format!("amount math {o}")),
+    };
+    match n {
+        Some(n) => Ok((base, Some((op, n)))),
+        None => Err(format!("amount math {name} without a number")),
+    }
+}
+
+fn with_math(a: Amount, m: Option<(&'static str, i32)>) -> Amount {
+    match m {
+        None => a,
+        Some((op, n)) => Amount::Math {
+            amount: Box::new(a),
+            op: op.into(),
+            n,
+        },
+    }
+}
+
 /// A Forge SVar count expression as an amount (no resolution context needed except X).
 fn svar_amount(sv: &str) -> Option<Amount> {
+    if sv.contains('/') && !sv.starts_with("Count$Compare") {
+        let (base, m) = match split_math(sv) {
+            Ok(x) => x,
+            Err(e) => {
+                fail(e);
+                return None;
+            }
+        };
+        return Some(with_math(svar_amount(base)?, m));
+    }
     if sv == "Count$xPaid" {
         return Some(Amount::X);
     }
@@ -523,25 +684,8 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         let b: i32 = it.next()?.parse().ok()?;
         return Some(Amount::IfKicked(a, b));
     }
-    if let Some(r) = sv.strip_prefix("Count$Compare ") {
-        // "Count$Compare Y GE1.A.B": A if the SVar Y compares true, else B.
-        let mut it = r.split_whitespace();
-        let var = it.next()?;
-        let rest = it.next()?;
-        let mut parts = rest.split('.');
-        let cmpn = parts.next()?;
-        let (yes, no): (i32, i32) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-        let cmp = crate::script::Cmp::parse(cmpn.get(..2)?)?;
-        let n: i32 = cmpn.get(2..)?.parse().ok()?;
-        let inner = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
-        let a = svar_amount(&inner)?;
-        return Some(Amount::Compare {
-            amount: Box::new(a),
-            cmp,
-            n,
-            yes,
-            no,
-        });
+    if sv.starts_with("Count$Compare ") {
+        return compare_amount(sv, &|inner| svar_amount(inner));
     }
     match sv {
         "Count$LifeYouGainedThisTurn" => return Some(Amount::LifeGainedThisTurn),
@@ -557,6 +701,28 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         sv.split([' ', '/']).next().unwrap_or(sv)
     ));
     None
+}
+
+/// "Count$Compare Y GE1.A.B": A if the SVar Y compares true, else B.
+fn compare_amount(sv: &str, inner_amount: &dyn Fn(&str) -> Option<Amount>) -> Option<Amount> {
+    let r = sv.strip_prefix("Count$Compare ")?;
+    let mut it = r.split_whitespace();
+    let var = it.next()?;
+    let rest = it.next()?;
+    let mut parts = rest.split('.');
+    let cmpn = parts.next()?;
+    let (yes, no): (i32, i32) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let cmp = crate::script::Cmp::parse(cmpn.get(..2)?)?;
+    let n: i32 = cmpn.get(2..)?.parse().ok()?;
+    let inner = SVAR_CTX.with(|c| c.borrow().get(var).cloned())?;
+    let a = inner_amount(&inner)?;
+    Some(Amount::Compare {
+        amount: Box::new(a),
+        cmp,
+        n,
+        yes,
+        no,
+    })
 }
 
 fn mana_cost(s: &str) -> Option<ManaCost> {
@@ -580,11 +746,26 @@ impl<'a> Tx<'a> {
             fail(format!("amount {s}"));
             return None;
         };
+        self.svar_value(sv)
+    }
+
+    /// An SVar's expression as an amount, with this ability's context (targets, remembered).
+    fn svar_value(&self, sv: &str) -> Option<Amount> {
+        if sv.contains('/') && !sv.starts_with("Count$Compare") {
+            let (base, m) = match split_math(sv) {
+                Ok(x) => x,
+                Err(e) => {
+                    fail(e);
+                    return None;
+                }
+            };
+            return Some(with_math(self.svar_value(base)?, m));
+        }
         if sv == "Count$xPaid" {
             return Some(Amount::X);
         }
         let last = self.targets.len().checked_sub(1).map(|x| x as u8);
-        match sv.as_str() {
+        match sv {
             "Targeted$CardPower" | "TargetedLKI$CardPower" => return last.map(Amount::TargetPower),
             "Targeted$CardManaCost" | "TargetedLKI$CardManaCost" => {
                 return last.map(Amount::TargetManaValue)
@@ -604,6 +785,9 @@ impl<'a> Tx<'a> {
                 return Some(Amount::PreviousPower)
             }
             _ => {}
+        }
+        if sv.starts_with("Count$Compare ") {
+            return compare_amount(sv, &|inner| self.svar_value(inner));
         }
         svar_amount(sv)
     }
@@ -1389,24 +1573,25 @@ impl<'a> Tx<'a> {
                         who: self.player(&p, tgt)?,
                         n: Amount::N(99),
                     });
-                    if let Some(sub) = p.get("SubAbility") {
-                        let body = self.face.svars.get(sub)?.clone();
-                        out.extend(self.effects(&body, depth + 1)?);
-                    }
-                    return Some(out);
-                }
-                if p.get("Mode").map(|m| m != "TgtChoose").unwrap_or(false) {
+                } else if p.get("Mode").map(|m| m != "TgtChoose").unwrap_or(false) {
                     fail(format!(
                         "discard mode {}",
                         p.get("Mode").cloned().unwrap_or_default()
                     ));
                     return None;
+                } else {
+                    tgt = self.add_target(&p)?;
+                    let n = self.amount(p.get("NumCards"), 1)?;
+                    if p.get("Optional").map(|o| o == "True").unwrap_or(false) && n != Amount::N(1)
+                    {
+                        self.notes
+                            .push("'discard up to N': either N cards or none are discarded".into());
+                    }
+                    out.push(Effect::Discard {
+                        who: self.player(&p, tgt)?,
+                        n,
+                    });
                 }
-                tgt = self.add_target(&p)?;
-                out.push(Effect::Discard {
-                    who: self.player(&p, tgt)?,
-                    n: self.amount(p.get("NumCards"), 1)?,
-                });
             }
             "Sacrifice" => {
                 allow!("SacValid", "Amount");
@@ -3816,7 +4001,23 @@ impl<'a> Tx<'a> {
                     q.insert(to.to_string(), v.clone());
                 }
             }
-            if let Some(c) = condition(&q, self.face)? {
+            let ctx_amount = q
+                .get("CheckSVar")
+                .and_then(|k| self.face.svars.get(k))
+                .filter(|b| {
+                    !q.contains_key("IsPresent") && b.starts_with("Remembered")
+                        || !q.contains_key("IsPresent") && b.starts_with("Targeted")
+                })
+                .cloned();
+            let cond = match ctx_amount {
+                Some(body) => {
+                    let amount = self.svar_value(&body)?;
+                    let (min, max) = cmp_range(q.get("SVarCompare"))?;
+                    Some(Condition::AmountIn { amount, min, max })
+                }
+                None => condition(&q, self.face)?,
+            };
+            if let Some(c) = cond {
                 out = vec![Effect::If {
                     condition: c,
                     effects: out,
@@ -3825,7 +4026,22 @@ impl<'a> Tx<'a> {
             }
         }
         // Objects moved by this effect are "remembered" for the next effect in the chain.
-        self.remembered = p.contains_key("RememberChanged")
+        let api_remembers = match api.as_str() {
+            "Destroy" | "DestroyAll" => p.contains_key("RememberDestroyed"),
+            "Discard" => p.contains_key("RememberDiscarded"),
+            "Sacrifice" => p.contains_key("RememberSacrificed"),
+            _ => false,
+        };
+        // Forge's remembered list lasts until a Cleanup clears it: effects that neither move
+        // objects nor remember anything keep the previous effect's objects available.
+        let keep = self.remembered
+            && !p.keys().any(|k| k.starts_with("Remember"))
+            && !(api == "Cleanup" && p.contains_key("ClearRemembered"))
+            && out.iter().all(keeps_previous);
+        let (was_target, was_peek) = (self.remembered_target, self.peeked_one);
+        self.remembered = keep
+            || api_remembers
+            || p.contains_key("RememberChanged")
             || p.contains_key("RememberTargets")
             || p.contains_key("RememberLKI")
             || (matches!(api.as_str(), "PeekAndReveal" | "RevealHand")
@@ -3834,6 +4050,10 @@ impl<'a> Tx<'a> {
         self.remembered_target = self.remembered && self.targets.len() > n_targets_before;
         if api == "ChooseCard" && p.contains_key("RememberChosen") {
             self.remembered = true;
+        }
+        if keep {
+            self.peeked_one = was_peek;
+            self.remembered_target = was_target;
         }
         if let Some(sub) = p.get("SubAbility") {
             let body = self.face.svars.get(sub)?.clone();
@@ -3938,6 +4158,35 @@ fn mark_choice_harm(out: &mut [Effect]) {
     }
     if let Effect::ChooseCards { harmful, .. } = &mut out[i] {
         *harmful = verdict.unwrap_or(false);
+    }
+}
+
+/// Effects that neither move objects nor change the resolution's remembered objects.
+fn keeps_previous(e: &Effect) -> bool {
+    match e {
+        Effect::Draw { .. }
+        | Effect::GainLife { .. }
+        | Effect::LoseLife { .. }
+        | Effect::DamageTarget { .. }
+        | Effect::DamagePlayers { .. }
+        | Effect::DamageEach { .. }
+        | Effect::DamageFrom { .. }
+        | Effect::Tap { .. }
+        | Effect::Untap { .. }
+        | Effect::Pump { .. }
+        | Effect::PumpBy { .. }
+        | Effect::AddCounters { .. }
+        | Effect::AddNamedCounters { .. }
+        | Effect::PlayerCounters { .. }
+        | Effect::AddMana { .. }
+        | Effect::GainProtection { .. } => true,
+        Effect::If {
+            effects, otherwise, ..
+        } => effects.iter().all(keeps_previous) && otherwise.iter().all(keeps_previous),
+        Effect::May { effects }
+        | Effect::Unless { effects, .. }
+        | Effect::PayThen { effects, .. } => effects.iter().all(keeps_previous),
+        _ => false,
     }
 }
 
@@ -4828,20 +5077,61 @@ fn keyword_line(
 }
 
 /// Translate IsPresent / CheckSVar / Condition parameters into a condition.
+/// A Forge comparison ("GE3", default "GE1") as an inclusive range.
+fn cmp_range(s: Option<&String>) -> Option<(u32, Option<u32>)> {
+    let s = s.map(|x| x.as_str()).unwrap_or("GE1");
+    if s.len() < 3 {
+        return None;
+    }
+    let (op, n) = s.split_at(2);
+    let n: u32 = n.parse().ok()?;
+    Some(match op {
+        "GE" => (n, None),
+        "EQ" => (n, Some(n)),
+        "LE" => (0, Some(n)),
+        "LT" => (0, Some(n.checked_sub(1)?)),
+        "GT" => (n + 1, None),
+        _ => return None,
+    })
+}
+
 fn condition(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Condition>> {
-    let cmp = |s: Option<&String>| -> Option<(u32, Option<u32>)> {
-        let s = s.map(|x| x.as_str()).unwrap_or("GE1");
-        let (op, n) = s.split_at(2);
-        let n: u32 = n.parse().ok()?;
-        Some(match op {
-            "GE" => (n, None),
-            "EQ" => (n, Some(n)),
-            "LE" => (0, Some(n)),
-            "LT" => (0, Some(n.checked_sub(1)?)),
-            "GT" => (n + 1, None),
-            _ => return None,
-        })
-    };
+    // Several restrictions at once: each translated separately, all must hold.
+    let groups: [&[&str]; 3] = [
+        &[
+            "IsPresent",
+            "PresentCompare",
+            "PresentDefined",
+            "PresentZone",
+            "PresentPlayer",
+        ],
+        &["CheckSVar", "SVarCompare"],
+        &["Condition"],
+    ];
+    let present: Vec<&[&str]> = groups
+        .iter()
+        .copied()
+        .filter(|g| p.contains_key(g[0]))
+        .collect();
+    if present.len() > 1 {
+        let mut all = vec![];
+        for g in present {
+            let q: BTreeMap<String, String> = p
+                .iter()
+                .filter(|(k, _)| g.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if let Some(c) = condition_one(&q, face)? {
+                all.push(c);
+            }
+        }
+        return Some(Some(Condition::All(all)));
+    }
+    condition_one(p, face)
+}
+
+fn condition_one(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Option<Condition>> {
+    let cmp = cmp_range;
     if let (Some(ip), Some("Self")) = (
         p.get("IsPresent"),
         p.get("PresentDefined").map(|s| s.as_str()),
@@ -4972,7 +5262,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                     "Card.Self" | "Card.Self+Creature" | "Creature.Self",
                 ) => TriggerEvent::DiesSelf,
                 ("Battlefield", "Graveyard", v) => {
-                    TriggerEvent::Dies(valid(v).filter(|s| s.or.is_empty())?)
+                    TriggerEvent::Dies(lki_free(valid(v).filter(|s| s.or.is_empty())?)?)
                 }
                 (_, "Battlefield", v) => {
                     let s = valid(v)?;
@@ -4999,7 +5289,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
                         TriggerEvent::LeavesSelf(to)
                     } else {
                         TriggerEvent::Leaves {
-                            filter: valid(v)?,
+                            filter: lki_free(valid(v)?)?,
                             to,
                         }
                     }
@@ -5021,7 +5311,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             ) {
                 (_, "Battlefield") => TriggerEvent::Enters(valid(vcs)?),
                 ("Battlefield", "Graveyard") => {
-                    TriggerEvent::Dies(valid(vcs).filter(|s| s.or.is_empty())?)
+                    TriggerEvent::Dies(lki_free(valid(vcs).filter(|s| s.or.is_empty())?)?)
                 }
                 (o, d) => {
                     fail(format!("trigger ChangesZoneAll {o}->{d}"));
@@ -5357,7 +5647,64 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
     })
 }
 
+/// A static with an "as long as" restriction: the inner static, applied while it holds.
+fn conditional_static(
+    p: &BTreeMap<String, String>,
+    face: &ForgeFace,
+    fd: &mut FaceDef,
+) -> Option<()> {
+    let cond = condition(p, face)?.unwrap();
+    let mut q = p.clone();
+    for k in [
+        "IsPresent",
+        "PresentCompare",
+        "PresentDefined",
+        "PresentZone",
+        "PresentPlayer",
+        "CheckSVar",
+        "SVarCompare",
+        "Condition",
+    ] {
+        q.remove(k);
+    }
+    let mut tmp = fd.clone();
+    tmp.statics.clear();
+    let kw_before = tmp.keywords;
+    static_line(&q, face, &mut tmp)?;
+    if tmp.keywords != kw_before && tmp.statics.is_empty() && tmp.cda_count.is_none() {
+        // "As long as ..., this has flying": a conditional self keyword grant.
+        let added = KeywordSet(tmp.keywords.0 & !kw_before.0);
+        tmp.statics.push(StaticDef::Buff {
+            scope: crate::behavior::BuffScope::SelfOnly,
+            power: Amount::N(0),
+            toughness: Amount::N(0),
+            negate: (false, false),
+            keywords: added,
+        });
+        tmp.keywords = kw_before;
+    }
+    if tmp.keywords != kw_before || tmp.statics.len() != 1 || tmp.cda_count.is_some() {
+        fail("conditional self keyword");
+        return None;
+    }
+    let inner = tmp.statics.pop().unwrap();
+    fd.statics.push(StaticDef::Conditional {
+        condition: cond,
+        inner: Box::new(inner),
+    });
+    Some(())
+}
+
 fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef) -> Option<()> {
+    if matches!(
+        p.get("Mode").map(|s| s.as_str()),
+        Some("Continuous" | "CantBlockBy" | "CantAttack" | "CantBlock" | "CantAttack,CantBlock")
+    ) && (p.contains_key("IsPresent")
+        || p.contains_key("CheckSVar")
+        || p.contains_key("Condition"))
+    {
+        return conditional_static(p, face, fd);
+    }
     match p.get("Mode")?.as_str() {
         "AlternativeCost" => {
             known_or_fail(
@@ -5372,6 +5719,8 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                     "IsPresent",
                     "PresentCompare",
                     "Condition",
+                    "CheckSVar",
+                    "SVarCompare",
                 ],
             )?;
             let self_spell = p.get("ValidSA").map(|s| s == "Spell.Self").unwrap_or(false)
@@ -5429,19 +5778,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             if exile.is_some() || sac.is_some() {
                 set_static_note("the card exiled or permanent sacrificed for the alternative cost is chosen by a fixed rule (lowest mana value)");
             }
-            let mut q = p.clone();
-            q.remove("Condition");
-            let mut cond = condition(&q, face)?;
-            if let Some(c) = p.get("Condition") {
-                let mut q2 = BTreeMap::new();
-                q2.insert("Condition".to_string(), c.clone());
-                let c2 = condition(&q2, face)?;
-                if cond.is_some() && c2.is_some() {
-                    fail("several alternative cost conditions");
-                    return None;
-                }
-                cond = cond.or(c2);
-            }
+            let cond = condition(p, face)?;
             fd.alt_costs.push(AltCost {
                 cost,
                 condition: cond,
@@ -5873,48 +6210,6 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             };
             fd.statics.push(StaticDef::GrantMana { filter, ability: m });
         }
-        "Continuous"
-            if p.contains_key("IsPresent")
-                || p.contains_key("CheckSVar")
-                || p.contains_key("Condition") =>
-        {
-            let cond = condition(p, face)?.unwrap();
-            let mut q = p.clone();
-            for k in [
-                "IsPresent",
-                "PresentCompare",
-                "CheckSVar",
-                "SVarCompare",
-                "Condition",
-            ] {
-                q.remove(k);
-            }
-            let mut tmp = fd.clone();
-            tmp.statics.clear();
-            let kw_before = tmp.keywords;
-            static_line(&q, face, &mut tmp)?;
-            if tmp.keywords != kw_before && tmp.statics.is_empty() && tmp.cda_count.is_none() {
-                // "As long as ..., this has flying": a conditional self keyword grant.
-                let added = KeywordSet(tmp.keywords.0 & !kw_before.0);
-                tmp.statics.push(StaticDef::Buff {
-                    scope: crate::behavior::BuffScope::SelfOnly,
-                    power: Amount::N(0),
-                    toughness: Amount::N(0),
-                    negate: (false, false),
-                    keywords: added,
-                });
-                tmp.keywords = kw_before;
-            }
-            if tmp.keywords != kw_before || tmp.statics.len() != 1 || tmp.cda_count.is_some() {
-                fail("conditional self keyword");
-                return None;
-            }
-            let inner = tmp.statics.pop().unwrap();
-            fd.statics.push(StaticDef::Conditional {
-                condition: cond,
-                inner: Box::new(inner),
-            });
-        }
         "Continuous" => {
             known_or_fail(
                 p,
@@ -6066,7 +6361,9 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                         && sel.counters.is_empty()
                         && sel.basic == false
                         && sel.commander.is_none()
-                        && sel.max_mv.is_none();
+                        && sel.max_mv.is_none()
+                        && sel.not_subtypes.is_empty()
+                        && !sel.uses_state();
                     match fixed_pt {
                         Some((pw, tg)) if simple => {
                             let mut f = Filter {
