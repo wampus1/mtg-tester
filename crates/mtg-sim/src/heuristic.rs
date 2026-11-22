@@ -1415,6 +1415,16 @@ impl HeuristicPilot {
                         + 0
                 }
                 "put a land onto the battlefield" => 10,
+                // "Choose a card": what follows harms or helps the chosen cards.
+                "choose (harmful)" | "choose (helpful)" => {
+                    let value = d.front().mana_cost.mana_value() as i32 + o.power.max(0);
+                    let mine = o.controller == view.me;
+                    if mine == (purpose == "choose (helpful)") {
+                        value
+                    } else {
+                        -value
+                    }
+                }
                 _ if purpose.starts_with("scry") || purpose.starts_with("surveil") => {
                     // Pick = send away. Send lands when flooding, expensive spells when short on lands.
                     if is_land_def(d) {

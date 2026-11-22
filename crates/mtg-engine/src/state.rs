@@ -518,6 +518,11 @@ pub enum Awaiting {
         cost: mtg_cards::ManaCost,
         effects: Vec<crate::script::Effect>,
     },
+    /// The picked cards are added to the source's chosen cards.
+    ChooseCards {
+        player: PlayerId,
+        remember: bool,
+    },
 }
 
 /// An ability or spell in the middle of resolving (resumable across decisions).
@@ -774,6 +779,9 @@ pub struct GameState {
     /// "Exile ... until this leaves the battlefield": (host, exiled card).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_exiles: Vec<(ObjectId, ObjectId)>,
+    /// Cards chosen for a source object by `Effect::ChooseCards` (source -> chosen cards).
+    #[serde(default, with = "vecmap", skip_serializing_if = "BTreeMap::is_empty")]
+    pub chosen_cards: BTreeMap<ObjectId, Vec<ObjectId>>,
     /// Token definitions by token key (appended to `defs` at game start).
     pub token_defs: BTreeMap<String, DefIdx>,
     /// Incremented whenever battlefield membership or attachment order changes.

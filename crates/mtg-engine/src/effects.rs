@@ -515,6 +515,11 @@ impl GameState {
 
     /// "Of the chosen type/color" relative to the source's choice.
     pub(crate) fn chosen_ok(&self, s: &Selector, src: Option<ObjectId>, id: ObjectId) -> bool {
+        if let Some(want) = s.chosen_card {
+            if self.is_chosen_card(src, id) != want {
+                return false;
+            }
+        }
         if !s.chosen_type && !s.chosen_color {
             return true;
         }
@@ -543,6 +548,13 @@ impl GameState {
         true
     }
 
+    /// Is `id` one of the cards chosen for `src` (`Effect::ChooseCards`)?
+    pub(crate) fn is_chosen_card(&self, src: Option<ObjectId>, id: ObjectId) -> bool {
+        src.and_then(|s| self.chosen_cards.get(&s))
+            .map(|v| v.contains(&id))
+            .unwrap_or(false)
+    }
+
     /// A card (face) about to be cast matches a cost-reduction filter of `src`.
     fn matches_card_face(&self, s: &Selector, src: ObjectId, card: ObjectId, face: u8) -> bool {
         if !s.or.is_empty() {
@@ -550,6 +562,11 @@ impl GameState {
                 .or
                 .iter()
                 .any(|x| self.matches_card_face(x, src, card, face));
+        }
+        if let Some(want) = s.chosen_card {
+            if self.is_chosen_card(Some(src), card) != want {
+                return false;
+            }
         }
         let f = &self.def_of(card).faces[face as usize];
         let tl = &f.type_line;
@@ -1787,6 +1804,14 @@ impl GameState {
                 .copied()
                 .filter(|&id| self.try_obj(id).is_some())
                 .collect(),
+            ObjRef::Chosen => self
+                .chosen_cards
+                .get(&r.source)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|&id| self.try_obj(id).is_some())
+                .collect(),
         }
     }
 
@@ -1800,6 +1825,11 @@ impl GameState {
                 return;
             };
             let Some((e, bound)) = r.queue.pop() else {
+                if !self.chosen_cards.is_empty() {
+                    // Choices of objects that no longer exist are forgotten.
+                    let objs = &self.objects;
+                    self.chosen_cards.retain(|k, _| objs.contains_key(k));
+                }
                 if let Some(sp) = r.spell {
                     if self
                         .try_obj(sp)
@@ -1876,9 +1906,122 @@ impl GameState {
                 }
                 return;
             }
+            Effect::ChooseCards { who, each_type, .. }
+                if !(bound.is_some() && multi(who)) || each_type.len() > 1 =>
+            {
+                // A new choice replaces the source's chosen cards; then each chooser (APNAP)
+                // makes one choice per listed card type.
+                let fresh = !(bound.is_some() && multi(who));
+                if fresh {
+                    self.chosen_cards.insert(r.source, vec![]);
+                    if let Effect::ChooseCards { remember: true, .. } = &e {
+                        r.previous.clear();
+                    }
+                }
+                let ps = self.players_of(who, r, bound);
+                let types: Vec<Option<CardType>> = if each_type.is_empty() {
+                    vec![None]
+                } else {
+                    each_type.iter().copied().map(Some).collect()
+                };
+                for p in ps.into_iter().rev() {
+                    for t in types.iter().rev() {
+                        let mut c = e.clone();
+                        if let Effect::ChooseCards { who, each_type, .. } = &mut c {
+                            // Already expanded: bound to this chooser, no further clearing.
+                            *who = PlayerRef::EachPlayer;
+                            *each_type = t.into_iter().copied().collect();
+                        }
+                        r.queue.push((c, Some(p)));
+                    }
+                }
+                return;
+            }
             _ => {}
         }
         match e {
+            Effect::SacrificeAll { filter } => {
+                let objs: Vec<ObjectId> = self
+                    .zones
+                    .battlefield
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.matches(&filter, r.controller, Some(r.source), id))
+                    .collect();
+                for o in objs {
+                    if self.try_obj(o).map(|x| x.zone) == Some(Zone::Battlefield) {
+                        let owner = self.obj(o).owner;
+                        self.move_to(o, Zone::Graveyard(owner), false);
+                    }
+                }
+            }
+            Effect::ChooseCards {
+                zone,
+                filter,
+                n,
+                min,
+                own,
+                of,
+                each_type,
+                random,
+                harmful,
+                remember,
+                ..
+            } => {
+                let Some(p) = bound else {
+                    return;
+                };
+                let n = self.amount(&n, r).max(0) as u32;
+                let min = (self.amount(&min, r).max(0) as u32).min(n);
+                let of: Option<Vec<PlayerId>> = of.map(|o| self.players_of(&o, r, bound));
+                let pool: Vec<ObjectId> = match zone.as_str() {
+                    "battlefield" => self.zones.battlefield.clone(),
+                    "hand" => self.zones.hand.concat(),
+                    "graveyard" => self.zones.graveyard.concat(),
+                    "exile" => self.zones.exile.clone(),
+                    _ => vec![],
+                };
+                let opts: Vec<ObjectId> = pool
+                    .into_iter()
+                    .filter(|&id| {
+                        let c = self.obj(id).controller;
+                        self.matches(&filter, r.controller, Some(r.source), id)
+                            && (!own || c == p)
+                            && of.as_ref().map(|v| v.contains(&c)).unwrap_or(true)
+                            && each_type.iter().all(|t| self.types_of(id).has(*t))
+                    })
+                    .collect();
+                if n == 0 || opts.is_empty() {
+                    return;
+                }
+                if random || self.player(p).kind != PlayerKind::Active {
+                    // At random (or a goldfish chooser: the first ones by a fixed order).
+                    let mut picks = opts;
+                    if random {
+                        self.rng.shuffle("choose", &mut picks);
+                    }
+                    picks.truncate(n as usize);
+                    self.add_chosen(r, picks, remember);
+                    return;
+                }
+                let purpose = if harmful {
+                    "choose (harmful)"
+                } else {
+                    "choose (helpful)"
+                };
+                self.choose(
+                    r,
+                    p,
+                    purpose,
+                    opts,
+                    min,
+                    n,
+                    Awaiting::ChooseCards {
+                        player: p,
+                        remember,
+                    },
+                );
+            }
             Effect::Draw { who, n } => {
                 let n = self.amount(&n, r).max(0) as u32;
                 for p in self.players_of(&who, r, bound) {
@@ -2343,7 +2486,10 @@ impl GameState {
             }
             Effect::DamageFrom { from, to, n } => {
                 let n = self.amount(&n, r);
-                let Some(src) = self.objects_of(&from, r).into_iter().next() else {
+                // A spell on the stack deals the damage itself ("it deals 7 damage to ...").
+                let Some(src) = self.objects_of(&from, r).into_iter().next().or_else(|| {
+                    (from == ObjRef::This && self.try_obj(r.source).is_some()).then_some(r.source)
+                }) else {
                     return;
                 };
                 match to {
@@ -3339,12 +3485,32 @@ impl GameState {
                     self.move_to(c, Zone::Hand(owner), false);
                 }
             }
+            Some(Awaiting::ChooseCards { remember, .. }) => {
+                self.add_chosen(&mut r, picked, remember);
+            }
             Some(Awaiting::May { .. })
             | Some(Awaiting::Unless { .. })
             | Some(Awaiting::PayThen { .. })
             | None => {}
         }
         self.resolving = Some(r);
+    }
+
+    /// Add cards to the resolving source's chosen cards (and its "previous" objects).
+    fn add_chosen(&mut self, r: &mut Resolution, picked: Vec<ObjectId>, remember: bool) {
+        let v = self.chosen_cards.entry(r.source).or_default();
+        for c in &picked {
+            if !v.contains(c) {
+                v.push(*c);
+            }
+        }
+        if remember {
+            for c in picked {
+                if !r.previous.contains(&c) {
+                    r.previous.push(c);
+                }
+            }
+        }
     }
 
     pub(crate) fn answer_may(&mut self, yes: bool) {

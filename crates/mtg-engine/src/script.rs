@@ -91,6 +91,9 @@ pub struct Selector {
     /// Historic: an artifact, a legendary, or a Saga.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub historic: bool,
+    /// Is (true) / is not (false) one of the cards chosen for the source ("ChosenCard").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_card: Option<bool>,
     /// Alternatives with different properties: matches if any of them matches (the other
     /// fields are then unused).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -271,6 +274,8 @@ pub enum ObjRef {
     /// The source card in whatever zone it is (not on the stack): "return CARDNAME from
     /// your graveyard".
     SelfCard,
+    /// The cards chosen for the source by `Effect::ChooseCards` ("the chosen creature").
+    Chosen,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -747,6 +752,38 @@ pub enum Effect {
         what: ObjRef,
         counter: String,
         n: Amount,
+    },
+    /// Each permanent matching the filter is sacrificed by its controller.
+    SacrificeAll {
+        filter: Selector,
+    },
+    /// Each player in `who` (in APNAP order) chooses up to `n` (at least `min`) cards in `zone`
+    /// ("battlefield" | "hand" | "graveyard" | "exile") matching `filter` (relative to the
+    /// controller); they become the source's chosen cards (`ObjRef::Chosen`, `chosen_card`).
+    ChooseCards {
+        who: PlayerRef,
+        zone: String,
+        filter: Selector,
+        n: Amount,
+        min: Amount,
+        /// Only cards the chooser controls (owns, outside the battlefield).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        own: bool,
+        /// Only cards this player controls (owns, outside the battlefield).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<PlayerRef>,
+        /// One card of each of these types (each a separate choice of one).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        each_type: Vec<CardType>,
+        /// Chosen at random instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        random: bool,
+        /// Hint for the chooser: what follows is bad for the chosen cards.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        harmful: bool,
+        /// The chosen cards also become the "previous" objects (Forge RememberChosen).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remember: bool,
     },
 }
 
@@ -1346,6 +1383,23 @@ pub fn describe(e: &Effect) -> String {
             "unless {payer:?} pays {cost}: {}",
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")
         ),
+        SacrificeAll { .. } => "each matching permanent is sacrificed".into(),
+        ChooseCards {
+            who,
+            zone,
+            n,
+            random,
+            each_type,
+            ..
+        } => {
+            if !each_type.is_empty() {
+                format!("{who:?} chooses one of each of {each_type:?} in {zone}")
+            } else if *random {
+                format!("choose {} card(s) in {zone} at random", amt(n))
+            } else {
+                format!("{who:?} chooses {} card(s) in {zone}", amt(n))
+            }
+        }
     }
 }
 
@@ -1455,6 +1509,12 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 offset_targets(effects, k)
             }
             PayThen { effects, .. } => offset_targets(effects, k),
+            ChooseCards { who, of, .. } => {
+                pl(who, k);
+                if let Some(o) = of {
+                    pl(o, k);
+                }
+            }
             _ => {}
         }
     }
