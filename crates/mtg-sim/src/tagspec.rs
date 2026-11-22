@@ -260,7 +260,7 @@ fn raw_effect_tags(effs: &[Effect], targets: &[TargetSpec], v: &mut Vec<String>)
             }
             Effect::AddMana { .. } => add("ritual".into()),
             Effect::Scry { .. } | Effect::Surveil { .. } => add("selection".into()),
-            Effect::Dig { .. } => {
+            Effect::Dig { .. } | Effect::DigEx { .. } => {
                 add("selection".into());
                 add("draw".into());
             }

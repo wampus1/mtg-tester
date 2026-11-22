@@ -595,6 +595,40 @@ impl HeuristicPilot {
                     reason: Some("trigger target".into()),
                 };
             }
+            Pending::CastFree { options, .. } => {
+                // Cast a spell from an effect: the option whose targets suit its effects.
+                let mut best = (i32::MIN, 0usize);
+                for (i, o) in options.iter().enumerate() {
+                    let effects = self
+                        .obj(view, o.card)
+                        .map(|ov| {
+                            let f = &defs[ov.def as usize].faces[o.face as usize];
+                            match f.spell.as_ref() {
+                                Some(sp) if sp.modes.is_empty() => sp.effects.clone(),
+                                Some(sp) => sp
+                                    .modes
+                                    .get(o.mode as usize)
+                                    .map(|m| m.1.clone())
+                                    .unwrap_or_default(),
+                                None => vec![],
+                            }
+                        })
+                        .unwrap_or_default();
+                    let ok = self.targets_ok(view, &effects, &o.targets);
+                    let v =
+                        if ok { 1000 } else { -1000 } + self.target_value(view, defs, &o.targets);
+                    if v > best.0 {
+                        best = (v, i);
+                    }
+                }
+                return Choice {
+                    index: acts
+                        .iter()
+                        .position(|a| *a == Action::ChooseOption(best.1 as u32))
+                        .unwrap_or(0),
+                    reason: Some("cast from an effect".into()),
+                };
+            }
             Pending::Choose {
                 purpose,
                 picked,
@@ -1394,7 +1428,7 @@ impl HeuristicPilot {
         let score = |o: &ObjectView| -> i32 {
             let d = &defs[o.def as usize];
             match purpose {
-                "search" => {
+                _ if purpose == "search" || purpose.starts_with("dig: pick cards to put") => {
                     if is_land_def(d) {
                         let need = self.hand_color_needs(view, defs);
                         let have = self.produced_colors(view, defs);

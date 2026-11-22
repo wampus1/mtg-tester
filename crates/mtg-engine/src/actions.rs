@@ -1574,8 +1574,203 @@ impl GameState {
                 out.push(Action::ChooseOption(1));
                 out.push(Action::ChooseOption(0));
             }
+            Pending::CastFree {
+                options, optional, ..
+            } => {
+                for i in 0..options.len() {
+                    out.push(Action::ChooseOption(i as u32));
+                }
+                if *optional {
+                    out.push(Action::ChooseOption(options.len() as u32));
+                }
+            }
         }
         out
+    }
+
+    /// Offer the controller of the resolution casts from among `cards` (see
+    /// `Effect::CastFromEffect`); sets `Pending::CastFree` when there is a castable option.
+    pub(crate) fn offer_effect_cast(
+        &mut self,
+        r: &mut crate::state::Resolution,
+        cards: Vec<ObjectId>,
+        remaining: u32,
+        optional: bool,
+        exile_after: bool,
+        free: bool,
+    ) {
+        if remaining == 0 {
+            return;
+        }
+        let p = r.controller;
+        let mut options = vec![];
+        for &card in &cards {
+            let Some(o) = self.try_obj(card) else {
+                continue;
+            };
+            if matches!(o.zone, Zone::Battlefield | Zone::Stack) {
+                continue;
+            }
+            let d = self.def_of(card);
+            for face in d.playable_faces() {
+                let f = &d.faces[face as usize];
+                if f.type_line.has(CardType::Land) {
+                    continue;
+                }
+                if !free {
+                    if !f.mana_cost.exists {
+                        continue;
+                    }
+                    let cost = self.spell_cost_alt(p, card, face, 0, 0);
+                    if self
+                        .with_convoke(f.convoke, || self.find_payment(p, &cost))
+                        .is_none()
+                    {
+                        continue;
+                    }
+                }
+                let mut mode_targets: Vec<(u8, Vec<Vec<Target>>)> = vec![];
+                if f.type_line.has_sub("Aura") {
+                    if f.enchant.is_none() {
+                        continue;
+                    }
+                    mode_targets.push((
+                        0,
+                        self.aura_targets(p, card, face)
+                            .into_iter()
+                            .map(|t| vec![t])
+                            .collect(),
+                    ));
+                } else if let Some(sp) = f.spell.as_ref() {
+                    if sp.modes.is_empty() {
+                        mode_targets.push((
+                            0,
+                            if sp.targets.is_empty() {
+                                vec![vec![]]
+                            } else {
+                                self.target_combos(p, &sp.targets, Some(card))
+                            },
+                        ));
+                    } else {
+                        for (mi, (specs, _)) in sp.modes.iter().enumerate() {
+                            mode_targets.push((
+                                mi as u8,
+                                if specs.is_empty() {
+                                    vec![vec![]]
+                                } else {
+                                    self.target_combos(p, specs, Some(card))
+                                },
+                            ));
+                        }
+                    }
+                } else {
+                    mode_targets.push((0, vec![vec![]]));
+                }
+                for (mode, sets) in mode_targets {
+                    for t in sets {
+                        options.push(crate::state::FreeCastOption {
+                            card,
+                            face,
+                            mode,
+                            targets: t,
+                        });
+                    }
+                }
+            }
+        }
+        if options.is_empty() {
+            return;
+        }
+        r.awaiting = Some(crate::state::Awaiting::CastFree {
+            cards,
+            remaining,
+            optional,
+            exile_after,
+            free,
+        });
+        self.pending = Pending::CastFree {
+            player: p,
+            options,
+            optional,
+        };
+    }
+
+    /// Answer a `Pending::CastFree`: cast the chosen option (None = decline), then offer more.
+    pub(crate) fn answer_effect_cast(&mut self, choice: Option<crate::state::FreeCastOption>) {
+        let Some(mut r) = self.resolving.take() else {
+            return;
+        };
+        if let Some(crate::state::Awaiting::CastFree {
+            mut cards,
+            remaining,
+            optional,
+            exile_after,
+            free,
+        }) = r.awaiting.take()
+        {
+            if let Some(opt) = choice {
+                let p = r.controller;
+                cards.retain(|&c| c != opt.card);
+                self.cast_from_effect(p, opt, exile_after, free);
+                self.offer_effect_cast(&mut r, cards, remaining - 1, optional, exile_after, free);
+            }
+        }
+        self.resolving = Some(r);
+    }
+
+    /// Cast a spell from an effect (no timing restrictions; mana cost paid unless `free`).
+    fn cast_from_effect(
+        &mut self,
+        p: PlayerId,
+        opt: crate::state::FreeCastOption,
+        exile_after: bool,
+        free: bool,
+    ) {
+        let card = opt.card;
+        let face = opt.face;
+        let from = self.obj(card).zone;
+        let f = self.def_of(card).faces[face as usize].clone();
+        let cost = if free {
+            ManaCost::default()
+        } else {
+            self.spell_cost_alt(p, card, face, 0, 0)
+        };
+        if !free {
+            match self.with_convoke(f.convoke, || self.find_payment(p, &cost)) {
+                Some(pay) => {
+                    self.convoke_ctx.set(f.convoke);
+                    self.pay(p, &pay);
+                    self.convoke_ctx.set(false);
+                }
+                None => return,
+            }
+        }
+        let new = self.move_to(card, Zone::Stack, false);
+        {
+            let o = self.obj_mut(new);
+            o.face = face;
+            o.x = 0;
+            o.targets = opt.targets;
+            o.controller = p;
+            o.cast_from = Some(from);
+            o.mode = opt.mode;
+            o.alt = 0;
+            o.effect_cast = if exile_after { 2 } else { 1 };
+        }
+        self.player_mut(p).spells_cast_this_turn += 1;
+        self.emit(EventKind::SpellCast {
+            player: p,
+            card: new,
+            name: f.name.clone(),
+            cost: cost.to_string(),
+            mana_value: f.mana_cost.mana_value(),
+            from,
+            x: 0,
+        });
+        self.on_cast(p, new);
+        if self.zones.stack.len() as u32 > self.config.caps.stack_depth {
+            self.cap_hit("stack_depth", self.config.caps.stack_depth as u64);
+        }
     }
 
     /// Apply an action for the pending decision, then run the game until the next decision.
@@ -2047,6 +2242,9 @@ impl GameState {
                 self.push_trigger_mode(trigger, options[i as usize].clone(), mode);
             }
             (Pending::YesNo { .. }, Action::ChooseOption(i)) => self.answer_may(i == 1),
+            (Pending::CastFree { options, .. }, Action::ChooseOption(i)) => {
+                self.answer_effect_cast(options.get(i as usize).cloned())
+            }
             (pending, action) => {
                 panic!("apply_unchecked: action {action:?} does not fit pending {pending:?}")
             }
