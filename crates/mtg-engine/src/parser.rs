@@ -1206,7 +1206,7 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
         })]);
     }
     re!(PER, r"^~ gets \+1/\+1 for each (.+?) you control\.$");
-    if let Some(c) = PER.captures(l) {
+    if let Some(c) = PER.captures(l).filter(|c| !c[1].contains(" type")) {
         return Some(vec![Parsed::SelfPumpPer(Selector {
             controller: Some(Who::You),
             ..selector(&c[1])?
