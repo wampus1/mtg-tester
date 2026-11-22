@@ -1990,6 +1990,62 @@ impl GameState {
                     }
                 }
             }
+            Effect::SetPrevious { ids } => r.previous = ids,
+            Effect::ToGraveyard { what } => {
+                for o in self.objects_of(&what, r) {
+                    // Cards outside the battlefield and the stack (library, hand, exile).
+                    if !matches!(
+                        self.obj(o).zone,
+                        Zone::Stack | Zone::Battlefield | Zone::Graveyard(_)
+                    ) {
+                        let owner = self.obj(o).owner;
+                        self.move_to(o, Zone::Graveyard(owner), false);
+                    }
+                }
+            }
+            Effect::TwoPiles {
+                what,
+                chooser,
+                chosen,
+                unchosen,
+            } => {
+                let mut objs = self.objects_of(&what, r);
+                if objs.is_empty() {
+                    return;
+                }
+                // Fixed-rule separation: the highest mana value card alone.
+                objs.sort_by_key(|&o| std::cmp::Reverse(self.face_of(o).mana_cost.mana_value()));
+                let a = vec![objs[0]];
+                let b: Vec<ObjectId> = objs[1..].to_vec();
+                let p = self.players_of(&chooser, r, bound).first().copied();
+                match p {
+                    Some(p) if self.player(p).kind == PlayerKind::Active => {
+                        let names: Vec<String> = a.iter().map(|&o| self.name(o)).collect();
+                        let others: Vec<String> = b.iter().map(|&o| self.name(o)).collect();
+                        let prompt = format!(
+                            "choose pile: {} (the other pile: {})",
+                            names.join(", "),
+                            if others.is_empty() {
+                                "empty".to_string()
+                            } else {
+                                others.join(", ")
+                            }
+                        );
+                        r.awaiting = Some(Awaiting::TwoPiles {
+                            a,
+                            b,
+                            chosen,
+                            unchosen,
+                            bound,
+                        });
+                        self.pending = Pending::YesNo { player: p, prompt };
+                    }
+                    _ => {
+                        // A goldfish chooser takes the bigger pile.
+                        push_piles(r, b, a, chosen, unchosen, bound);
+                    }
+                }
+            }
             Effect::SacrificeAll { filter } => {
                 let objs: Vec<ObjectId> = self
                     .zones
@@ -3540,6 +3596,7 @@ impl GameState {
                 self.add_chosen(&mut r, picked, remember);
             }
             Some(Awaiting::ChooseOne { .. })
+            | Some(Awaiting::TwoPiles { .. })
             | Some(Awaiting::May { .. })
             | Some(Awaiting::Unless { .. })
             | Some(Awaiting::PayThen { .. })
@@ -3620,6 +3677,16 @@ impl GameState {
                     }
                 }
             }
+            Some(Awaiting::TwoPiles {
+                a,
+                b,
+                chosen,
+                unchosen,
+                bound,
+            }) => {
+                let (c, u) = if yes { (a, b) } else { (b, a) };
+                push_piles(&mut r, c, u, chosen, unchosen, bound);
+            }
             Some(Awaiting::ChooseOne {
                 player,
                 bound,
@@ -3651,6 +3718,28 @@ impl GameState {
             other => r.awaiting = other,
         }
         self.resolving = Some(r);
+    }
+}
+
+/// Queue the pile effects: the chosen pile's, then the unchosen pile's, each with its pile as the
+/// previous objects; afterwards the chosen pile stays the previous objects.
+fn push_piles(
+    r: &mut Resolution,
+    chosen_pile: Vec<ObjectId>,
+    unchosen_pile: Vec<ObjectId>,
+    chosen: Vec<Effect>,
+    unchosen: Vec<Effect>,
+    bound: Option<PlayerId>,
+) {
+    let mut seq = vec![Effect::SetPrevious {
+        ids: chosen_pile.clone(),
+    }];
+    seq.extend(chosen);
+    seq.push(Effect::SetPrevious { ids: unchosen_pile });
+    seq.extend(unchosen);
+    seq.push(Effect::SetPrevious { ids: chosen_pile });
+    for e in seq.into_iter().rev() {
+        r.queue.push((e, bound));
     }
 }
 

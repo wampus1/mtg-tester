@@ -528,6 +528,15 @@ pub enum Awaiting {
         bound: Option<PlayerId>,
         options: Vec<(String, Vec<crate::script::Effect>)>,
     },
+    /// Two piles: yes takes `a`, no takes `b`.
+    TwoPiles {
+        a: Vec<ObjectId>,
+        b: Vec<ObjectId>,
+        chosen: Vec<crate::script::Effect>,
+        unchosen: Vec<crate::script::Effect>,
+        #[serde(default)]
+        bound: Option<PlayerId>,
+    },
     /// The picked cards are added to the source's chosen cards.
     ChooseCards {
         player: PlayerId,

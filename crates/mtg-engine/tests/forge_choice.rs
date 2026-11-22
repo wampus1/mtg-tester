@@ -436,3 +436,35 @@ fn generic_choice_each_player_with_temp_remember() {
     assert_eq!(st.players[0].life, 39);
     assert_eq!(st.players[1].life, 39);
 }
+
+#[test]
+fn two_piles_fact_or_fiction() {
+    let sp = fdef(
+        "Piles Test",
+        "{G}",
+        "Instant",
+        None,
+        "A:SP$ PeekAndReveal | PeekAmount$ 5 | RememberRevealed$ True | NoPeek$ True | SubAbility$ DBTwoPiles | SpellDescription$ Reveal the top five cards of your library. An opponent separates them into two piles. Put one pile into your hand and the other into your graveyard.\nSVar:DBTwoPiles:DB$ TwoPiles | Defined$ You | DefinedCards$ Remembered | Separator$ Opponent | ChosenPile$ DBHand | UnchosenPile$ DBGrave\nSVar:DBHand:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Hand\nSVar:DBGrave:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Graveyard",
+    );
+    assert_eq!(sp.tier, Tier::B, "{:?}", sp.front().lines);
+    for (take_single, to_hand) in [(true, 1), (false, 4)] {
+        let mut w = world(vec![sp.clone()], &["Forest"], &[], &["Piles Test"]);
+        let st = &mut w.st;
+        let h = st.hand(0).len();
+        let l = st.library(0).len();
+        let g = st.zones.graveyard[0].len();
+        cast_yn(st, "Piles Test", &|p, prompt| {
+            assert_eq!(p, 0);
+            assert!(
+                prompt.starts_with("choose pile: Forest (the other pile: Forest, "),
+                "{prompt}"
+            );
+            take_single
+        });
+        assert_eq!(st.hand(0).len(), h - 1 + to_hand);
+        assert_eq!(st.library(0).len(), l - 5);
+        // The spell itself also goes to the graveyard.
+        assert_eq!(st.zones.graveyard[0].len(), g + 1 + (5 - to_hand));
+        assert!(st.check_invariants().is_empty());
+    }
+}

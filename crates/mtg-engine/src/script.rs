@@ -768,6 +768,25 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         bind: bool,
     },
+    /// "Separate these cards into two piles": the piles are made by a fixed rule (the card with
+    /// the highest mana value alone, the rest in the other pile); `chooser` picks a pile. The
+    /// `chosen` / `unchosen` effects then run with that pile as the previous objects.
+    TwoPiles {
+        what: ObjRef,
+        chooser: PlayerRef,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Effect>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unchosen: Vec<Effect>,
+    },
+    /// Put the objects into their owners' graveyards (not destruction).
+    ToGraveyard {
+        what: ObjRef,
+    },
+    /// Internal: the previous objects become these (used by `TwoPiles`).
+    SetPrevious {
+        ids: Vec<crate::state::ObjectId>,
+    },
     /// Each permanent matching the filter is sacrificed by its controller.
     SacrificeAll {
         filter: Selector,
@@ -1399,6 +1418,11 @@ pub fn describe(e: &Effect) -> String {
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")
         ),
         SacrificeAll { .. } => "each matching permanent is sacrificed".into(),
+        TwoPiles { what, chooser, .. } => {
+            format!("{what:?} are separated into two piles; {chooser:?} chooses one")
+        }
+        SetPrevious { .. } => "(set the previous objects)".into(),
+        ToGraveyard { what } => format!("put {what:?} into the graveyard"),
         ChooseOne { who, options, .. } => format!(
             "{who:?} chooses one: {}",
             options
@@ -1479,7 +1503,8 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             | PutOnLibrary { what, .. }
             | SacrificeObj { what }
             | AtEndStep { what, .. }
-            | AddNamedCounters { what, .. } => obj(what, k),
+            | AddNamedCounters { what, .. }
+            | ToGraveyard { what } => obj(what, k),
             PumpBy {
                 what,
                 power,
@@ -1543,6 +1568,17 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                     offset_targets(&mut o.1, k);
                 }
                 offset_targets(fallback, k);
+            }
+            TwoPiles {
+                what,
+                chooser,
+                chosen,
+                unchosen,
+            } => {
+                obj(what, k);
+                pl(chooser, k);
+                offset_targets(chosen, k);
+                offset_targets(unchosen, k);
             }
             ChooseCards { who, of, .. } => {
                 pl(who, k);

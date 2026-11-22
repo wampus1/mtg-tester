@@ -2718,6 +2718,9 @@ impl<'a> Tx<'a> {
                         }),
                         "Exile" => out.push(Effect::Exile { what }),
                         "Hand" => out.push(Effect::Bounce { what }),
+                        "Graveyard" if origin != "Battlefield" => {
+                            out.push(Effect::ToGraveyard { what })
+                        }
                         d => {
                             fail(format!("ChangeZone defined to {d}"));
                             return None;
@@ -3065,6 +3068,80 @@ impl<'a> Tx<'a> {
                     fallback,
                     random: p.contains_key("AtRandom"),
                     bind,
+                });
+            }
+            "TwoPiles" => {
+                allow!(
+                    "DefinedCards",
+                    "Separator",
+                    "Chooser",
+                    "ChosenPile",
+                    "UnchosenPile",
+                    "FaceDown",
+                    "Zone"
+                );
+                if !(p
+                    .get("DefinedCards")
+                    .map(|s| s == "Remembered")
+                    .unwrap_or(false)
+                    && self.remembered)
+                    || p.get("Zone").map(|z| z != "Library").unwrap_or(false)
+                {
+                    fail("TwoPiles of other cards");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let sep_ok = matches!(
+                    p.get("Separator").map(|s| s.as_str()),
+                    Some("Opponent") | Some("You") | Some("Targeted") | Some("TargetedPlayer")
+                );
+                if !sep_ok {
+                    fail("TwoPiles separator");
+                    return None;
+                }
+                let chooser = match p.get("Chooser").map(|s| s.as_str()) {
+                    None => self.player(&p, tgt)?,
+                    Some("You") => PlayerRef::You,
+                    Some("Opponent") => {
+                        self.notes
+                            .push("'an opponent' chooses: the first opponent in turn order".into());
+                        PlayerRef::EachOpponent
+                    }
+                    Some("Targeted") | Some("TargetedPlayer") if tgt.is_some() => {
+                        PlayerRef::Target(tgt?)
+                    }
+                    Some(c) => {
+                        fail(format!("TwoPiles chooser {c}"));
+                        return None;
+                    }
+                };
+                self.notes.push(
+                    "the piles are separated by a fixed rule: the highest mana value card alone"
+                        .into(),
+                );
+                let pile = |tx: &mut Self, k: &str| -> Option<Vec<Effect>> {
+                    match p.get(k) {
+                        None => Some(vec![]),
+                        Some(n) => {
+                            let body = tx.face.svars.get(n)?.clone();
+                            tx.remembered = true;
+                            let had = tx.targets.len();
+                            let e = tx.effects(&body, depth + 1)?;
+                            if tx.targets.len() > had {
+                                fail("TwoPiles pile with targets");
+                                return None;
+                            }
+                            Some(e)
+                        }
+                    }
+                };
+                let chosen = pile(self, "ChosenPile")?;
+                let unchosen = pile(self, "UnchosenPile")?;
+                out.push(Effect::TwoPiles {
+                    what: ObjRef::Previous,
+                    chooser,
+                    chosen,
+                    unchosen,
                 });
             }
             "SacrificeAll" => {
