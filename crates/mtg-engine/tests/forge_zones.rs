@@ -270,6 +270,20 @@ fn search_variable_number_to_graveyard_and_library_positions() {
 }
 
 #[test]
+fn search_library_and_graveyard_for_a_named_card() {
+    let d = fdef("Find Ogre", "{G}", "Sorcery", None, "A:SP$ ChangeZone | Origin$ Library | OriginAlternative$ Graveyard | Destination$ Hand | ChangeType$ Card.YouOwn+namedOgre | ChangeNum$ 1 | SpellDescription$ Search your library and/or graveyard for a card named Ogre.");
+    assert_eq!(d.tier, Tier::A, "{:?}", d.front().lines);
+    let mut w = world(vec![d], &["Forest"], &[], &["Find Ogre"]);
+    let st = &mut w.st;
+    add_card(st, 0, "Bear", Zone::Graveyard(0));
+    add_card(st, 0, "Ogre", Zone::Graveyard(0));
+    cast(st, "Find Ogre");
+    assert!(in_hand(st, 0, "Ogre").is_some(), "found in the graveyard");
+    assert!(in_hand(st, 0, "Bear").is_none());
+    ok(st);
+}
+
+#[test]
 fn cast_exiled_cards_without_paying() {
     let d = fdef("Free Peek", "{G}", "Sorcery", None, "A:SP$ Dig | DigNum$ 2 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ DBPlay | SpellDescription$ Exile the top two, cast any number free.\nSVar:DBPlay:DB$ Play | Valid$ Card.IsRemembered | ValidZone$ Exile | ValidSA$ Spell | WithoutManaCost$ True | Optional$ True | Amount$ All | Controller$ You");
     assert_eq!(d.tier, Tier::A, "{:?}", d.front().lines);

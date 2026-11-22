@@ -98,6 +98,9 @@ pub struct Selector {
     /// fields are then unused).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub or: Vec<Selector>,
+    /// Has this name ("a card named ...").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// Must have none of these subtypes ("non-Human").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_subtypes: Vec<String>,
@@ -939,6 +942,10 @@ pub enum Effect {
         /// As many as possible must be found ("search for a card" with Forge's Mandatory).
         #[serde(default)]
         mandatory: bool,
+        /// Other zones of the searcher also searched ("your library and/or graveyard"):
+        /// "graveyard", "hand".
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<String>,
     },
     /// Cast spells from among cards during the resolution ("you may cast it without paying its
     /// mana cost"): the defined cards `what`, or else the cards matching `filter` in `zone`

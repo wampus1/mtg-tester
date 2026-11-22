@@ -343,6 +343,9 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             continue;
         }
         match p {
+            n if n.starts_with("named") && n.len() > 5 => {
+                sel.name = Some(n[5..].replace(';', ","));
+            }
             "YouCtrl" | "YouOwn" => sel.controller = Some(Who::You),
             "OppCtrl" | "OppOwn" | "YouDontCtrl" => sel.controller = Some(Who::Opponents),
             "IsCommander" => sel.commander = Some(true),
@@ -2654,7 +2657,10 @@ impl<'a> Tx<'a> {
                     "Duration",
                     "Chooser",
                     "AlreadyRevealed",
-                    "Mandatory"
+                    "Mandatory",
+                    "OriginAlternative",
+                    "AlternativeMessage",
+                    "ShowCardToActivator"
                 );
                 match p.get("Duration").map(|s| s.as_str()) {
                     None => {}
@@ -2697,6 +2703,15 @@ impl<'a> Tx<'a> {
                     }
                 };
                 let dest = p.get("Destination")?.as_str();
+                if p.contains_key("OriginAlternative")
+                    && (origin != "Library"
+                        || !p.contains_key("ChangeType")
+                        || p.contains_key("Chooser")
+                        || (dest == "Library" && p.contains_key("RememberChanged")))
+                {
+                    fail("param OriginAlternative");
+                    return None;
+                }
                 if let (Some(ch), Some(dp)) = (p.get("Chooser"), p.get("DefinedPlayer")) {
                     // "Look at target opponent's hand and exile a nonland card from it."
                     if !matches!(origin, "Hand" | "Graveyard" | "Library")
@@ -2890,7 +2905,21 @@ impl<'a> Tx<'a> {
                     };
                     let tapped = p.get("Tapped").map(|s| s == "True").unwrap_or(false);
                     let lpos = p.get("LibraryPosition").map(|s| s.as_str());
+                    let mut also: Vec<String> = vec![];
+                    if let Some(alt) = p.get("OriginAlternative") {
+                        for z in alt.split(',') {
+                            match z.trim() {
+                                "Graveyard" => also.push("graveyard".into()),
+                                "Hand" => also.push("hand".into()),
+                                z => {
+                                    fail(format!("search also in {z}"));
+                                    return None;
+                                }
+                            }
+                        }
+                    }
                     let simple = match (dest, lpos, n_fixed) {
+                        _ if !also.is_empty() => None,
                         ("Hand", None, Some(_)) => Some(SearchDest::Hand),
                         ("Battlefield", None, Some(_)) => Some(SearchDest::Battlefield { tapped }),
                         ("Library", Some("0"), Some(1)) => Some(SearchDest::LibraryTop),
@@ -2952,6 +2981,7 @@ impl<'a> Tx<'a> {
                                 to: to_s,
                                 tapped,
                                 mandatory,
+                                also,
                             })
                         }
                     }
