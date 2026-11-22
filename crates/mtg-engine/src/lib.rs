@@ -15,6 +15,7 @@ pub mod events;
 pub mod forge;
 pub mod game;
 pub mod invariants;
+pub mod kwext;
 pub mod layers;
 pub mod mana;
 pub mod parser;

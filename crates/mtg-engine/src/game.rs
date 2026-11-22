@@ -63,6 +63,7 @@ impl GameState {
             bf_version: 0,
             static_cache: Default::default(),
             restrict_cache: Default::default(),
+            kx: Default::default(),
             temp_remembered: std::cell::Cell::new(usize::MAX),
             event_object_ctx: None,
             event_amount_ctx: None,
@@ -408,6 +409,7 @@ impl GameState {
     /// Move an object to another zone. It becomes a new object (rule 400.7); returns the new id.
     /// Library destination: `top` = true puts it on top, otherwise on the bottom.
     pub fn move_to(&mut self, id: ObjectId, to: Zone, top: bool) -> ObjectId {
+        let to = self.kx_redirect(id, to);
         let old = self.obj(id).clone();
         let from = old.zone;
         if from == Zone::Battlefield || to == Zone::Battlefield {
@@ -480,6 +482,7 @@ impl GameState {
                 to,
             });
         }
+        self.kx_moved(id, new, from, to);
         if from == Zone::Battlefield && matches!(to, Zone::Graveyard(_)) {
             self.on_dies(&old, new, &attached_lki);
         }

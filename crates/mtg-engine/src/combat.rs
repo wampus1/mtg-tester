@@ -449,6 +449,7 @@ impl GameState {
                 if deathtouch && (infect || wither) {
                     self.obj_mut(o).deathtouch_damaged = true;
                 }
+                self.kx_note_damage(src, o);
                 if combat {
                     self.on_combat_damage_to_object(src, o);
                 }

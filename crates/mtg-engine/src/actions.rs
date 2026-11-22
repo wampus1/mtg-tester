@@ -837,6 +837,7 @@ impl GameState {
             (Zone::Graveyard(_), Some(fb), _) => fb.with_x(x),
             _ => d.faces[face as usize].mana_cost.with_x(x),
         };
+        let base = base.plus(&self.kx_spell_tax(o.controller, card, face));
         let mut cost = self.apply_cost_reductions(o.controller, card, face, base);
         if o.zone == Zone::Command {
             if let Some((owner, idx)) = o.commander {
@@ -988,6 +989,12 @@ impl GameState {
                     }
                 }
                 for alt in alts {
+                    if alt > 0
+                        && !sorcery_ok
+                        && f.alt_costs[(alt - 1) as usize].label == crate::kwext::FACE_DOWN_ALT
+                    {
+                        continue; // a face-down creature spell has no flash
+                    }
                     let spell = if alt > 0 {
                         f.alt_costs[(alt - 1) as usize]
                             .spell
@@ -1341,6 +1348,7 @@ impl GameState {
                 }
             }
         }
+        self.kx_extra_activated(id, &mut v);
         v
     }
 
@@ -1797,6 +1805,12 @@ impl GameState {
                                 self.on_cycled(new);
                             }
                         }
+                        if self.kx_special_action(source, &ab) {
+                            self.turn.passes = 0;
+                            self.check_caps();
+                            self.advance();
+                            return;
+                        }
                         self.on_targeted(p, false, &targets);
                         self.zones.stack.push(StackItem::Ability(AbilityOnStack {
                             source,
@@ -2074,6 +2088,7 @@ impl GameState {
             o.mode = mode;
             o.alt = alt;
         }
+        self.kx_cast(new, face, alt);
         let kicked = alt > 0
             && self.defs[self.obj(new).def as usize].faces[face as usize]
                 .alt_costs
@@ -2434,5 +2449,6 @@ impl GameState {
                 *self.obj_mut(id).counters.entry(kind).or_insert(0) += n;
             }
         }
+        self.kx_enter(id, controller);
     }
 }

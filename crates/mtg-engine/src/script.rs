@@ -434,6 +434,8 @@ pub enum Effect {
     },
     /// Proliferate (choices by rule: your counters, opponents' -1/-1 and poison counters).
     Proliferate,
+    /// Effects of keyword / replacement mechanics (see `kwext`).
+    Kw(crate::kwext::KwEffect),
     /// The effects happen only if the condition holds on resolution.
     If {
         condition: Condition,
@@ -872,6 +874,8 @@ pub enum TriggerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         combat: Option<bool>,
     },
+    /// Trigger events of keyword mechanics (see `kwext`).
+    Kw(crate::kwext::KwTrigger),
 }
 
 /// A condition checked on the battlefield from the controller's point of view.
@@ -1254,6 +1258,7 @@ pub fn describe(e: &Effect) -> String {
         ReturnToBattlefield { what, .. } => format!("put {what:?} onto the battlefield"),
         Regenerate { what } => format!("regenerate {what:?}"),
         Proliferate => "proliferate".into(),
+        Kw(k) => k.describe(),
         AtEndStep { what, exile } => format!(
             "{} {what:?} at the beginning of the next end step",
             if *exile { "exile" } else { "sacrifice" }
@@ -1455,6 +1460,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 offset_targets(effects, k)
             }
             PayThen { effects, .. } => offset_targets(effects, k),
+            Kw(e) => e.offset_targets(k),
             _ => {}
         }
     }

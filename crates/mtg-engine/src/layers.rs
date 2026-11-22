@@ -113,7 +113,8 @@ impl GameState {
             | StaticDef::DamageMod { .. }
             | StaticDef::QuantityMod { .. }
             | StaticDef::GrantTrigger { .. }
-            | StaticDef::Restrict { .. } => {}
+            | StaticDef::Restrict { .. }
+            | StaticDef::Kw(_) => {}
             StaticDef::AddTypes {
                 scope,
                 types,

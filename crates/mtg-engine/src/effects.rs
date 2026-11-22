@@ -544,7 +544,13 @@ impl GameState {
     }
 
     /// A card (face) about to be cast matches a cost-reduction filter of `src`.
-    fn matches_card_face(&self, s: &Selector, src: ObjectId, card: ObjectId, face: u8) -> bool {
+    pub(crate) fn matches_card_face(
+        &self,
+        s: &Selector,
+        src: ObjectId,
+        card: ObjectId,
+        face: u8,
+    ) -> bool {
         if !s.or.is_empty() {
             return s
                 .or
@@ -1741,7 +1747,7 @@ impl GameState {
         }
     }
 
-    fn objects_of(&self, what: &ObjRef, r: &Resolution) -> Vec<ObjectId> {
+    pub(crate) fn objects_of(&self, what: &ObjRef, r: &Resolution) -> Vec<ObjectId> {
         match what {
             ObjRef::Target(i) => match r.targets.get(*i as usize) {
                 Some(Target::Object(o)) if self.try_obj(*o).is_some() => vec![*o],
@@ -2382,6 +2388,7 @@ impl GameState {
                     self.at_end_step.push((o, exile));
                 }
             }
+            Effect::Kw(k) => self.exec_kw(k, r),
             Effect::Proliferate => {
                 let me = r.controller;
                 for id in self.zones.battlefield.clone() {

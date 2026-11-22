@@ -11,6 +11,9 @@ use crate::Step;
 use mtg_cards::{Card, CardType, ManaCost};
 use std::collections::BTreeMap;
 
+#[path = "forge_kw.rs"]
+mod kw;
+
 pub const FORGE_TRANSLATOR_VERSION: &str = "forge-v1";
 
 thread_local! {
@@ -825,7 +828,8 @@ impl<'a> Tx<'a> {
         if depth > 8 {
             return None;
         }
-        let p = params(body);
+        let mut p = params(body);
+        let replace_dying = p.remove("ReplaceDyingDefined");
         let api = p.get("AB").or(p.get("SP")).or(p.get("DB"))?.clone();
         if !p.contains_key("AB")
             && ["IsPresent", "PlayerTurn", "CheckSVar"]
@@ -2989,6 +2993,9 @@ impl<'a> Tx<'a> {
                 return None;
             }
         }
+        if let Some(d) = &replace_dying {
+            self.kw_replace_dying(d, &api, &p, n_targets_before, &mut out)?;
+        }
         if let (Some(uc), true, true) = (
             p.get("UnlessCost"),
             p.get("UnlessSwitched")
@@ -3737,8 +3744,8 @@ fn keyword_line(
                 _ => match amt.parse::<i32>() {
                     Ok(n) => (n, false),
                     Err(_) => {
-                        fail(format!("etbCounter amount {amt}"));
-                        return None;
+                        kw::etb_counter_amount(&kind, amt, fd, fd_svars)?;
+                        return Some(LineStatus::Implemented);
                     }
                 },
             };
@@ -4037,6 +4044,7 @@ fn keyword_line(
         "CARDNAME enters tapped." | "CARDNAME enters the battlefield tapped." => {
             fd.enters_tapped = true
         }
+        "Morph" | "Megamorph" | "Disguise" => return kw::morph(head, arg, fd),
         _ => {
             fail(format!("keyword {head}"));
             return None;
@@ -4258,6 +4266,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             TriggerEvent::YouCastTargetingSelf(valid(vc.unwrap_or("Card"))?)
         }
         "Cycled" if vc == Some("Card.Self") => TriggerEvent::CycledSelf,
+        "TurnFaceUp" => kw::turned_face_up(vc?)?,
         "Taps" if vc == Some("Card.Self") => TriggerEvent::BecomesTappedSelf,
         "BecomesTarget"
             if p.get("ValidTarget")
@@ -4815,6 +4824,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             fd.statics
                 .push(StaticDef::FlashFor(valid(p.get("ValidCard")?)?));
         }
+        "RaiseCost" => kw::raise_cost(p, face, fd)?,
         m if m != "Continuous" && m != "ReduceCost" => {
             fail(format!("static {m}"));
             return None;
@@ -5857,6 +5867,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();
+    fd.kx = Default::default();
     let had_cda_note = fd
         .lines
         .iter()

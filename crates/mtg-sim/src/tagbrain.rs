@@ -127,6 +127,7 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             TriggerEvent::LeavesSelf(_) => "dies_value",
             TriggerEvent::Leaves { .. } => "death_payoff",
             TriggerEvent::BecomesTargetSelf { .. } => "protection",
+            TriggerEvent::Kw(_) => "etb",
         };
         t.insert(name.into());
         if !matches!(tr.event, TriggerEvent::EntersSelf | TriggerEvent::DiesSelf) {

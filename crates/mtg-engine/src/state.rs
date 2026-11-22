@@ -800,6 +800,9 @@ pub struct GameState {
     /// Permanents with combat-restriction statics, per battlefield version.
     #[serde(skip)]
     pub restrict_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,
+    /// State of keyword / replacement mechanics (see `kwext`).
+    #[serde(default)]
+    pub kx: crate::kwext::GameExt,
 }
 
 impl std::fmt::Debug for GameState {
@@ -830,6 +833,9 @@ impl GameState {
         &self.defs[self.obj(id).def as usize]
     }
     pub fn face_of(&self, id: ObjectId) -> &crate::behavior::FaceDef {
+        if self.is_face_down(id) {
+            return &crate::kwext::FACE_DOWN;
+        }
         let o = self.obj(id);
         let d = &self.defs[o.def as usize];
         &d.faces[(o.face as usize).min(d.faces.len() - 1)]

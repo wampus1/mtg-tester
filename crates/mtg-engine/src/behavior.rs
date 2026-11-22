@@ -423,6 +423,8 @@ pub enum StaticDef {
         negate: (bool, bool),
         keywords: KeywordSet,
     },
+    /// Static abilities of keyword / replacement mechanics (see `kwext`).
+    Kw(crate::kwext::KwStatic),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
@@ -516,6 +518,9 @@ pub struct FaceDef {
     /// Alternative costs (overload, free-if-commander spells).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alt_costs: Vec<crate::script::AltCost>,
+    /// Keyword / replacement mechanics (see `kwext`).
+    #[serde(default)]
+    pub kx: crate::kwext::FaceExt,
     pub lines: Vec<LineReport>,
 }
 
@@ -890,6 +895,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         must_attack: false,
         flashback: None,
         alt_costs: vec![],
+        kx: Default::default(),
         lines: vec![],
     };
     let (p, pok) = parse_pt(&f.power);
