@@ -1970,6 +1970,10 @@ impl GameState {
                 .unwrap_or(0),
             Amount::EventAmount => r.event_amount.unwrap_or(0),
             Amount::RollResult => r.roll,
+            Amount::TargetHandSize(i) => match r.targets.get(*i as usize) {
+                Some(Target::Player(p)) => self.hand(*p).len() as i32,
+                _ => 0,
+            },
             Amount::PreviousCount => r.previous.len() as i32,
             Amount::EventObjectPower => r
                 .event_object
@@ -2035,6 +2039,7 @@ impl GameState {
             Amount::YourLife => self.player(me).life,
             Amount::LifeGainedThisTurn => self.player(me).life_gained_this_turn as i32,
             Amount::EventAmount
+            | Amount::TargetHandSize(_)
             | Amount::RollResult
             | Amount::PreviousCount
             | Amount::PreviousManaValue

@@ -284,6 +284,8 @@ pub enum Amount {
     AttackersThisTurn,
     /// Times the source was kicked (multikicker).
     TimesKicked,
+    /// Cards in the hand of the player who is target `n`.
+    TargetHandSize(u8),
     /// The result of the last die roll in this resolution.
     RollResult,
     /// About the objects the previous effect moved/remembered: how many, total mana value,
@@ -1532,6 +1534,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::EventObjectManaValue => "its mana value".into(),
         Amount::AttackersThisTurn => "the creatures you attacked with this turn".into(),
         Amount::TimesKicked => "the number of times it was kicked".into(),
+        Amount::TargetHandSize(_) => "the cards in that player's hand".into(),
         Amount::RollResult => "the result".into(),
         Amount::PreviousManaValue => "its mana value".into(),
         Amount::PreviousPower => "its power".into(),
@@ -1923,6 +1926,10 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 offset_targets(effects, k)
             }
             PayThen { effects, .. } => offset_targets(effects, k),
+            AddManaN {
+                n: Amount::TargetHandSize(i),
+                ..
+            } => *i += k,
             UnlessX { payer, effects, .. } => {
                 pl(payer, k);
                 offset_targets(effects, k)

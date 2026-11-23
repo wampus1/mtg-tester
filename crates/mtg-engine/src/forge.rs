@@ -965,6 +965,7 @@ impl<'a> Tx<'a> {
         let last = self.targets.len().checked_sub(1).map(|x| x as u8);
         match sv {
             "Targeted$CardPower" | "TargetedLKI$CardPower" => return last.map(Amount::TargetPower),
+            "TargetedPlayer$CardsInHand" => return last.map(Amount::TargetHandSize),
             // The parent ability's target ("target creature you control deals damage equal to
             // its power to ...").
             "ParentTargeted$CardPower" | "ParentTargetedLKI$CardPower" => {
@@ -2713,8 +2714,20 @@ impl<'a> Tx<'a> {
                 });
             }
             "Proliferate" => {
-                allow!();
-                out.push(Effect::Proliferate);
+                allow!("Amount");
+                let n: u32 = match p.get("Amount") {
+                    None => 1,
+                    Some(a) => match a.parse() {
+                        Ok(n) if n <= 5 => n,
+                        _ => {
+                            fail("proliferate amount");
+                            return None;
+                        }
+                    },
+                };
+                for _ in 0..n {
+                    out.push(Effect::Proliferate);
+                }
             }
             "Regenerate" => {
                 allow!();
@@ -2871,6 +2884,15 @@ impl<'a> Tx<'a> {
                 let mut skip_untap = false;
                 if let Some(k) = p.get("KW") {
                     for w in k.split(" & ") {
+                        if matches!(
+                            w.trim(),
+                            "Protection from each color" | "Protection from all colors"
+                        ) {
+                            for c in mtg_cards::Color::ALL {
+                                kws.push(Keyword::protection_from(c));
+                            }
+                            continue;
+                        }
                         if matches!(
                             w.trim(),
                             "HIDDEN This card doesn't untap during your next untap step."
@@ -3740,6 +3762,12 @@ impl<'a> Tx<'a> {
             {
                 // "Add {R} for each creature you control", "two mana in any combination".
                 allow!("Produced", "Amount");
+                if p.get("Defined").map(|d| d != "You").unwrap_or(false) {
+                    fail("mana for another player");
+                    return None;
+                }
+                tgt = self.add_target(&p)?;
+                let _ = tgt;
                 let n = self.amount(p.get("Amount"), 1)?;
                 let prod = p.get("Produced")?.as_str();
                 let all = crate::mana::ManaTypeSet::of(&ManaType::COLORS);
@@ -8361,7 +8389,36 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         return None; // permanent spells' A:SP lines (auras etc.) handled elsewhere
                     }
                     if p.get("SP").map(|s| s.as_str()) == Some("Charm") {
-                        known_or_fail(&p, &["Choices", "CharmNum", "MinCharmNum"])?;
+                        known_or_fail(
+                            &p,
+                            &[
+                                "Choices",
+                                "CharmNum",
+                                "MinCharmNum",
+                                "AdditionalDescription",
+                            ],
+                        )?;
+                        // "If you control a commander as you cast this spell, you may choose
+                        // both": CharmNum$ Count$Compare Y GE1.2.1 with Y counting commanders.
+                        let mut both_if: Option<Condition> = None;
+                        let mut p = p.clone();
+                        if let Some(cn) = p.get("CharmNum").cloned() {
+                            if let Some(rest) = cn.strip_prefix("Count$Compare ") {
+                                let mut it = rest.split_whitespace();
+                                let (y, cmp) = (it.next()?, it.next()?);
+                                let ysv = ff.svars.get(y)?;
+                                if cmp != "GE1.2.1" || !ysv.starts_with("Count$Valid ") {
+                                    fail("charm count condition");
+                                    return None;
+                                }
+                                both_if = Some(Condition::Present {
+                                    filter: valid(ysv.trim_start_matches("Count$Valid "))?,
+                                    min: 1,
+                                    max: None,
+                                });
+                                p.insert("CharmNum".into(), "2".into());
+                            }
+                        }
                         let num: usize = p
                             .get("CharmNum")
                             .map(|s| s.parse().ok())
@@ -8412,7 +8469,17 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                     let mut e2 = single[j].1.clone();
                                     offset_targets(&mut e2, t.len() as u8);
                                     t.extend(single[j].0.clone());
+                                    let first = e.clone();
                                     e.append(&mut e2);
+                                    if let Some(c) = &both_if {
+                                        // Both only when the condition holds as it resolves;
+                                        // otherwise just the first mode.
+                                        e = vec![Effect::If {
+                                            condition: c.clone(),
+                                            effects: e,
+                                            otherwise: first,
+                                        }];
+                                    }
                                     modes.push((t, e));
                                 }
                             }
@@ -8423,6 +8490,11 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             modes,
                             choose: num as u32,
                         });
+                        if both_if.is_some() {
+                            return Some(LineStatus::Approximated(
+                                "'choose both if you control a commander' is checked as the spell resolves".into(),
+                            ));
+                        }
                         return Some(LineStatus::Implemented);
                     }
                     // Parameters are validated per API inside `effects`.
