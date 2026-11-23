@@ -80,6 +80,8 @@ struct Pilot {
     failed_this_turn: BTreeSet<u64>,
     /// The play chosen last, recorded once the engine did not cancel it.
     pending: Option<Pending>,
+    decisions: u32,
+    started: std::time::Instant,
     out: GameOut,
 }
 
@@ -157,6 +159,14 @@ impl DecisionMaker for Pilot {
 
     fn decide_priority(&mut self, game: &GameState, ctx: &PriorityContext) -> LegalAction {
         self.commit(game);
+        self.decisions += 1;
+        // Runaway guard: after 4000 decisions or a minute, only pass (the game is flagged).
+        if self.decisions > 4000 || self.started.elapsed().as_secs() > 60 {
+            if self.out.failure.is_none() {
+                self.out.failure = Some("runaway game: pilot stopped acting".into());
+            }
+            return pass_or_first(ctx);
+        }
         if ctx.player != self.me || game.turn.active_player != self.me {
             return pass_or_first(ctx);
         }
@@ -399,6 +409,8 @@ fn play_game(
         activated_this_turn: BTreeSet::new(),
         failed_this_turn: BTreeSet::new(),
         pending: None,
+        decisions: 0,
+        started: std::time::Instant::now(),
         out: GameOut {
             index,
             seed,
