@@ -44,3 +44,19 @@ Setup (Ironsmith checkout at `../ironsmith` or `$MTG_IRONSMITH_HOME`; tested at 
     CARGO_BUILD_JOBS=2 cargo build --release -p ironsmith-tools --bin goldfish
 
 (The engine crate needs several GB of memory to compile; two jobs fit in 16 GB.)
+
+### Ironsmith verification (2026-11-23, commit in `tools/ironsmith/IRONSMITH_COMMIT`)
+
+- Coverage: 32,642 of 32,643 Commander-legal cards (our Scryfall snapshot) are in Ironsmith's
+  registry and compile in strict mode (no unsupported fallback). Missing: `"Name Sticker" Goblin`
+  (Unfinity sticker card). One registry card fails to parse: Temple of Khonshu (not yet legal).
+- Text fidelity: Ironsmith renders each compiled card back to English; average semantic
+  similarity to the Oracle text is 0.9998. The lowest-scoring cards (0.990) that were read by
+  hand differ in wording only (e.g. "Clash of Elements", "Giant Oyster", "Magnetic Web").
+- Behavior: Ironsmith's port of XMage's card tests (an independent engine's test suite):
+  5,612 passed, 14 failed, 2 skipped of 5,628 (99.75%). Failing: Doubling Cube (hangs),
+  New Perspectives (3: free cycling with 7+ cards), Akroma's Vengeance cycling with New
+  Perspectives, Danitha Benalia's Hope (equipment from hand, exiled), conditional "play from
+  another zone" effects (2), Knowledge Pool, Henzie "Toolbox" Torre (blitz from command zone),
+  Smuggler's Share (2), Mariposa Military Base (radiation), Ulamog the Infinite Gyre (disabled
+  zone-change effect).
