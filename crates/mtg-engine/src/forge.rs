@@ -5455,6 +5455,28 @@ fn keyword_line(
             }
             fd.saga_chapters = n;
         }
+        "Station" => {
+            // "Tap another untapped creature you control: put charge counters equal to its
+            // power on this. Station only as a sorcery."
+            fd.activated.push(ActivatedDef::Ability(AbilityDef {
+                cost: CostDef {
+                    station: true,
+                    ..Default::default()
+                },
+                sorcery_speed: true,
+                zone: AbilityZone::Battlefield,
+                targets: vec![],
+                effects: vec![Effect::AddNamedCounters {
+                    what: ObjRef::This,
+                    counter: "charge".into(),
+                    n: Amount::EventAmount,
+                }],
+                text: "Station".into(),
+            }));
+            return Some(LineStatus::Approximated(
+                "station: the tapped creature is chosen by a fixed rule (greatest power)".into(),
+            ));
+        }
         "Crew" => {
             let n: u32 = match arg.split(':').next().unwrap_or("").parse() {
                 Ok(n) => n,
@@ -6133,7 +6155,7 @@ fn conditional_static(
     tmp.statics.clear();
     let kw_before = tmp.keywords;
     static_line(&q, face, &mut tmp)?;
-    if tmp.keywords != kw_before && tmp.statics.is_empty() && tmp.cda_count.is_none() {
+    if tmp.keywords != kw_before && tmp.cda_count.is_none() {
         // "As long as ..., this has flying": a conditional self keyword grant.
         let added = KeywordSet(tmp.keywords.0 & !kw_before.0);
         tmp.statics.push(StaticDef::Buff {
@@ -6145,19 +6167,37 @@ fn conditional_static(
         });
         tmp.keywords = kw_before;
     }
-    if tmp.keywords != kw_before || tmp.statics.len() != 1 || tmp.cda_count.is_some() {
+    if tmp.keywords != kw_before || tmp.statics.is_empty() || tmp.cda_count.is_some() {
         fail("conditional self keyword");
         return None;
     }
-    let inner = tmp.statics.pop().unwrap();
-    fd.statics.push(StaticDef::Conditional {
-        condition: cond,
-        inner: Box::new(inner),
-    });
+    // Each static the line produced applies while the condition holds.
+    for inner in tmp.statics {
+        fd.statics.push(StaticDef::Conditional {
+            condition: cond.clone(),
+            inner: Box::new(inner),
+        });
+    }
     Some(())
 }
 
 fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef) -> Option<()> {
+    // "As long as this has eight or more charge counters on it, it's a creature" (Station,
+    // level up): Affected$ Card.<props> on itself is a condition on itself.
+    if p.get("AffectedDefined")
+        .map(|s| s == "Self")
+        .unwrap_or(false)
+        && !p.contains_key("IsPresent")
+        && p.get("Affected")
+            .map(|a| a.starts_with("Card.") && a.contains("counters_"))
+            .unwrap_or(false)
+    {
+        let mut q = p.clone();
+        let props = q.remove("Affected").unwrap();
+        q.insert("IsPresent".into(), props);
+        q.insert("PresentDefined".into(), "Self".into());
+        return static_line(&q, face, fd);
+    }
     if matches!(
         p.get("Mode").map(|s| s.as_str()),
         Some("Continuous" | "CantBlockBy" | "CantAttack" | "CantBlock" | "CantAttack,CantBlock")
@@ -6535,6 +6575,159 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
             });
         }
         "Continuous"
+            if (p.contains_key("RemoveAllAbilities")
+                || p.contains_key("RemoveCardTypes")
+                || p.contains_key("RemoveCreatureTypes")
+                || p.contains_key("RemoveLandTypes")
+                || (p.contains_key("SetPower") && p.contains_key("AddType")))
+                && matches!(
+                    p.get("AffectedDefined").map(|s| s.as_str()),
+                    Some("Enchanted") | Some("Equipped") | Some("Self")
+                ) =>
+        {
+            // "Enchanted creature is a 3/3 green Elk creature and loses all other abilities."
+            known_or_fail(
+                p,
+                &[
+                    "Mode",
+                    "Affected",
+                    "AffectedDefined",
+                    "AddType",
+                    "RemoveCardTypes",
+                    "RemoveCreatureTypes",
+                    "RemoveLandTypes",
+                    "RemoveAllAbilities",
+                    "SetPower",
+                    "SetToughness",
+                    "SetColor",
+                    "AddKeyword",
+                    "AddAbility",
+                    "RemoveSubTypes",
+                    "RemoveArtifactTypes",
+                    "RemoveEnchantmentTypes",
+                ],
+            )?;
+            let scope = if p
+                .get("AffectedDefined")
+                .map(|s| s == "Self")
+                .unwrap_or(false)
+            {
+                crate::behavior::BuffScope::SelfOnly
+            } else {
+                crate::behavior::BuffScope::Attached
+            };
+            let (mut types, mut subtypes) = (vec![], vec![]);
+            if let Some(at) = p.get("AddType") {
+                for t in at.split(" & ") {
+                    let t = t.trim();
+                    match ctype(t) {
+                        Some(Some(ct)) => types.push(ct),
+                        _ if is_subtype(t) => subtypes.push(t.to_string()),
+                        _ => {
+                            fail(format!("AddType {t}"));
+                            return None;
+                        }
+                    }
+                }
+            }
+            let num = |k: &str| -> Option<Option<i32>> {
+                match p.get(k) {
+                    None => Some(None),
+                    Some(v) => match v.parse::<i32>() {
+                        Ok(n) => Some(Some(n)),
+                        Err(_) => {
+                            fail(format!("becomes {k} {v}"));
+                            None
+                        }
+                    },
+                }
+            };
+            let (power, toughness) = (num("SetPower")?, num("SetToughness")?);
+            let colors = match p.get("SetColor").map(|s| s.as_str()) {
+                None => None,
+                Some("Colorless") => Some(mtg_cards::Colors::NONE),
+                Some(c) => {
+                    let mut letters = vec![];
+                    for w in c.split([',', ' ']).filter(|w| !w.is_empty() && *w != "&") {
+                        letters.push(match w {
+                            "White" => "W",
+                            "Blue" => "U",
+                            "Black" => "B",
+                            "Red" => "R",
+                            "Green" => "G",
+                            _ => {
+                                fail(format!("becomes color {w}"));
+                                return None;
+                            }
+                        });
+                    }
+                    Some(mtg_cards::Colors::from_letters(&letters))
+                }
+            };
+            let mut keywords = KeywordSet::default();
+            if let Some(k) = p.get("AddKeyword") {
+                for w in k.split(" & ") {
+                    match Keyword::parse(w.trim()) {
+                        Some(x) => keywords.insert(x),
+                        None => {
+                            fail(format!(
+                                "static keyword {}",
+                                w.split(':').next().unwrap_or(w)
+                            ));
+                            return None;
+                        }
+                    }
+                }
+            }
+            if p.contains_key("RemoveSubTypes")
+                || p.contains_key("RemoveArtifactTypes")
+                || p.contains_key("RemoveEnchantmentTypes")
+            {
+                fail("becomes: removing other subtypes");
+                return None;
+            }
+            // Granted abilities ("... with '{T}: Add {C}'").
+            if let Some(names) = p.get("AddAbility") {
+                for name in names.split(" & ").flat_map(|x| x.split(',')) {
+                    let body = face.svars.get(name.trim())?;
+                    let ap = params(body);
+                    if ap.get("AB").map(|s| s.as_str()) == Some("Mana") {
+                        let (m, _) = mana_ability(&ap, face)?;
+                        let filter = match scope {
+                            crate::behavior::BuffScope::SelfOnly => Selector {
+                                self_only: true,
+                                ..Default::default()
+                            },
+                            _ => Selector {
+                                attached_by_source: true,
+                                ..Default::default()
+                            },
+                        };
+                        fd.statics.push(StaticDef::GrantMana { filter, ability: m });
+                    } else {
+                        let ab = translate_ability_svar(face, name.trim())?;
+                        fd.statics.push(StaticDef::GrantAbility {
+                            scope: scope.clone(),
+                            ability: Box::new(ab),
+                        });
+                    }
+                }
+            }
+            fd.statics.push(StaticDef::Becomes {
+                scope,
+                types,
+                subtypes,
+                remove_card_types: p.contains_key("RemoveCardTypes"),
+                remove_creature_types: p.contains_key("RemoveCreatureTypes"),
+                remove_land_types: p.contains_key("RemoveLandTypes"),
+                power,
+                toughness,
+                colors,
+                remove_abilities: p.contains_key("RemoveAllAbilities"),
+                keywords,
+            });
+        }
+        "Continuous"
             if p.contains_key("AddType")
                 && !p.contains_key("RemoveCardTypes")
                 && !p.contains_key("RemoveCreatureTypes")
@@ -6581,11 +6774,6 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 ]
                 .contains(&k.as_str())
             });
-            if rest && !types.is_empty() {
-                // Becoming a creature or artifact with other changes: not modeled here.
-                fail("param AddType");
-                return None;
-            }
             fd.statics.push(StaticDef::AddTypes {
                 scope,
                 types,

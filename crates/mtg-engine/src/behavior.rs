@@ -288,6 +288,32 @@ pub enum StaticDef {
     },
     /// You have no maximum hand size.
     NoMaxHandSize,
+    /// "Enchanted creature is a 3/3 green Elk creature and loses all other abilities": sets
+    /// types, base power/toughness, colors and keywords (layers 4-7b), optionally removing all
+    /// other abilities. `remove_abilities` is only used with SelfOnly/Attached scopes.
+    Becomes {
+        scope: BuffScope,
+        #[serde(default)]
+        types: Vec<CardType>,
+        #[serde(default)]
+        subtypes: Vec<String>,
+        #[serde(default)]
+        remove_card_types: bool,
+        #[serde(default)]
+        remove_creature_types: bool,
+        #[serde(default)]
+        remove_land_types: bool,
+        #[serde(default)]
+        power: Option<i32>,
+        #[serde(default)]
+        toughness: Option<i32>,
+        #[serde(default)]
+        colors: Option<Colors>,
+        #[serde(default)]
+        remove_abilities: bool,
+        #[serde(default)]
+        keywords: KeywordSet,
+    },
     /// Creatures in scope attack each combat if able.
     MustAttack(BuffScope),
     /// Permanents in scope have this activated ability ("equipped creature has '{T}: ...'").

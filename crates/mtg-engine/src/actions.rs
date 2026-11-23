@@ -288,6 +288,7 @@ impl GameState {
             }
             0.2 * best.min(3.0)
         };
+        let stripped = self.stripped();
         for id in self.battlefield_of(p).collect::<Vec<_>>() {
             if exclude.contains(&id) {
                 continue;
@@ -297,7 +298,12 @@ impl GameState {
             let creature = f.type_line.has(CardType::Creature);
             let mut options = vec![];
             let mut om = vec![];
-            for m in &f.mana_abilities {
+            let own_mana: &[crate::behavior::ManaAbilityDef] = if stripped.contains(&id) {
+                &[]
+            } else {
+                &f.mana_abilities
+            };
+            for m in own_mana {
                 if m.tap_others.is_some() || m.sacrifice_other.is_some() {
                     continue;
                 }
@@ -1293,6 +1299,14 @@ impl GameState {
             }
             plan.taps = cands[..*n as usize].to_vec();
         }
+        if a.cost.station {
+            // Fixed rule: the untapped creature with the greatest power.
+            let best = self
+                .battlefield_of(p)
+                .filter(|&id| id != src && self.is_creature(id) && !self.obj(id).tapped)
+                .max_by_key(|&id| (self.chars(id).power, std::cmp::Reverse(id.0)))?;
+            plan.taps = vec![best];
+        }
         if let Some(need) = a.cost.crew {
             // Crew with the weakest creatures that reach the total (non-attackers first).
             let mut cands: Vec<(i32, ObjectId)> = self
@@ -1371,6 +1385,8 @@ impl GameState {
 
     /// The permanent's activated abilities: its own, then ones granted by static abilities.
     pub fn activated_of(&self, id: ObjectId) -> Vec<ActivatedDef> {
+        // A permanent that lost all abilities keeps only granted ones (indices stay stable:
+        // its own abilities are listed but not offered; see `ability_offered`).
         let mut v = self.face_of(id).activated.clone();
         if self.obj(id).zone == Zone::Battlefield {
             for s in self.static_sources() {
@@ -1437,8 +1453,13 @@ impl GameState {
                 }
             }
         }
+        let stripped = self.stripped();
         for src in self.battlefield_of(p).collect::<Vec<_>>() {
+            let own = self.face_of(src).activated.len();
             for (i, a) in self.activated_of(src).iter().enumerate() {
+                if i < own && stripped.contains(&src) {
+                    continue; // lost all abilities
+                }
                 match a {
                     ActivatedDef::Ability(ab) => {
                         if ab.zone != crate::script::AbilityZone::Battlefield
@@ -1928,6 +1949,11 @@ impl GameState {
                             .ability_costs_ok(p, source, &ab)
                             .expect("legal ability must be payable");
                         let taps = plan.taps.clone();
+                        let station_power = if ab.cost.station {
+                            taps.first().map(|&t| self.chars(t).power.max(0))
+                        } else {
+                            None
+                        };
                         let (def, face) = (self.obj(source).def, self.obj(source).face);
                         let mut excl = taps.clone();
                         excl.extend(plan.sacs.iter().copied());
@@ -2063,7 +2089,7 @@ impl GameState {
                             targets,
                             event_player: None,
                             event_object: None,
-                            event_amount: None,
+                            event_amount: station_power,
                         }));
                     }
                 }
@@ -2523,6 +2549,9 @@ impl GameState {
                                 a.effects,
                                 None,
                             );
+                            if let Some(r) = self.resolving.as_mut() {
+                                r.event_amount = ab.event_amount;
+                            }
                             self.continue_resolution();
                         }
                     }

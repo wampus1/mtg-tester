@@ -29,3 +29,11 @@ proptest = "1"
 
 [profile.release]
 debug = 1
+
+# Fast iteration builds for the coverage tools (scripts/cov.sh).
+[profile.iter]
+inherits = "release"
+debug = 0
+incremental = true
+codegen-units = 64
+opt-level = 1

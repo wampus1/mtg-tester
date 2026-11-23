@@ -98,6 +98,7 @@ impl GameState {
             }
             StaticDef::GrantMana { .. }
             | StaticDef::NoMaxHandSize
+            | StaticDef::Becomes { .. }
             | StaticDef::MustAttack(_)
             | StaticDef::GrantAbility { .. }
             | StaticDef::NoUntap(_)
@@ -513,7 +514,47 @@ impl GameState {
     }
 
     /// Permanents with static abilities, sorted by timestamp.
+    /// Permanents that lose all their abilities ("loses all other abilities"): their own
+    /// triggered, activated, static and mana abilities and printed keywords don't apply.
+    pub fn stripped(&self) -> Vec<ObjectId> {
+        let mut out = vec![];
+        for s in self.static_sources_raw() {
+            for st in &self.face_of(s).statics {
+                if let StaticDef::Becomes {
+                    scope,
+                    remove_abilities: true,
+                    ..
+                } = st
+                {
+                    match scope {
+                        crate::behavior::BuffScope::SelfOnly => out.push(s),
+                        crate::behavior::BuffScope::Attached => {
+                            if let Some(t) = self.obj(s).attached_to {
+                                out.push(t);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn is_stripped(&self, id: ObjectId) -> bool {
+        self.stripped().contains(&id)
+    }
+
     pub fn static_sources(&self) -> Vec<ObjectId> {
+        let raw = self.static_sources_raw();
+        let stripped = self.stripped();
+        if stripped.is_empty() {
+            return raw;
+        }
+        raw.into_iter().filter(|s| !stripped.contains(s)).collect()
+    }
+
+    fn static_sources_raw(&self) -> Vec<ObjectId> {
         if let Some((v, list)) = self.static_cache.borrow().as_ref() {
             if *v == self.bf_version {
                 return list.clone();
@@ -582,7 +623,92 @@ impl GameState {
             }
             c.keywords = c.keywords.union(a.keywords);
         }
-        if let Some(sel) = &f.pump_per {
+        // "Becomes a 3/3 Elk and loses all other abilities" (types, base P/T, colors, keywords).
+        let srcs0 = self.static_sources_raw();
+        let mut stripped_here = false;
+        for &s in &srcs0 {
+            for st in &self.face_of(s).statics {
+                let StaticDef::Becomes {
+                    scope,
+                    types,
+                    subtypes,
+                    remove_card_types,
+                    remove_creature_types,
+                    remove_land_types,
+                    power,
+                    toughness,
+                    colors,
+                    remove_abilities,
+                    keywords,
+                } = st
+                else {
+                    continue;
+                };
+                let in_scope = match scope {
+                    crate::behavior::BuffScope::SelfOnly => s == id,
+                    crate::behavior::BuffScope::Attached => self.obj(s).attached_to == Some(id),
+                    crate::behavior::BuffScope::Matching(_) => false,
+                };
+                if !in_scope {
+                    continue;
+                }
+                let land_sub = |st: &String| {
+                    [
+                        "Plains",
+                        "Island",
+                        "Swamp",
+                        "Mountain",
+                        "Forest",
+                        "Desert",
+                        "Gate",
+                        "Cave",
+                        "Locus",
+                        "Lair",
+                        "Mine",
+                        "Power-Plant",
+                        "Tower",
+                        "Urza's",
+                        "Sphere",
+                        "Town",
+                    ]
+                    .contains(&st.as_str())
+                };
+                if *remove_card_types {
+                    c.types.types.clear();
+                }
+                if *remove_creature_types {
+                    c.types.subtypes.retain(|st| land_sub(st));
+                }
+                if *remove_land_types {
+                    c.types.subtypes.retain(|st| !land_sub(st));
+                }
+                for t in types {
+                    if !c.types.types.contains(t) {
+                        c.types.types.push(*t);
+                    }
+                }
+                for st in subtypes {
+                    if !c.types.subtypes.contains(st) {
+                        c.types.subtypes.push(st.clone());
+                    }
+                }
+                if let Some(col) = colors {
+                    c.colors = *col;
+                }
+                if let Some(p) = power {
+                    c.power = *p;
+                }
+                if let Some(t) = toughness {
+                    c.toughness = *t;
+                }
+                if *remove_abilities {
+                    stripped_here = true;
+                    c.keywords = crate::behavior::KeywordSet::default();
+                }
+                c.keywords = c.keywords.union(*keywords);
+            }
+        }
+        if let Some(sel) = f.pump_per.as_ref().filter(|_| !stripped_here) {
             let n = self.count_matching(sel, o.controller, Some(id));
             c.power += n;
             c.toughness += n;

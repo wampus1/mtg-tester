@@ -892,7 +892,11 @@ impl GameState {
         event_player: Option<PlayerId>,
     ) {
         let mut hits = vec![];
+        let stripped = self.stripped();
         for &id in &self.zones.battlefield {
+            if stripped.contains(&id) {
+                continue;
+            }
             let o = self.obj(id);
             let f = self.face_of(id);
             for (i, t) in f.triggers.iter().enumerate() {

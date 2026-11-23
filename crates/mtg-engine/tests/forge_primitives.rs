@@ -1701,3 +1701,33 @@ fn fireblast_daze_debuff_and_must_attack() {
     );
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn becomes_elk_and_loses_abilities() {
+    let elk = fdef("Elk Curse", "{1}", "Enchantment — Aura", None, None, "K:Enchant:Creature\nS:Mode$ Continuous | AffectedDefined$ Enchanted | Affected$ Creature | SetPower$ 3 | SetToughness$ 3 | SetColor$ Green | RemoveAllAbilities$ True | AddType$ Creature & Bear | RemoveCardTypes$ True | RemoveCreatureTypes$ True | Description$ Enchanted creature loses all abilities and is a green Bear creature with base power and toughness 3/3.");
+    let flyer = fdef("Sky Goblin", "{1}", "Creature — Goblin", Some(("1", "1")), None, "K:Flying\nT:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TrigDraw | TriggerDescription$ At the beginning of your upkeep, draw a card.\nSVar:TrigDraw:DB$ Draw | NumCards$ 1");
+    assert_eq!(elk.tier, Tier::A, "{:?}", elk.faces[0].lines);
+    let mut w = world(vec![elk, flyer], &["Island", "Sky Goblin"], &[], &[]);
+    let st = &mut w.st;
+    let g = on_battlefield(st, "Sky Goblin")[0];
+    let d = w.defs.iter().position(|d| d.name == "Elk Curse").unwrap() as u32;
+    let aura = st.create_object_for_test(d, 0, Zone::Battlefield);
+    st.zones.battlefield.push(aura);
+    st.obj_mut(aura).attached_to = Some(g);
+    st.players[0].starting_cards += 1;
+    st.bf_version += 1;
+    let c = st.chars(g);
+    assert_eq!((c.power, c.toughness), (3, 3));
+    assert!(
+        !c.keywords.has(mtg_engine::behavior::Keyword::Flying),
+        "lost flying"
+    );
+    assert!(c.types.has_sub("Bear") && !c.types.has_sub("Goblin"));
+    let h = st.hand(0).len();
+    pass_until(st, Step::Main1, 2);
+    assert_eq!(
+        st.hand(0).len(),
+        h + 1,
+        "only the normal draw: the upkeep trigger is gone"
+    );
+}

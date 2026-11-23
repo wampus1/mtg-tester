@@ -1259,6 +1259,9 @@ pub struct CostDef {
     /// Crew N: tap any number of other untapped creatures you control with total power N or more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew: Option<u32>,
+    /// Station: tap another untapped creature you control (its power is the event amount).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub station: bool,
     /// "Activate only once each turn" (N times per turn).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_turn_limit: Option<u32>,
