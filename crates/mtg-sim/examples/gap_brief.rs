@@ -195,7 +195,11 @@ fn main() {
                         *fin.entry(d.iter().next().unwrap()).or_default() += 1;
                     }
                 }
-                let Some((best, n)) = fin.iter().max_by_key(|x| *x.1).map(|(k, v)| ((*k).clone(), *v)) else {
+                let Some((best, n)) = fin
+                    .iter()
+                    .max_by_key(|x| *x.1)
+                    .map(|(k, v)| ((*k).clone(), *v))
+                else {
                     break;
                 };
                 solved.insert(best.clone());

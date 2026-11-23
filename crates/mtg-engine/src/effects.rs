@@ -2003,7 +2003,9 @@ impl GameState {
                 .unwrap_or(0),
             Amount::SacrificedPower | Amount::SacrificedManaValue | Amount::SacrificedToughness => {
                 let v = if r.sacrificed.is_empty() {
-                    self.try_obj(r.source).map(|o| o.sac_lki.clone()).unwrap_or_default()
+                    self.try_obj(r.source)
+                        .map(|o| o.sac_lki.clone())
+                        .unwrap_or_default()
                 } else {
                     r.sacrificed.clone()
                 };
@@ -2134,9 +2136,9 @@ impl GameState {
                     vals.max().unwrap_or(0)
                 }
             }
-            Amount::SacrificedPower
-            | Amount::SacrificedManaValue
-            | Amount::SacrificedToughness => 0,
+            Amount::SacrificedPower | Amount::SacrificedManaValue | Amount::SacrificedToughness => {
+                0
+            }
             Amount::Opponents => self
                 .seats
                 .iter()

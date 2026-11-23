@@ -44,6 +44,7 @@ fn manifest(db: &CardDb, text: &str, games: usize, seed: u64) -> Manifest {
         metrics: vec![],
         align_library: None,
         seed_offset: 0,
+        engine: "ours".into(),
     }
 }
 

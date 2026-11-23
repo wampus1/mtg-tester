@@ -39,6 +39,14 @@ pub struct Manifest {
     /// Offset added to game indexes when deriving seeds (used for independent-seed controls).
     #[serde(default)]
     pub seed_offset: u64,
+    /// Which engine plays the games: "ours", "forge", or "auto" (Forge when the deck has cards
+    /// our engine can't fully play and Forge is installed).
+    #[serde(default = "default_engine")]
+    pub engine: String,
+}
+
+fn default_engine() -> String {
+    "ours".into()
 }
 
 fn default_script_set() -> String {
@@ -93,6 +101,127 @@ pub fn prepare(
     Ok((table.freeze(), loaded))
 }
 
+/// Play the games in Forge (see `forge_backend`).
+fn run_forge(
+    m: &Manifest,
+    defs: &std::sync::Arc<Vec<mtg_engine::CardDef>>,
+    loaded: &crate::decks::LoadedDeck,
+    unsupported: &[String],
+    progress: Option<&(dyn Fn(usize) + Sync)>,
+) -> anyhow::Result<RunOutput> {
+    let forge = crate::forge_backend::locate().ok_or_else(|| {
+        anyhow::anyhow!("Forge is not installed. Next step: build it with `mvn -DskipTests -Dcheckstyle.skip -pl forge-gui-desktop -am package` in .cache/forge/repo (or set MTG_FORGE_HOME).")
+    })?;
+    if m.scenario.disruption.is_some() {
+        anyhow::bail!(
+            "scripted opponents are not available with the Forge engine; run without --preset"
+        );
+    }
+    let commanders: Vec<String> = m.deck.commanders.iter().map(|e| e.name.clone()).collect();
+    let main: Vec<(String, u32)> = m
+        .deck
+        .mainboard
+        .iter()
+        .map(|e| (e.name.clone(), e.qty))
+        .collect();
+    // Each Forge process is a JVM with a 2 GB heap; MTG_FORGE_JOBS overrides the count.
+    let jobs = std::env::var("MTG_FORGE_JOBS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(2)
+                .min(8)
+        });
+    // Forge is slow (a few games per minute per core); "auto" caps the run.
+    let games = if m.engine == "auto" {
+        m.games.min(200)
+    } else {
+        m.games
+    };
+    let fr = crate::forge_backend::run(
+        &forge,
+        "Deck",
+        &commanders,
+        &main,
+        m.scenario.opponents,
+        games,
+        m.master_seed,
+        m.scenario.turn_limit,
+        jobs,
+    )?;
+    if let Some(p) = progress {
+        p(m.games);
+    }
+    if fr.games.is_empty() {
+        anyhow::bail!(
+            "Forge played no games. Its last output:\n{}",
+            fr.stderr_tail
+        );
+    }
+    let results = aggregate(&fr.games, vec![], m.scenario.turn_limit, m.master_seed);
+    let mut counts: std::collections::BTreeMap<u32, u32> = Default::default();
+    for &c in &loaded.library {
+        *counts.entry(c).or_default() += 1;
+    }
+    let mut cards: Vec<(&mtg_engine::CardDef, u32, bool)> = loaded
+        .commanders
+        .iter()
+        .map(|&c| (&defs[c as usize], 1, true))
+        .collect();
+    for (c, n) in &counts {
+        cards.push((&defs[*c as usize], *n, false));
+    }
+    let mut fidelity = deck_report(
+        &cards,
+        None,
+        &loaded.removed,
+        &format!("{:?}", m.policy).to_lowercase(),
+    );
+    fidelity.compiler = m.script_set.clone();
+    fidelity.engine = "forge".into();
+    fidelity.engine_note = format!(
+        "{} of {} games completed{}{}; {}",
+        fr.games.len(),
+        games,
+        if games < m.games {
+            format!(
+                " (capped from {} for speed; use --engine forge for all)",
+                m.games
+            )
+        } else {
+            String::new()
+        },
+        if fr.stopped > 0 {
+            format!(", {} stopped by Forge's clock and left out", fr.stopped)
+        } else {
+            String::new()
+        },
+        if unsupported.is_empty() {
+            "requested with --engine forge".to_string()
+        } else {
+            format!(
+                "our engine can't fully play {} card(s): {}",
+                unsupported.len(),
+                unsupported
+                    .iter()
+                    .take(8)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+    );
+    Ok(RunOutput {
+        anomalies: vec![],
+        results,
+        fidelity,
+        games: fr.games,
+        elapsed_secs: fr.elapsed_secs,
+    })
+}
+
 pub fn run(
     db: &CardDb,
     m: &Manifest,
@@ -100,6 +229,25 @@ pub fn run(
     progress: Option<&(dyn Fn(usize) + Sync)>,
 ) -> anyhow::Result<RunOutput> {
     let (defs, loaded) = prepare(db, m)?;
+    let unsupported: Vec<String> = loaded
+        .commanders
+        .iter()
+        .chain(loaded.library.iter())
+        .map(|&c| &defs[c as usize])
+        .filter(|d| matches!(d.tier, mtg_engine::Tier::C | mtg_engine::Tier::X))
+        .map(|d| d.name.clone())
+        .chain(loaded.removed.iter().cloned())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let use_forge = match m.engine.as_str() {
+        "forge" => true,
+        "auto" => !unsupported.is_empty() && crate::forge_backend::available(),
+        _ => false,
+    };
+    if use_forge {
+        return run_forge(m, &defs, &loaded, &unsupported, progress);
+    }
     let t0 = std::time::Instant::now();
     let done = std::sync::atomic::AtomicUsize::new(0);
     let outs: Vec<Result<GameSummary, u64>> = (0..m.games)

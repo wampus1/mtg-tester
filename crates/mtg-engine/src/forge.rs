@@ -5134,7 +5134,10 @@ fn spell_extra_cost(cs: &str, notes: &mut Vec<String>) -> Option<Option<AltCost>
         notes.push("the permanents paying the additional cost are chosen by a fixed rule (lowest mana value)".into());
     }
     if chose_card {
-        notes.push("the cards paying the additional cost are chosen by a fixed rule (lowest mana value)".into());
+        notes.push(
+            "the cards paying the additional cost are chosen by a fixed rule (lowest mana value)"
+                .into(),
+        );
     }
     ac.label = "additional cost".into();
     Some(Some(ac))

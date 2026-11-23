@@ -53,7 +53,7 @@ pub struct TurnSample {
     pub no_targets: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GameSummary {
     pub index: usize,
     pub seed: u64,

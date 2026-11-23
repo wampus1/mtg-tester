@@ -741,9 +741,7 @@ impl GameState {
         sel: &crate::script::Selector,
         n: u32,
     ) -> Vec<ObjectId> {
-        let mut v: Vec<ObjectId> = self
-            .zones
-            .graveyard[p as usize]
+        let mut v: Vec<ObjectId> = self.zones.graveyard[p as usize]
             .iter()
             .copied()
             .filter(|&c| c != card && self.matches(sel, p, Some(card), c))

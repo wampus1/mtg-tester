@@ -1934,7 +1934,10 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             } => {
                 obj(what, k);
                 for a in [power, toughness] {
-                    if let Amount::TargetPower(i) | Amount::TargetManaValue(i) | Amount::TargetToughness(i) = a {
+                    if let Amount::TargetPower(i)
+                    | Amount::TargetManaValue(i)
+                    | Amount::TargetToughness(i) = a
+                    {
                         *i += k;
                     }
                 }
@@ -1965,7 +1968,10 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                     DamageTo::Players(p) => pl(p, k),
                     DamageTo::Objects(o) => obj(o, k),
                 }
-                if let Amount::TargetPower(i) | Amount::TargetManaValue(i) | Amount::TargetToughness(i) = n {
+                if let Amount::TargetPower(i)
+                | Amount::TargetManaValue(i)
+                | Amount::TargetToughness(i) = n
+                {
                     *i += k;
                 }
             }

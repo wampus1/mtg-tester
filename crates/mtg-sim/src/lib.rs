@@ -4,6 +4,7 @@ pub mod bench;
 pub mod compare;
 pub mod decks;
 pub mod fidelity;
+pub mod forge_backend;
 pub mod goldfish;
 pub mod heuristic;
 pub mod learn;

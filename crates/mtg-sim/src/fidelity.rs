@@ -36,6 +36,15 @@ pub struct FidelityReport {
     /// card scripts with interacting effects exist.
     pub unvalidated_interactions: Vec<String>,
     pub policy: String,
+    /// Engine that played the games ("ours" or "forge") and why.
+    #[serde(default = "ours")]
+    pub engine: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub engine_note: String,
+}
+
+fn ours() -> String {
+    "ours".into()
 }
 
 fn sensitivity(d: &CardDef, is_commander: bool) -> &'static str {
@@ -202,6 +211,8 @@ pub fn deck_report(
         unresolved_removed: removed.to_vec(),
         unvalidated_interactions: vec![],
         policy: policy.into(),
+        engine: "ours".into(),
+        engine_note: String::new(),
     }
 }
 

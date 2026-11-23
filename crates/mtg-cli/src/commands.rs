@@ -105,6 +105,8 @@ enum Cmd {
     },
     /// Run a goldfish experiment
     Run(RunArgs),
+    /// Play a deck in both engines (ours and Forge) and compare the results
+    Crosscheck(CrosscheckArgs),
     /// Full AI pod: your deck against up to three real opponent decks, all piloted
     Pod {
         decks: Vec<String>,
@@ -213,6 +215,30 @@ pub struct RunArgs {
     /// on held-out games
     #[arg(long)]
     pub tune: bool,
+    /// Engine: auto (Forge when the deck has cards our engine can't fully play), ours, forge
+    #[arg(long, default_value = "auto")]
+    pub engine: String,
+}
+
+#[derive(clap::Args)]
+pub struct CrosscheckArgs {
+    /// Deck file or URL
+    pub input: String,
+    /// Games in our engine
+    #[arg(long, default_value_t = 500)]
+    pub games: usize,
+    /// Games in Forge (slow: a few games per minute per core)
+    #[arg(long, default_value_t = 60)]
+    pub forge_games: usize,
+    #[arg(long, default_value_t = 1)]
+    pub seed: u64,
+    #[arg(long, default_value_t = 3)]
+    pub opponents: usize,
+    #[arg(long, default_value_t = 20)]
+    pub turns: u32,
+    /// Output directory (default: runs/<deck>-crosscheck-s<seed>)
+    #[arg(long, short)]
+    pub out: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -578,6 +604,7 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Cmd::Run(a) => crate::run::run(&cli.snapshot, a, cli.json),
+        Cmd::Crosscheck(a) => crate::run::crosscheck(&cli.snapshot, a),
         Cmd::Learn {
             commanders,
             games_per_deck,

@@ -40,6 +40,7 @@ fn main() {
             metrics: vec![],
             align_library: None,
             seed_offset: 0,
+            engine: "ours".into(),
         };
         if let Ok(p) = std::env::var("PRESET") {
             m.scenario.disruption = Some(mtg_sim::opponents::preset(&p).unwrap().0);
