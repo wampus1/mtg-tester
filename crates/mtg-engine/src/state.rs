@@ -174,6 +174,14 @@ pub struct GameObject {
     /// Last known (power, mana value) of permanents sacrificed to cast this spell.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sac_lki: Vec<(i32, u32, i32)>,
+    /// Total mana spent to cast it, and the colors of that mana (WUBRG bits).
+    #[serde(default, skip_serializing_if = "is_zero_u32_s")]
+    pub mana_spent: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub colors_spent: u8,
+    /// Base power/toughness set by the effect that created it (X/X tokens).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_pt: Option<(i32, i32)>,
     /// Turn number on which it became saddled (0 = never).
     #[serde(default, skip_serializing_if = "is_zero_u32_s")]
     pub saddled_turn: u32,
@@ -936,6 +944,9 @@ pub struct GameState {
     /// Paying for a convoke spell: untapped creatures are mana sources (scratch).
     #[serde(skip)]
     pub convoke_ctx: std::cell::Cell<bool>,
+    /// Base power/toughness for tokens being created by the current effect.
+    #[serde(skip)]
+    pub token_pt_ctx: Option<(i32, i32)>,
     /// Permanents with combat-restriction statics, per battlefield version.
     #[serde(skip)]
     pub restrict_cache: std::cell::RefCell<Option<(u64, Vec<ObjectId>)>>,

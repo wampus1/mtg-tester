@@ -2492,6 +2492,22 @@ impl GameState {
         self.convoke_ctx.set(convoke);
         self.pay(p, &pay);
         self.convoke_ctx.set(false);
+        {
+            let mut bits = 0u8;
+            for u in &pay.spent {
+                bits |= match u.ty {
+                    crate::mana::ManaType::W => 1,
+                    crate::mana::ManaType::U => 2,
+                    crate::mana::ManaType::B => 4,
+                    crate::mana::ManaType::R => 8,
+                    crate::mana::ManaType::G => 16,
+                    crate::mana::ManaType::C => 0,
+                };
+            }
+            let o = self.obj_mut(new);
+            o.mana_spent = pay.spent.len() as u32;
+            o.colors_spent = bits;
+        }
         if alt > 0 {
             let ac = self.defs[self.obj(new).def as usize].faces[face as usize].alt_costs
                 [(alt - 1) as usize]
@@ -2577,6 +2593,8 @@ impl GameState {
                     self.obj_mut(new).x = o.x;
                     self.obj_mut(new).kicked = o.kicked;
                     self.obj_mut(new).kick_times = o.kick_times;
+                    self.obj_mut(new).mana_spent = o.mana_spent;
+                    self.obj_mut(new).colors_spent = o.colors_spent;
                     self.obj_mut(new).was_cast = true;
                     self.obj_mut(new).cast_from = o.cast_from;
                     self.enter_battlefield(new, o.controller);

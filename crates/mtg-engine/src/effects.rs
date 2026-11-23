@@ -603,6 +603,7 @@ impl GameState {
         let d = *self.token_defs.get(&spec.key())?;
         let id = self.create_object(d, controller, Zone::Battlefield);
         self.obj_mut(id).is_token = true;
+        self.obj_mut(id).base_pt = self.token_pt_ctx;
         self.zones.battlefield.push(id);
         self.enter_battlefield(id, controller);
         if tapped {
@@ -1991,6 +1992,15 @@ impl GameState {
                 .map(|o| *o.counters.get(&CounterKind::named(k)).unwrap_or(&0))
                 .unwrap_or(0),
             Amount::EventAmount => r.event_amount.unwrap_or(0),
+            Amount::EventObjectManaSpent => r
+                .event_object
+                .and_then(|o| self.try_obj(o))
+                .map(|o| o.mana_spent as i32)
+                .unwrap_or(0),
+            Amount::EventPlayerHandSize => r
+                .event_player
+                .map(|p| self.hand(p).len() as i32)
+                .unwrap_or(0),
             Amount::SacrificedPower | Amount::SacrificedManaValue | Amount::SacrificedToughness => {
                 let v = if r.sacrificed.is_empty() {
                     self.try_obj(r.source).map(|o| o.sac_lki.clone()).unwrap_or_default()
@@ -2100,6 +2110,30 @@ impl GameState {
             Amount::YourCounters(k) => *self.player(me).counters.get(k).unwrap_or(&0) as i32,
             Amount::AttackersThisTurn => self.player(me).attackers_this_turn as i32,
             Amount::TimesKicked => src_obj.map(|o| o.kick_times as i32).unwrap_or(0),
+            Amount::ManaSpent => src_obj.map(|o| o.mana_spent as i32).unwrap_or(0),
+            Amount::ColorsSpent => src_obj
+                .map(|o| o.colors_spent.count_ones() as i32)
+                .unwrap_or(0),
+            Amount::EventObjectManaSpent | Amount::EventPlayerHandSize => 0,
+            Amount::OpponentsStat(k) => {
+                let opps: Vec<PlayerId> = self
+                    .players
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, pl)| *i as PlayerId != me && !pl.lost)
+                    .map(|(i, _)| i as PlayerId)
+                    .collect();
+                let vals = opps.iter().map(|&o| match k.as_str() {
+                    "poison" => self.player(o).poison as i32,
+                    "graveyard" => self.zones.graveyard[o as usize].len() as i32,
+                    _ => self.player(o).life,
+                });
+                if k == "life" {
+                    vals.min().unwrap_or(0)
+                } else {
+                    vals.max().unwrap_or(0)
+                }
+            }
             Amount::SacrificedPower
             | Amount::SacrificedManaValue
             | Amount::SacrificedToughness => 0,
@@ -3753,8 +3787,15 @@ impl GameState {
                     }
                 }
             }
-            Effect::CreateToken { token, n, tapped } => {
+            Effect::CreateToken {
+                token,
+                n,
+                tapped,
+                pt,
+            } => {
                 let n = self.amount(&n, r).max(0);
+                let pt = pt.map(|(a, b)| (self.amount(&a, r), self.amount(&b, r)));
+                self.token_pt_ctx = pt;
                 r.previous.clear();
                 let mut total = n;
                 let mut i = 0;
@@ -3769,6 +3810,7 @@ impl GameState {
                     r.previous.push(id);
                     i += 1;
                 }
+                self.token_pt_ctx = None;
             }
             Effect::Search { filter, n, to, who } => {
                 let Some(&p) = self.players_of(&who, r, bound).first() else {

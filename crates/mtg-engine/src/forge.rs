@@ -800,6 +800,18 @@ fn svar_amount(sv: &str) -> Option<Amount> {
     }
     match sv {
         "Count$TimesKicked" => return Some(Amount::TimesKicked),
+        "Count$CastTotalManaSpent" => return Some(Amount::ManaSpent),
+        "Count$Converge" => return Some(Amount::ColorsSpent),
+        "PlayerCountOpponents$Amount" => return Some(Amount::Opponents),
+        "PlayerCountOpponents$HighestCounters.Poison" => {
+            return Some(Amount::OpponentsStat("poison".into()))
+        }
+        "PlayerCountOpponents$HighestCardsInGraveyard" => {
+            return Some(Amount::OpponentsStat("graveyard".into()))
+        }
+        "PlayerCountOpponents$LowestLifeTotal" => {
+            return Some(Amount::OpponentsStat("life".into()))
+        }
         "Sacrificed$CardPower" => return Some(Amount::SacrificedPower),
         "Sacrificed$CardManaCost" => return Some(Amount::SacrificedManaValue),
         "Sacrificed$CardToughness" => return Some(Amount::SacrificedToughness),
@@ -1003,7 +1015,17 @@ impl<'a> Tx<'a> {
             {
                 return Some(Amount::EventObjectPower)
             }
-            "TriggeredCard$CardManaCost" | "TriggeredCardLKICopy$CardManaCost"
+            "TriggeredCard$CastTotalManaSpent" | "TriggeredSpellAbility$CastTotalManaSpent"
+                if self.cast_trigger =>
+            {
+                return Some(Amount::EventObjectManaSpent)
+            }
+            "TriggeredPlayer$CardsInHand" => return Some(Amount::EventPlayerHandSize),
+            "TriggeredCard$CardManaCost"
+            | "TriggeredCardLKICopy$CardManaCost"
+            | "TriggeredCard$CardManaCostLKI"
+            | "TriggeredSpellAbility$CardManaCost"
+            | "TriggeredSpellAbility$CardManaCostLKI"
                 if self.cast_trigger =>
             {
                 return Some(Amount::EventObjectManaValue)
@@ -2683,6 +2705,7 @@ impl<'a> Tx<'a> {
                     token: token_spec("c_a_clue_draw")?,
                     n: self.amount(p.get("Num"), 1)?,
                     tapped: false,
+                    pt: None,
                 });
             }
             "PreventDamage" => {
@@ -3018,6 +3041,20 @@ impl<'a> Tx<'a> {
                         let var = |k: &str| -> Option<(Amount, bool)> {
                             match p.get(k) {
                                 None => Some((Amount::N(0), false)),
+                                Some(v) if v == "Double" => {
+                                    let ObjRef::Target(i) = what else {
+                                        fail("amount Double");
+                                        return None;
+                                    };
+                                    Some((
+                                        if k == "NumAtt" {
+                                            Amount::TargetPower(i)
+                                        } else {
+                                            Amount::TargetToughness(i)
+                                        },
+                                        false,
+                                    ))
+                                }
                                 Some(v) => {
                                     let neg = v.starts_with('-');
                                     let name = v.trim_start_matches(['+', '-']).to_string();
@@ -3044,15 +3081,39 @@ impl<'a> Tx<'a> {
                     "TokenTapped",
                     "AtEOT",
                     "PumpKeywords",
-                    "PumpDuration"
+                    "PumpDuration",
+                    "TokenPower",
+                    "TokenToughness"
                 );
                 let n = self.amount(p.get("TokenAmount"), 1)?;
+                let tp = match p.get("TokenPower") {
+                    Some(_) => Some(self.amount(p.get("TokenPower"), 0)?),
+                    None => None,
+                };
+                let tt = match p.get("TokenToughness") {
+                    Some(_) => Some(self.amount(p.get("TokenToughness"), 0)?),
+                    None => None,
+                };
                 for script in p.get("TokenScript")?.split(',') {
                     let spec = token_spec(script)?;
+                    let pt = if tp.is_none() && tt.is_none() {
+                        None
+                    } else {
+                        let pw = tp.clone().or(spec.power.map(Amount::N));
+                        let tg = tt.clone().or(spec.toughness.map(Amount::N));
+                        match (pw, tg) {
+                            (Some(a), Some(b)) => Some((a, b)),
+                            _ => {
+                                fail("param TokenPower");
+                                return None;
+                            }
+                        }
+                    };
                     out.push(Effect::CreateToken {
                         token: spec,
                         n: n.clone(),
                         tapped: p.get("TokenTapped").map(|s| s == "True").unwrap_or(false),
+                        pt,
                     });
                     // "It gains haste. Exile/sacrifice it at the beginning of the next end step."
                     match p.get("PumpKeywords").map(|s| s.as_str()) {

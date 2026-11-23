@@ -75,6 +75,7 @@ impl GameState {
             event_amount_ctx: None,
             x_ctx: Default::default(),
             convoke_ctx: Default::default(),
+            token_pt_ctx: None,
             config,
         };
         st.register_tokens();
@@ -191,6 +192,9 @@ impl GameState {
                 kicked: false,
                 kick_times: 0,
                 sac_lki: vec![],
+                base_pt: None,
+                mana_spent: 0,
+                colors_spent: 0,
                 monstrous: false,
                 saddled_turn: 0,
                 skip_next_untap: false,

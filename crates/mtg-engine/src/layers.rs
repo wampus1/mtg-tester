@@ -599,6 +599,10 @@ impl GameState {
         if o.zone != Zone::Battlefield {
             return c;
         }
+        if let Some((pw, tg)) = o.base_pt {
+            c.power = pw;
+            c.toughness = tg;
+        }
         // 7a: characteristic-defining abilities.
         if let Some(sel) = &f.cda_count {
             let n = self.count_matching(sel, o.controller, Some(id));

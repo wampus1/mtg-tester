@@ -1777,3 +1777,37 @@ fn spell_additional_sacrifice_cost_and_sacrificed_power() {
     assert_eq!(st.player(1).life, 36);
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn converge_counts_colors_spent_and_double_power() {
+    let truths = fdef("Two Truths", "{G}{U}", "Sorcery", None, None, "A:SP$ Draw | NumCards$ X | SpellDescription$ Draw X cards, where X is the number of colors of mana spent to cast this spell.\nSVar:X:Count$Converge");
+    let bulk = fdef("Bulk", "{G}", "Instant", None, None, "A:SP$ Pump | ValidTgts$ Creature | NumAtt$ Double | SpellDescription$ Double target creature's power until end of turn.");
+    assert_eq!(truths.tier, Tier::A, "{:?}", truths.faces[0].lines);
+    assert_eq!(bulk.tier, Tier::A, "{:?}", bulk.faces[0].lines);
+    let mut w = world(
+        vec![truths, bulk],
+        &["Forest", "Forest", "Island", "Bear"],
+        &[],
+        &["Two Truths", "Bulk"],
+    );
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Two Truths"))
+        .unwrap();
+    st.apply(a).unwrap();
+    let h = st.hand(0).len();
+    resolve(st);
+    assert_eq!(st.hand(0).len(), h + 2, "two colors spent");
+    let bear = on_battlefield(st, "Bear")[0];
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Bulk" && targets == &[Target::Object(bear)]))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    assert_eq!(st.chars(bear).power, 4);
+    assert_eq!(st.chars(bear).toughness, 2);
+}

@@ -676,6 +676,7 @@ fn effect(s: &str, cx: &mut Ctx) -> Option<Vec<Effect>> {
             token: spec,
             n,
             tapped,
+            pt: None,
         }]);
     }
     if SEARCH2.is_match(s) {

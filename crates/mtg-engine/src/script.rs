@@ -291,6 +291,17 @@ pub enum Amount {
     AttackersThisTurn,
     /// Times the source was kicked (multikicker).
     TimesKicked,
+    /// Mana spent to cast the source.
+    ManaSpent,
+    /// Colors of mana spent to cast the source (converge).
+    ColorsSpent,
+    /// Mana spent to cast the triggering spell.
+    EventObjectManaSpent,
+    /// Cards in the hand of the player who caused the trigger.
+    EventPlayerHandSize,
+    /// Opponents' statistics: the highest poison counters ("poison"), the most cards in a
+    /// graveyard ("graveyard"), the lowest life total ("life").
+    OpponentsStat(String),
     /// Total last-known power of the permanents sacrificed to pay the cost.
     SacrificedPower,
     /// Total mana value of the permanents sacrificed to pay the cost.
@@ -837,6 +848,9 @@ pub enum Effect {
         n: Amount,
         #[serde(default)]
         tapped: bool,
+        /// Computed base power/toughness ("an X/X token, where X is ...").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pt: Option<(Amount, Amount)>,
     },
     Search {
         filter: Selector,
@@ -1561,6 +1575,11 @@ pub fn describe(e: &Effect) -> String {
         Amount::EventObjectManaValue => "its mana value".into(),
         Amount::AttackersThisTurn => "the creatures you attacked with this turn".into(),
         Amount::TimesKicked => "the number of times it was kicked".into(),
+        Amount::ManaSpent => "the mana spent to cast it".into(),
+        Amount::ColorsSpent => "the colors of mana spent to cast it".into(),
+        Amount::EventObjectManaSpent => "the mana spent to cast that spell".into(),
+        Amount::EventPlayerHandSize => "the cards in that player's hand".into(),
+        Amount::OpponentsStat(k) => format!("opponents' {k}"),
         Amount::SacrificedPower => "the sacrificed creature's power".into(),
         Amount::SacrificedManaValue => "the sacrificed permanent's mana value".into(),
         Amount::SacrificedToughness => "the sacrificed creature's toughness".into(),
