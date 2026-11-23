@@ -172,6 +172,44 @@ fn main() {
                 }
             }
         }
+        "curve" => {
+            // Greedy: repeatedly solve the reason that unlocks the most cards; print the curve.
+            let mut solved: BTreeSet<String> = BTreeSet::new();
+            let mut left: Vec<BTreeSet<String>> = rows.iter().map(distinct).collect();
+            let total = left.len();
+            let mut done = 0usize;
+            let steps: usize = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(400);
+            let mut all: BTreeMap<String, usize> = BTreeMap::new();
+            for d in &left {
+                for r in d {
+                    *all.entry(r.clone()).or_default() += 1;
+                }
+            }
+            println!("blocked {total}, distinct reasons {}", all.len());
+            for step in 1..=steps {
+                // Score each reason by the cards it would finish (remaining set size 1),
+                // falling back to frequency.
+                let mut fin: BTreeMap<&String, usize> = BTreeMap::new();
+                for d in &left {
+                    if d.len() == 1 {
+                        *fin.entry(d.iter().next().unwrap()).or_default() += 1;
+                    }
+                }
+                let Some((best, n)) = fin.iter().max_by_key(|x| *x.1).map(|(k, v)| ((*k).clone(), *v)) else {
+                    break;
+                };
+                solved.insert(best.clone());
+                for d in left.iter_mut() {
+                    d.remove(&best);
+                }
+                let before = done;
+                done = left.iter().filter(|d| d.is_empty()).count();
+                let _ = n;
+                if step % 25 == 0 || step <= 10 {
+                    println!("{step:>4} reasons -> {done:>5} cards ({:+})", done - before);
+                }
+            }
+        }
         "whatif" => {
             let set: BTreeSet<String> = a[2..].iter().cloned().collect();
             let (mut n, mut w) = (0, 0.0);
