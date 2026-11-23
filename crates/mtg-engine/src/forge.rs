@@ -2237,6 +2237,83 @@ impl<'a> Tx<'a> {
                     n: self.amount(p.get("CounterNum"), 1)?,
                 });
             }
+            // "This becomes a copy of target X [until end of turn]" (CR 707.2). Exceptions
+            // (new types, keeping this ability, a new name...) are not supported.
+            "Clone" => {
+                allow!(
+                    "Duration",
+                    "Optional",
+                    "TgtPrompt",
+                    "ValidTgtsDesc",
+                    "CloneTarget",
+                    "AddTypes",
+                    "AddKeywords",
+                    "SetPower",
+                    "SetToughness",
+                    "NonLegendary",
+                    "NewName"
+                );
+                let mods = copy_mods(&p)?;
+                let until_eot = match p.get("Duration").map(|s| s.as_str()) {
+                    None => false,
+                    Some("UntilEndOfTurn") => true,
+                    Some(d) => {
+                        fail(format!("clone duration {d}"));
+                        return None;
+                    }
+                };
+                if !matches!(
+                    p.get("CloneTarget").map(|s| s.as_str()),
+                    None | Some("Self")
+                ) {
+                    fail(format!(
+                        "clone onto {}",
+                        p.get("CloneTarget").cloned().unwrap_or_default()
+                    ));
+                    return None;
+                }
+                if p.get("TgtZone")
+                    .map(|z| z != "Battlefield")
+                    .unwrap_or(false)
+                    || p.contains_key("TargetMax")
+                {
+                    fail("clone of a card outside the battlefield or several targets");
+                    return None;
+                }
+                let of = if p.contains_key("ValidTgts") {
+                    tgt = self.add_target(&p)?;
+                    ObjRef::Target(tgt?)
+                } else {
+                    tgt = None;
+                    match p.get("Defined").map(|s| s.as_str()) {
+                        Some(_) => {
+                            let o = self.obj(&p, None)?;
+                            if o == ObjRef::This {
+                                fail("clone of itself");
+                                return None;
+                            }
+                            o
+                        }
+                        None => {
+                            fail("clone without a target");
+                            return None;
+                        }
+                    }
+                };
+                let _ = tgt;
+                let what = ObjRef::This;
+                let e = Effect::BecomeCopy {
+                    what,
+                    of,
+                    until_eot,
+                    mods,
+                };
+                if p.get("Optional").map(|s| s == "True").unwrap_or(false) {
+                    out.push(Effect::May { effects: vec![e] });
+                } else {
+                    out.push(e);
+                }
+            }
             // Connive N (CR 701.50): draw N, discard N, then a +1/+1 counter on the conniving
             // creature for each nonland card discarded.
             "Connive" => {
@@ -5169,6 +5246,59 @@ fn cost_parts(s: &str) -> Vec<String> {
     out
 }
 
+/// Copy exceptions from Clone parameters; `None` when an exception is not supported.
+fn copy_mods(p: &BTreeMap<String, String>) -> Option<Option<CopyMods>> {
+    let mut m = CopyMods::default();
+    let mut any = false;
+    if let Some(t) = p.get("AddTypes") {
+        any = true;
+        for w in t.split(" & ") {
+            let w = w.trim();
+            match ctype(w) {
+                Some(Some(ct)) => m.types.push(ct),
+                Some(None) => {}
+                None if w == "Legendary" || w == "Snow" || w == "Basic" => {
+                    fail(format!("copy exception: add supertype {w}"));
+                    return None;
+                }
+                None => m.subtypes.push(w.to_string()),
+            }
+        }
+    }
+    if let Some(k) = p.get("AddKeywords") {
+        any = true;
+        for w in k.split(" & ") {
+            match Keyword::parse(w.trim()) {
+                Some(kw) => m.keywords.push(kw),
+                None => {
+                    fail(format!("copy exception: keyword {w}"));
+                    return None;
+                }
+            }
+        }
+    }
+    match (p.get("SetPower"), p.get("SetToughness")) {
+        (None, None) => {}
+        (Some(a), Some(b)) => {
+            any = true;
+            m.pt = Some((a.parse().ok()?, b.parse().ok()?));
+        }
+        _ => {
+            fail("copy exception: power or toughness alone");
+            return None;
+        }
+    }
+    if p.get("NonLegendary").map(|s| s == "True").unwrap_or(false) {
+        any = true;
+        m.nonlegendary = true;
+    }
+    if let Some(n) = p.get("NewName") {
+        any = true;
+        m.name = Some(n.clone());
+    }
+    Some(any.then_some(m))
+}
+
 /// The non-mana parts of a spell's cost (mandatory additional costs). `None` = unsupported;
 /// `Some(None)` = mana only.
 fn spell_extra_cost(cs: &str, notes: &mut Vec<String>) -> Option<Option<AltCost>> {
@@ -5915,17 +6045,19 @@ fn keyword_line(
                     "ChoiceTitle",
                     "AddTypes",
                     "AddKeywords",
+                    "SetPower",
+                    "SetToughness",
+                    "NonLegendary",
+                    "NewName",
                 ]
                 .contains(&k.as_str())
             });
-            let ignored: Vec<String> = ["AddTypes", "AddKeywords"]
-                .iter()
-                .filter_map(|k| sv.get(*k).map(|v| v.replace(" & ", ", ")))
-                .collect();
+            let ignored: Vec<String> = vec![];
             if sv.get("DB").map(|s| s != "Clone").unwrap_or(true) || extra {
                 fail("clone variant");
                 return None;
             }
+            fd.etb_clone_mods = copy_mods(&sv)?;
             fd.etb_clone = Some(valid(
                 sv.get("Choices")
                     .map(|s| s.as_str())
@@ -8221,6 +8353,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
     fd.etb_choose = None;
     fd.cant_be_countered = false;
     fd.etb_clone = None;
+    fd.etb_clone_mods = None;
     fd.must_attack = false;
     fd.flashback = None;
     fd.alt_costs.clear();

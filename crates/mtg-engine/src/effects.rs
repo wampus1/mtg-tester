@@ -3937,6 +3937,37 @@ impl GameState {
                     });
                 }
             }
+            Effect::BecomeCopy {
+                what,
+                of,
+                until_eot,
+                mods,
+            } => {
+                let Some(&src) = self.objects_of(&of, r).first() else {
+                    return;
+                };
+                let (d, f) = (self.obj(src).def, self.obj(src).face);
+                for o in self.objects_of(&what, r) {
+                    if self.obj(o).zone != Zone::Battlefield || o == src {
+                        continue;
+                    }
+                    let (od, of_) = (self.obj(o).def, self.obj(o).face);
+                    if until_eot && !self.eot_copies.iter().any(|e| e.0 == o) {
+                        self.eot_copies.push((o, od, of_));
+                    }
+                    let ob = self.obj_mut(o);
+                    if ob.printed_def.is_none() {
+                        ob.printed_def = Some((od, of_));
+                    }
+                    ob.def = d;
+                    ob.face = f;
+                    ob.copy_mods = mods.clone().map(Box::new);
+                    if mods.as_ref().map(|m| m.nonlegendary).unwrap_or(false) {
+                        ob.nonlegendary = true;
+                    }
+                    self.bf_version += 1;
+                }
+            }
             Effect::Animate {
                 what,
                 power,

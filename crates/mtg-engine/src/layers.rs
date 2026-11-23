@@ -603,6 +603,34 @@ impl GameState {
             c.power = pw;
             c.toughness = tg;
         }
+        // Layer 1: exceptions to a copy effect are part of the copiable values.
+        if let Some(m) = &o.copy_mods {
+            for t in &m.types {
+                if !c.types.types.contains(t) {
+                    c.types.types.push(*t);
+                }
+            }
+            for st in &m.subtypes {
+                if !c.types.subtypes.contains(st) {
+                    c.types.subtypes.push(st.clone());
+                }
+            }
+            for k in &m.keywords {
+                c.keywords.insert(*k);
+            }
+            if let Some((pw, tg)) = m.pt {
+                c.power = pw;
+                c.toughness = tg;
+            }
+            if let Some(n) = &m.name {
+                c.name = n.clone();
+            }
+            if m.nonlegendary {
+                c.types
+                    .supertypes
+                    .retain(|s| *s != mtg_cards::typeline::Supertype::Legendary);
+            }
+        }
         // 7a: characteristic-defining abilities.
         if let Some(sel) = &f.cda_count {
             let n = self.count_matching(sel, o.controller, Some(id));

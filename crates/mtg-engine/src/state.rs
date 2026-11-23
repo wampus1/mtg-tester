@@ -179,6 +179,13 @@ pub struct GameObject {
     pub mana_spent: u32,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub colors_spent: u8,
+    /// Its own definition while it is a copy of something else (restored when it leaves the
+    /// battlefield or the copy effect ends).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printed_def: Option<(DefIdx, u8)>,
+    /// Exceptions of the copy effect it is under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_mods: Option<Box<crate::script::CopyMods>>,
     /// Base power/toughness set by the effect that created it (X/X tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_pt: Option<(i32, i32)>,
@@ -879,6 +886,9 @@ pub struct GameState {
     /// "Loses flying until end of turn": keywords removed from objects until cleanup.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub eot_debuffs: Vec<(ObjectId, crate::behavior::KeywordSet)>,
+    /// "Becomes a copy ... until end of turn": (object, definition and face to restore).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eot_copies: Vec<(ObjectId, DefIdx, u8)>,
     #[serde(default)]
     pub animations: Vec<Animation>,
     #[serde(default)]

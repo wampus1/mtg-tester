@@ -2808,6 +2808,7 @@ impl GameState {
     pub(crate) fn enter_battlefield(&mut self, id: ObjectId, controller: PlayerId) {
         // Clones: enter as a copy of the best matching permanent (highest mana value).
         if let Some(sel) = self.face_of(id).etb_clone.clone() {
+            let mods = self.face_of(id).etb_clone_mods.clone();
             let best = self
                 .zones
                 .battlefield
@@ -2818,8 +2819,17 @@ impl GameState {
             if let Some(b) = best {
                 let (d, f) = (self.obj(b).def, self.obj(b).face);
                 let o = self.obj_mut(id);
+                if o.printed_def.is_none() {
+                    o.printed_def = Some((o.def, o.face));
+                }
                 o.def = d;
                 o.face = f;
+                if let Some(m) = &mods {
+                    o.copy_mods = Some(Box::new(m.clone()));
+                    if m.nonlegendary {
+                        o.nonlegendary = true;
+                    }
+                }
             }
         }
         // The face may have been set after the zone change: invalidate the static-source cache.

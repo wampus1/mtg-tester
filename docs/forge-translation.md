@@ -8,6 +8,11 @@ Tools (run from the repo root):
   frequencies, and the parameters the Forge Java effect class reads.
 - `gap_brief whatif "<r1>" "<r2>" ...` — cards fully unlocked by solving a set of reasons.
   (Build once: `cargo build --profile iter -p mtg-sim --example gap_brief`.)
+- `scripts/ex.sh "Card"...` — each line's status and blocking reason for the named cards.
+  `FAIL_BT="<reason substring>"` prints a backtrace where that failure is raised;
+  `DUMP_FX=1` prints every translated effect with the remembered-object state.
+- Ironsmith (`../ironsmith` or `$MTG_IRONSMITH_HOME`): `gap_brief show` lists where Ironsmith's
+  Rust engine implements the mechanic — the porting reference (same language, CR-annotated).
 - Spec: `.cache/forge/repo/forge-game/src/main/java/forge/game/` (ability/effects/*Effect.java,
   card/CardFactoryUtil.java for keywords, card/CardProperty.java for Valid properties,
   ability/AbilityUtils.java for Defined/amounts, staticability/, replacement/, trigger/).

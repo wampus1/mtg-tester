@@ -610,6 +610,15 @@ pub enum Effect {
     Regenerate {
         what: ObjRef,
     },
+    /// `what` becomes a copy of `of` (its copiable values: the card it is, or what it copies),
+    /// until end of turn or permanently.
+    BecomeCopy {
+        what: ObjRef,
+        of: ObjRef,
+        until_eot: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mods: Option<CopyMods>,
+    },
     /// The objects become something else: types, base P/T, keywords, colors.
     Animate {
         what: ObjRef,
@@ -1410,6 +1419,24 @@ pub struct CostX {
     pub sacrifice: Option<(u32, Selector)>,
 }
 
+/// Exceptions to a copy effect (CR 707.9): "except it's an artifact in addition to its other
+/// types", "except it isn't legendary", "with base power and toughness 4/4", "has flying".
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CopyMods {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<mtg_cards::CardType>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtypes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<crate::behavior::Keyword>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pt: Option<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nonlegendary: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// An alternative way to cast a spell (overload, "you may pay {0} rather than ... if you control a commander").
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1802,6 +1829,15 @@ pub fn describe(e: &Effect) -> String {
                 "an emblem".into()
             }
         }
+        BecomeCopy {
+            what,
+            of,
+            until_eot,
+            ..
+        } => format!(
+            "{what:?} becomes a copy of {of:?}{}",
+            if *until_eot { " until end of turn" } else { "" }
+        ),
         Animate {
             what,
             power,
@@ -1966,6 +2002,10 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             Fight { a, b } => {
                 obj(a, k);
                 obj(b, k);
+            }
+            BecomeCopy { what, of, .. } => {
+                obj(what, k);
+                obj(of, k);
             }
             DamageFrom { from, to, n } => {
                 obj(from, k);

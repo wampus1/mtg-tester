@@ -1857,3 +1857,50 @@ fn connive_draws_discards_and_counts_nonland_discards() {
     assert_eq!(st.zones.graveyard[0].len(), 2);
     assert_eq!(counters, discarded_nonland);
 }
+
+#[test]
+fn becomes_a_copy_until_end_of_turn_and_leaves_as_itself() {
+    let mirror = fdef("Mimic Rock", "{1}", "Artifact", None, None, "A:AB$ Clone | Cost$ 1 | ValidTgts$ Creature | TgtPrompt$ Select target creature | Duration$ UntilEndOfTurn | AddTypes$ Artifact | SpellDescription$ CARDNAME becomes a copy of target creature until end of turn, except it's an artifact in addition to its other types.");
+    assert_eq!(mirror.tier, Tier::A, "{:?}", mirror.faces[0].lines);
+    let mut w = world(vec![mirror], &["Island", "Mimic Rock", "Bear"], &[], &[]);
+    let st = &mut w.st;
+    let rock = on_battlefield(st, "Mimic Rock")[0];
+    let bear = on_battlefield(st, "Bear")[0];
+    assert!(activate(st, "Mimic Rock", 0, |t| t == [Target::Object(bear)]));
+    resolve(st);
+    let c = st.chars(rock);
+    assert_eq!(c.name, "Bear");
+    assert_eq!((c.power, c.toughness), (2, 2));
+    assert!(
+        c.types.has(mtg_cards::CardType::Artifact) && c.types.has(mtg_cards::CardType::Creature)
+    );
+    // At cleanup it is a Mimic Rock again.
+    pass_until(st, Step::Upkeep, 2);
+    assert_eq!(st.chars(rock).name, "Mimic Rock");
+    assert!(!st.chars(rock).types.has(mtg_cards::CardType::Creature));
+    assert!(st.check_invariants().is_empty());
+}
+
+#[test]
+fn a_clone_that_dies_is_its_own_card_in_the_graveyard() {
+    let clone = fdef("Copy Cat", "{1}", "Creature — Shapeshifter", Some(("0", "0")), None, "K:ETBReplacement:Copy:DBCopy:Optional\nSVar:DBCopy:DB$ Clone | Choices$ Creature.Other | SpellDescription$ You may have CARDNAME enter as a copy of any creature on the battlefield.");
+    let mut w = world(vec![clone], &["Island", "Bear"], &[], &["Copy Cat"]);
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Copy Cat"))
+        .unwrap();
+    st.apply(a).unwrap();
+    resolve(st);
+    let bears = on_battlefield(st, "Bear");
+    assert_eq!(bears.len(), 2, "entered as a copy of Bear");
+    let copy = *bears
+        .iter()
+        .find(|&&b| st.obj(b).printed_def.is_some())
+        .unwrap();
+    let owner = st.obj(copy).owner;
+    st.move_to(copy, Zone::Graveyard(owner), false);
+    let gy = *st.zones.graveyard[0].last().unwrap();
+    assert_eq!(st.name(gy), "Copy Cat");
+}

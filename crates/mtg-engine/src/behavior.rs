@@ -544,6 +544,9 @@ pub struct FaceDef {
     /// "You may have this enter as a copy of a permanent matching the selector."
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etb_clone: Option<crate::script::Selector>,
+    /// Exceptions to that copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etb_clone_mods: Option<crate::script::CopyMods>,
     /// "This spell can't be countered."
     #[serde(default)]
     pub cant_be_countered: bool,
@@ -943,6 +946,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         cant_be_countered: false,
         convoke: false,
         etb_clone: None,
+        etb_clone_mods: None,
         must_attack: false,
         flashback: None,
         alt_costs: vec![],

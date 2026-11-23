@@ -50,6 +50,7 @@ impl GameState {
             pending_triggers: vec![],
             eot_pumps: vec![],
             eot_debuffs: vec![],
+            eot_copies: vec![],
             animations: vec![],
             temp_effects: vec![],
             at_end_step: vec![],
@@ -193,6 +194,8 @@ impl GameState {
                 kick_times: 0,
                 sac_lki: vec![],
                 base_pt: None,
+                printed_def: None,
+                copy_mods: None,
                 mana_spent: 0,
                 colors_spent: 0,
                 monstrous: false,
@@ -486,8 +489,14 @@ impl GameState {
         self.declined_commander_moves.retain(|&x| x != id);
         self.eot_pumps.retain(|e| e.object != id);
         self.eot_debuffs.retain(|e| e.0 != id);
+        self.eot_copies.retain(|e| e.0 != id);
         self.animations.retain(|e| e.object != id);
-        let new = self.create_object(old.def, old.owner, to);
+        // A copy leaves as the card it really is.
+        let new = self.create_object(
+            old.printed_def.map(|p| p.0).unwrap_or(old.def),
+            old.owner,
+            to,
+        );
         let turn = self.turn.number;
         {
             let o = self.obj_mut(new);
@@ -913,6 +922,18 @@ impl GameState {
                 }
                 self.eot_pumps.clear();
                 self.eot_debuffs.clear();
+                for (id, d, f) in std::mem::take(&mut self.eot_copies) {
+                    if self.try_obj(id).is_some() {
+                        let o = self.obj_mut(id);
+                        o.def = d;
+                        o.face = f;
+                        if o.printed_def == Some((d, f)) {
+                            o.printed_def = None;
+                        }
+                        o.copy_mods = None;
+                        self.bf_version += 1;
+                    }
+                }
                 if !self.control_until_eot.is_empty() {
                     let turn = self.turn.number;
                     for (id, prev) in std::mem::take(&mut self.control_until_eot) {
