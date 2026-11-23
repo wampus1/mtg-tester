@@ -171,6 +171,9 @@ pub struct GameObject {
     /// Times the kicker was paid (multikicker).
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub kick_times: u8,
+    /// Turn number on which it became saddled (0 = never).
+    #[serde(default, skip_serializing_if = "is_zero_u32_s")]
+    pub saddled_turn: u32,
     /// It became monstrous.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub monstrous: bool,
@@ -202,6 +205,10 @@ pub struct GameObject {
     /// Turn number on which it entered its current zone.
     #[serde(default)]
     pub entered_turn: u32,
+}
+
+fn is_zero_u32_s(x: &u32) -> bool {
+    *x == 0
 }
 
 fn is_zero_u8(x: &u8) -> bool {
@@ -329,6 +336,11 @@ pub struct Player {
     #[serde(default)]
     pub life_gained_this_turn: u32,
     pub spells_cast_this_turn: u32,
+    /// Speed (0 = none, up to 4) and the turn it last increased.
+    #[serde(default)]
+    pub speed: u8,
+    #[serde(default)]
+    pub speed_turn: u32,
     /// Creatures this player attacked with this turn (raid).
     #[serde(default)]
     pub attackers_this_turn: u32,

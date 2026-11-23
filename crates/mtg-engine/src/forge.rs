@@ -245,6 +245,7 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "nonBasic",
                         "Snow",
                         "Historic",
+                        "IsSaddled",
                         "IsMonstrous",
                         "EnchantedBy",
                         "EquippedBy",
@@ -358,6 +359,7 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "Basic" => sel.basic = true,
             "Snow" => sel.snow = true,
             "Historic" => sel.historic = true,
+            "IsSaddled" => sel.saddled = Some(true),
             "IsMonstrous" => sel.monstrous = Some(true),
             "!IsMonstrous" | "notMonstrous" => sel.monstrous = Some(false),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => sel.attached_by_source = true,
@@ -5539,6 +5541,24 @@ fn keyword_line(
         }),
         "Ward" => return Some(LineStatus::Approximated("ward is not enforced".into())),
         "Daybound" => fd.kx.daybound = true,
+        "Start your engines" => fd.kx.start_engines = true,
+        "Saddle" => {
+            let n: u32 = arg.trim().parse().ok().or_else(|| {
+                fail("saddle (variable)");
+                None
+            })?;
+            fd.activated.push(ActivatedDef::Ability(AbilityDef {
+                cost: CostDef {
+                    crew: Some(n),
+                    ..Default::default()
+                },
+                sorcery_speed: true,
+                zone: AbilityZone::Battlefield,
+                targets: vec![],
+                effects: vec![Effect::Saddle { what: ObjRef::This }],
+                text: format!("Saddle {n}"),
+            }));
+        }
         "Nightbound" => fd.kx.nightbound = true,
         "Multikicker" => {
             // Paid up to three times (each a separate alternative total cost).
@@ -5983,6 +6003,9 @@ fn condition_one(p: &BTreeMap<String, String>, face: &ForgeFace) -> Option<Optio
                 _ => (0, Some(0)),
             };
             return Some(Some(Condition::AmountIn { amount, min, max }));
+        }
+        if c == "MaxSpeed" {
+            return Some(Some(Condition::MaxSpeed));
         }
         if c == "Threshold" {
             // Seven or more cards in your graveyard.
@@ -7965,6 +7988,27 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
         } else {
             v
         };
+        // Self triggers with a property ("whenever this attacks while saddled"): the plain self
+        // trigger with an intervening condition on this permanent (not for leave triggers,
+        // whose card is no longer on the battlefield).
+        if k == "T" {
+            if let Some(vc) = p.get("ValidCard").cloned() {
+                let props = vc
+                    .strip_prefix("Card.Self+")
+                    .or_else(|| vc.strip_prefix("Creature.Self+"));
+                let leaves = p.get("Origin").map(|o| o == "Battlefield").unwrap_or(false);
+                if let Some(props) = props.filter(|pr| {
+                    !leaves
+                        && !pr.contains("wasCast")
+                        && *pr != "kicked"
+                        && !p.contains_key("IsPresent")
+                        && !p.contains_key("CheckSVar")
+                }) {
+                    p.insert("SelfProps".into(), props.to_string());
+                    p.insert("ValidCard".into(), "Card.Self".into());
+                }
+            }
+        }
         // "Works on the battlefield" is the default for static abilities.
         if k == "S"
             && p.get("EffectZone")
@@ -8113,6 +8157,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "Alone",
                         "WerewolfTransformCondition",
                         "WerewolfUntransformCondition",
+                        "SelfProps",
                         "PresentZone",
                         "CheckSVar",
                         "SVarCompare",
@@ -8128,6 +8173,19 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         return None;
                     }
                     cond = Some(Condition::WasCast);
+                }
+                if let Some(props) = p.get("SelfProps") {
+                    if cond.is_some() {
+                        fail("self property with another condition");
+                        return None;
+                    }
+                    let mut sel = valid(&format!("Card.{props}"))?;
+                    sel.self_only = true;
+                    cond = Some(Condition::Present {
+                        filter: sel,
+                        min: 1,
+                        max: None,
+                    });
                 }
                 for (k, c) in [
                     (

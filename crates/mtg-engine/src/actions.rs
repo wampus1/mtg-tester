@@ -2764,5 +2764,8 @@ impl GameState {
         }
         self.kx_enter(id, controller);
         self.dn_enter(id);
+        if self.face_of(id).kx.start_engines && self.player(controller).speed == 0 {
+            self.player_mut(controller).speed = 1;
+        }
     }
 }

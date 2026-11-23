@@ -114,6 +114,8 @@ impl GameState {
                 life_gained_this_turn: 0,
                 spells_cast_this_turn: 0,
                 attackers_this_turn: 0,
+                speed: 0,
+                speed_turn: 0,
                 life_lost_this_turn: 0,
                 starting_cards: (s.commanders.len() + s.library.len()) as u32,
                 life_ledger: 0,
@@ -189,6 +191,7 @@ impl GameState {
                 kicked: false,
                 kick_times: 0,
                 monstrous: false,
+                saddled_turn: 0,
                 skip_next_untap: false,
                 echo_done: false,
                 was_cast: false,
@@ -548,6 +551,16 @@ impl GameState {
     pub fn change_life(&mut self, p: PlayerId, delta: i32, reason: &str) {
         if delta == 0 {
             return;
+        }
+        // Speed: once each turn, when an opponent loses life during your turn.
+        if delta < 0 && p != self.turn.active {
+            let a = self.turn.active;
+            let turn = self.turn.number;
+            let ap = self.player_mut(a);
+            if ap.speed > 0 && ap.speed < 4 && ap.speed_turn != turn {
+                ap.speed += 1;
+                ap.speed_turn = turn;
+            }
         }
         let pl = self.player_mut(p);
         pl.life += delta;

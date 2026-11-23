@@ -88,6 +88,9 @@ pub struct Selector {
     /// The permanent the source is attached to ("enchanted creature", "equipped creature").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attached_by_source: bool,
+    /// Saddled this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saddled: Option<bool>,
     /// Monstrous (true) / not monstrous (false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monstrous: Option<bool>,
@@ -679,6 +682,10 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         results: Vec<(i32, i32, Vec<Effect>)>,
     },
+    /// The objects become saddled until end of turn.
+    Saddle {
+        what: ObjRef,
+    },
     /// "It becomes day" / "it becomes night".
     SetDay(bool),
     /// Monstrosity N: if this isn't monstrous, put N +1/+1 counters on it; it becomes monstrous.
@@ -1224,6 +1231,8 @@ pub enum Condition {
     },
     /// It is day (`true`) / night.
     IsDay(bool),
+    /// The controller's speed is 4.
+    MaxSpeed,
     /// X of the resolving spell or ability is at least N (for "X target creatures").
     XAtLeast(u32),
     /// A computed amount is within [min, max].
@@ -1565,6 +1574,7 @@ pub fn describe(e: &Effect) -> String {
         Echo { cost } => format!("echo {cost}"),
         Monstrosity { n } => format!("monstrosity {}", amt(n)),
         RollDice { sides, .. } => format!("roll a d{sides}"),
+        Saddle { what } => format!("{what:?} becomes saddled"),
         SetDay(d) => {
             if *d {
                 "it becomes day".into()

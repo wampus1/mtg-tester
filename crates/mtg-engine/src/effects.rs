@@ -94,6 +94,11 @@ impl GameState {
                 return false;
             }
         }
+        if let Some(sd) = s.saddled {
+            if (o.saddled_turn == self.turn.number && o.saddled_turn > 0) != sd {
+                return false;
+            }
+        }
         if s.historic
             && !(tl.has(CardType::Artifact)
                 || tl.has_super(mtg_cards::Supertype::Legendary)
@@ -403,6 +408,11 @@ impl GameState {
         }
         if let Some(m) = s.monstrous {
             if o.monstrous != m {
+                return false;
+            }
+        }
+        if let Some(sd) = s.saddled {
+            if (o.saddled_turn == self.turn.number && o.saddled_turn > 0) != sd {
                 return false;
             }
         }
@@ -3446,6 +3456,12 @@ impl GameState {
                 }
             }
             Effect::SetDay(d) => self.dn_set(d),
+            Effect::Saddle { what } => {
+                let t = self.turn.number;
+                for o in self.objects_of(&what, r) {
+                    self.obj_mut(o).saddled_turn = t;
+                }
+            }
             Effect::RollDice { sides, results } => {
                 use rand::Rng;
                 let n = self.rng.stream("dice").gen_range(1..=sides.max(1)) as i32;

@@ -507,6 +507,7 @@ impl GameState {
                 n >= *min && max.map(|m| n <= m).unwrap_or(true)
             }
             crate::script::Condition::IsDay(d) => self.day == Some(*d),
+            crate::script::Condition::MaxSpeed => self.player(me).speed >= 4,
             crate::script::Condition::WasCast => src
                 .and_then(|s| self.try_obj(s))
                 .map(|o| o.was_cast)
