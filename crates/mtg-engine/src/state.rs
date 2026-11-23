@@ -553,6 +553,16 @@ pub enum Awaiting {
         #[serde(default)]
         bound: Option<PlayerId>,
     },
+    UnlessX {
+        payer: PlayerId,
+        /// Mana already resolved (including X).
+        mana: mtg_cards::ManaCost,
+        cost: crate::script::CostX,
+        effects: Vec<crate::script::Effect>,
+        pay_then: bool,
+        #[serde(default)]
+        bound: Option<PlayerId>,
+    },
     PayThen {
         payer: PlayerId,
         cost: mtg_cards::ManaCost,

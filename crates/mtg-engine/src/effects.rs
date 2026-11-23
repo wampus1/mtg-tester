@@ -1343,6 +1343,86 @@ impl GameState {
         });
     }
 
+    fn costx_choices(
+        &self,
+        p: PlayerId,
+        cost: &crate::script::CostX,
+    ) -> (Vec<ObjectId>, Vec<ObjectId>) {
+        let pick = |cands: Vec<ObjectId>, n: u32| -> Vec<ObjectId> {
+            let mut v = cands;
+            v.sort_by_key(|&c| (self.face_of(c).mana_cost.mana_value(), c.0));
+            v.truncate(n as usize);
+            v
+        };
+        let disc = match &cost.discard {
+            Some((n, sel)) => pick(
+                self.hand(p)
+                    .iter()
+                    .copied()
+                    .filter(|&c| self.matches(sel, p, None, c))
+                    .collect(),
+                *n,
+            ),
+            None => vec![],
+        };
+        let sac = match &cost.sacrifice {
+            Some((n, sel)) => pick(
+                self.battlefield_of(p)
+                    .filter(|&c| self.matches(sel, p, None, c))
+                    .collect(),
+                *n,
+            ),
+            None => vec![],
+        };
+        (disc, sac)
+    }
+
+    pub(crate) fn costx_payable(
+        &self,
+        p: PlayerId,
+        mana: &mtg_cards::ManaCost,
+        cost: &crate::script::CostX,
+    ) -> bool {
+        let (d, s) = self.costx_choices(p, cost);
+        (mana.mana_value() == 0 || self.find_payment(p, mana).is_some())
+            && (cost.life == 0 || self.player(p).life >= cost.life as i32)
+            && cost
+                .discard
+                .as_ref()
+                .map(|(n, _)| d.len() == *n as usize)
+                .unwrap_or(true)
+            && cost
+                .sacrifice
+                .as_ref()
+                .map(|(n, _)| s.len() == *n as usize)
+                .unwrap_or(true)
+    }
+
+    fn pay_costx(&mut self, p: PlayerId, mana: &mtg_cards::ManaCost, cost: &crate::script::CostX) {
+        let (d, s) = self.costx_choices(p, cost);
+        if mana.mana_value() > 0 {
+            if let Some(pay) = self.find_payment(p, mana) {
+                self.pay(p, &pay);
+            }
+        }
+        if cost.life > 0 {
+            self.change_life(p, -(cost.life as i32), "paid life");
+        }
+        for c in d {
+            let name = self.name(c);
+            self.move_to(c, Zone::Graveyard(p), false);
+            self.emit(EventKind::Discard {
+                player: p,
+                card: c,
+                name,
+            });
+        }
+        for c in s {
+            let owner = self.obj(c).owner;
+            self.move_to(c, Zone::Graveyard(owner), false);
+        }
+    }
+
     /// Tap a permanent; "whenever this becomes tapped" triggers if it was untapped.
     pub(crate) fn tap_permanent(&mut self, id: ObjectId) {
         if self.obj(id).tapped {
@@ -4174,6 +4254,49 @@ impl GameState {
                     }
                 }
             }
+            Effect::UnlessX {
+                payer,
+                cost,
+                effects,
+                pay_then,
+            } => {
+                let payer = self.players_of(&payer, r, bound).first().copied();
+                let mut mana = cost
+                    .mana
+                    .clone()
+                    .unwrap_or_else(|| mtg_cards::ManaCost::generic(0));
+                if let Some(g) = &cost.generic {
+                    mana = mana.plus_generic(self.amount(g, r).max(0) as u32);
+                }
+                let can = payer
+                    .map(|p| {
+                        self.player(p).kind == PlayerKind::Active
+                            && self.costx_payable(p, &mana, &cost)
+                    })
+                    .unwrap_or(false);
+                if can {
+                    let p = payer.unwrap();
+                    let prompt = format!(
+                        "pay {mana} {} to {}: {}",
+                        costx_text(&cost),
+                        if pay_then { "do" } else { "prevent" },
+                        effects.iter().map(describe).collect::<Vec<_>>().join(", ")
+                    );
+                    r.awaiting = Some(Awaiting::UnlessX {
+                        payer: p,
+                        mana,
+                        cost,
+                        effects,
+                        pay_then,
+                        bound,
+                    });
+                    self.pending = Pending::YesNo { player: p, prompt };
+                } else if !pay_then {
+                    for e in effects.into_iter().rev() {
+                        r.queue.push((e, bound));
+                    }
+                }
+            }
             Effect::PayThen { cost, effects } => {
                 let p = r.controller;
                 if self.player(p).kind == PlayerKind::Active
@@ -4358,6 +4481,7 @@ impl GameState {
             | Some(Awaiting::CastFree { .. })
             | Some(Awaiting::Unless { .. })
             | Some(Awaiting::PayThen { .. })
+            | Some(Awaiting::UnlessX { .. })
             | None => {}
         }
         self.resolving = Some(r);
@@ -4416,6 +4540,24 @@ impl GameState {
                         None => false,
                     };
                 if !paid {
+                    for e in effects.into_iter().rev() {
+                        r.queue.push((e, bound));
+                    }
+                }
+            }
+            Some(Awaiting::UnlessX {
+                payer,
+                mana,
+                cost,
+                effects,
+                pay_then,
+                bound,
+            }) => {
+                let paid = yes && self.costx_payable(payer, &mana, &cost) && {
+                    self.pay_costx(payer, &mana, &cost);
+                    true
+                };
+                if paid == pay_then {
                     for e in effects.into_iter().rev() {
                         r.queue.push((e, bound));
                     }
@@ -4501,6 +4643,20 @@ fn push_piles(
     }
 }
 
+fn costx_text(c: &crate::script::CostX) -> String {
+    let mut v = vec![];
+    if c.life > 0 {
+        v.push(format!("{} life", c.life));
+    }
+    if let Some((n, _)) = &c.discard {
+        v.push(format!("discard {n}"));
+    }
+    if let Some((n, _)) = &c.sacrifice {
+        v.push(format!("sacrifice {n}"));
+    }
+    v.join(", ")
+}
+
 fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
     for e in effs {
         match e {
@@ -4525,6 +4681,7 @@ fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
             Effect::May { effects }
             | Effect::Unless { effects, .. }
             | Effect::PayThen { effects, .. }
+            | Effect::UnlessX { effects, .. }
             | Effect::If { effects, .. } => {
                 collect_tokens(&effects.iter().collect::<Vec<_>>(), out)
             }

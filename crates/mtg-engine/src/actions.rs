@@ -818,10 +818,14 @@ impl GameState {
                 .unwrap_or((false, true, 0));
             if side > 0 {
                 // Side effects of the mana ability ("Add {C}. You gain 1 life.").
-                let sides = self.face_of(id).mana_abilities[side as usize - 1].side.clone();
+                let sides = self.face_of(id).mana_abilities[side as usize - 1]
+                    .side
+                    .clone();
                 for sd in sides {
                     match sd {
-                        crate::behavior::ManaSide::GainLife(n) => self.change_life(p, n, "gained life"),
+                        crate::behavior::ManaSide::GainLife(n) => {
+                            self.change_life(p, n, "gained life")
+                        }
                         crate::behavior::ManaSide::SelfCounters(k, n) => {
                             let kind = CounterKind::named(&k);
                             let n = self.modified_quantity(id, Some(kind), n);

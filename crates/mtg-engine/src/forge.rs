@@ -1013,6 +1013,73 @@ impl<'a> Tx<'a> {
         svar_amount(sv)
     }
 
+    /// A resolution-time cost: mana (with X/Y computed amounts), PayLife<N>, Discard<N/valid>,
+    /// Sac<N/valid>, DamageYou<N> (modeled as paying life).
+    fn cost_x(&mut self, uc: &str) -> Option<crate::script::CostX> {
+        let mut c = crate::script::CostX::default();
+        let mut mana = vec![];
+        let mut fixed_rule = false;
+        for t in uc.split_whitespace() {
+            let inner = |pre: &str| t.strip_prefix(pre).and_then(|x| x.strip_suffix('>'));
+            if let Some(n) = inner("PayLife<") {
+                c.life += n.parse::<u32>().ok().or_else(|| {
+                    fail("UnlessCost (non-mana or variable)");
+                    None
+                })?;
+            } else if let Some(n) = inner("DamageYou<") {
+                c.life += n.parse::<u32>().ok()?;
+                self.notes
+                    .push("damage to you as a cost is modeled as paying life".into());
+            } else if let Some(x) = inner("Discard<").or_else(|| inner("Sac<")) {
+                let mut it = x.split('/');
+                let Some(n) = it.next().and_then(|n| n.parse::<u32>().ok()) else {
+                    fail("UnlessCost (non-mana or variable)");
+                    return None;
+                };
+                let v = it.next().unwrap_or("Card");
+                let sel = if v == "Hand" {
+                    Selector::default()
+                } else {
+                    valid(v)?
+                };
+                if t.starts_with("Discard") {
+                    if v == "Hand" {
+                        fail("UnlessCost discard hand");
+                        return None;
+                    }
+                    c.discard = Some((n, sel));
+                } else {
+                    c.sacrifice = Some((n, sel));
+                }
+                fixed_rule = true;
+            } else if t
+                .chars()
+                .all(|ch| ch.is_ascii_digit() || "WUBRGC".contains(ch))
+            {
+                mana.push(t);
+            } else if let Some(sv) = self.face.svars.get(t).cloned() {
+                if c.generic.is_some() {
+                    fail("UnlessCost (non-mana or variable)");
+                    return None;
+                }
+                let _ = sv;
+                c.generic = Some(self.amount(Some(&t.to_string()), 0)?);
+            } else {
+                fail("UnlessCost (non-mana or variable)");
+                return None;
+            }
+        }
+        if !mana.is_empty() {
+            c.mana = Some(mana_cost(&mana.join(" "))?);
+        }
+        if fixed_rule {
+            self.notes.push(
+                "the card discarded or permanent sacrificed for the cost is chosen by a fixed rule (lowest mana value)".into(),
+            );
+        }
+        Some(c)
+    }
+
     fn add_target(&mut self, p: &BTreeMap<String, String>) -> Option<Option<u8>> {
         let Some(vt) = p.get("ValidTgts") else {
             return Some(None);
@@ -3664,8 +3731,12 @@ impl<'a> Tx<'a> {
                 });
             }
             "Mana"
-                if p.get("Amount").map(|a| a.parse::<u32>().is_err()).unwrap_or(false)
-                    || p.get("Produced").map(|s| s.starts_with("Combo") || s == "Chosen").unwrap_or(false) =>
+                if p.get("Amount")
+                    .map(|a| a.parse::<u32>().is_err())
+                    .unwrap_or(false)
+                    || p.get("Produced")
+                        .map(|s| s.starts_with("Combo") || s == "Chosen")
+                        .unwrap_or(false) =>
             {
                 // "Add {R} for each creature you control", "two mana in any combination".
                 allow!("Produced", "Amount");
@@ -4383,16 +4454,23 @@ impl<'a> Tx<'a> {
             matches!(p.get("UnlessPayer").map(|s| s.as_str()), None | Some("You")),
         ) {
             // "You may pay {N}. If you do, ...".
-            let Some(cost) = mana_cost(uc).filter(|_| {
+            match mana_cost(uc).filter(|_| {
                 uc.split_whitespace().all(|t| {
                     t.chars()
                         .all(|ch| ch.is_ascii_digit() || "WUBRGC".contains(ch))
                 })
-            }) else {
-                fail("UnlessCost (non-mana or variable)");
-                return None;
-            };
-            out = vec![Effect::PayThen { cost, effects: out }];
+            }) {
+                Some(cost) => out = vec![Effect::PayThen { cost, effects: out }],
+                None => {
+                    let cost = self.cost_x(uc)?;
+                    out = vec![Effect::UnlessX {
+                        payer: PlayerRef::You,
+                        cost,
+                        effects: out,
+                        pay_then: true,
+                    }];
+                }
+            }
         } else if let (Some(uc), false) = (p.get("UnlessCost"), api == "Counter") {
             if p.contains_key("UnlessSwitched") {
                 fail("param UnlessSwitched");
@@ -4411,20 +4489,29 @@ impl<'a> Tx<'a> {
                     return None;
                 }
             };
-            let Some(cost) = mana_cost(uc).filter(|_| {
+            match mana_cost(uc).filter(|_| {
                 uc.split_whitespace().all(|t| {
                     t.chars()
                         .all(|ch| ch.is_ascii_digit() || "WUBRGC".contains(ch))
                 })
-            }) else {
-                fail("UnlessCost (non-mana or variable)");
-                return None;
-            };
-            out = vec![Effect::Unless {
-                payer,
-                cost,
-                effects: out,
-            }];
+            }) {
+                Some(cost) => {
+                    out = vec![Effect::Unless {
+                        payer,
+                        cost,
+                        effects: out,
+                    }]
+                }
+                None => {
+                    let cost = self.cost_x(uc)?;
+                    out = vec![Effect::UnlessX {
+                        payer,
+                        cost,
+                        effects: out,
+                        pay_then: false,
+                    }];
+                }
+            }
         }
         if self.multi > 1 {
             // Apply the same effect to each additional target.
@@ -5045,8 +5132,12 @@ fn mana_ability(
         let api = sp.get("DB").map(|s| s.as_str());
         let num = |k: &str| sp.get(k).map(|s| s.parse::<i32>().ok()).unwrap_or(Some(1));
         let only = |keys: &[&str]| {
-            sp.keys()
-                .all(|k| keys.contains(&k.as_str()) || IGNORED.contains(&k.as_str()) || k == "DB" || k == "SubAbility")
+            sp.keys().all(|k| {
+                keys.contains(&k.as_str())
+                    || IGNORED.contains(&k.as_str())
+                    || k == "DB"
+                    || k == "SubAbility"
+            })
         };
         match api {
             Some("DealDamage")

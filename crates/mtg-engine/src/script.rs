@@ -774,6 +774,15 @@ pub enum Effect {
         counter: String,
         n: Amount,
     },
+    /// Pay a resolution-time cost: "unless `payer` pays" (`pay_then` false: the effects happen if
+    /// they don't) or "you may pay; if you do" (`pay_then`: the effects happen if paid).
+    UnlessX {
+        payer: PlayerRef,
+        cost: CostX,
+        effects: Vec<Effect>,
+        #[serde(default)]
+        pay_then: bool,
+    },
     /// "You may pay {cost}. If you do, ...": the controller decides.
     PayThen {
         cost: ManaCost,
@@ -1343,6 +1352,24 @@ pub struct SpellDef {
     pub choose: u32,
 }
 
+/// A cost paid during resolution ("unless they discard a card", "you may pay X life").
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CostX {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana: Option<ManaCost>,
+    /// Generic mana computed at resolution (X).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generic: Option<Amount>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub life: u32,
+    /// Discard N cards matching (chosen by a fixed rule: lowest mana value).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard: Option<(u32, Selector)>,
+    /// Sacrifice N permanents matching (fixed rule: lowest mana value).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sacrifice: Option<(u32, Selector)>,
+}
+
 /// An alternative way to cast a spell (overload, "you may pay {0} rather than ... if you control a commander").
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1568,6 +1595,16 @@ pub fn describe(e: &Effect) -> String {
                 counter.to_lowercase()
             )
         }
+        UnlessX {
+            cost,
+            effects,
+            pay_then,
+            ..
+        } => format!(
+            "{} {cost:?}: {}",
+            if *pay_then { "may pay" } else { "unless paid" },
+            effects.iter().map(describe).collect::<Vec<_>>().join(", ")
+        ),
         PayThen { cost, effects } => format!(
             "you may pay {cost}; if you do: {}",
             effects.iter().map(describe).collect::<Vec<_>>().join(", ")
@@ -1886,6 +1923,10 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 offset_targets(effects, k)
             }
             PayThen { effects, .. } => offset_targets(effects, k),
+            UnlessX { payer, effects, .. } => {
+                pl(payer, k);
+                offset_targets(effects, k)
+            }
             RollDice { results, .. } => {
                 for r in results.iter_mut() {
                     offset_targets(&mut r.2, k);
