@@ -3810,6 +3810,38 @@ impl GameState {
                     self.player_mut(p).pool.add(c, false);
                 }
             }
+            Effect::AddManaN {
+                per,
+                n,
+                set,
+                chosen,
+            } => {
+                let p = r.controller;
+                let n = self.amount(&n, r).clamp(0, 200);
+                let units: Vec<crate::mana::ManaType> = if chosen {
+                    match self.try_obj(r.source).and_then(|o| o.chosen_color) {
+                        Some(c) => vec![crate::mana::ManaType::from_color(c)],
+                        None => vec![],
+                    }
+                } else if let Some(s) = set {
+                    // Fixed rule: a commander color in the set, else the first type in it.
+                    let pick = self
+                        .player(p)
+                        .commander_identity
+                        .iter()
+                        .map(crate::mana::ManaType::from_color)
+                        .find(|t| s.contains(*t))
+                        .or_else(|| s.iter().next());
+                    pick.into_iter().collect()
+                } else {
+                    per
+                };
+                for _ in 0..n {
+                    for &t in &units {
+                        self.player_mut(p).pool.add(t, false);
+                    }
+                }
+            }
             Effect::ExtraLandPlays { n } => {
                 let p = r.controller;
                 self.player_mut(p).land_plays_allowed += n;

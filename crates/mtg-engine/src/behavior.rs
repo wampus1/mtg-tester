@@ -191,6 +191,11 @@ pub enum ManaProd {
     CommanderIdentity,
     /// One unit of the color chosen for the source as it entered.
     ChosenColor,
+    /// One unit of one of these types or the source's chosen color ("{U} or one mana of the
+    /// chosen color").
+    OneOfOrChosen(ManaTypeSet),
+    /// N units, each one of these types ("two mana in any combination of {U}, {B} and/or {R}").
+    CombinationOf(ManaTypeSet, u32),
     /// One unit of any type (or, without `colorless`, any color) that a matching land could
     /// produce (Exotic Orchard, Reflecting Pool).
     Reflect {
@@ -198,6 +203,14 @@ pub enum ManaProd {
         #[serde(default)]
         colorless: bool,
     },
+}
+
+/// A mana ability's side effect.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
+pub enum ManaSide {
+    GainLife(i32),
+    /// Put N counters of this (Forge) kind on the source.
+    SelfCounters(String, i32),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Eq)]
@@ -211,6 +224,9 @@ pub struct ManaAbilityDef {
     /// "Tap an untapped artifact you control: Add {U}": the cost taps other permanents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tap_others: Option<(u32, crate::script::Selector)>,
+    /// Side effects when the ability is activated ("Add {C}. You gain 1 life.").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side: Vec<ManaSide>,
     /// "Sacrifice a creature: Add {C}{C}": the cost sacrifices another permanent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sacrifice_other: Option<crate::script::Selector>,
@@ -241,9 +257,11 @@ impl ManaProd {
             ManaProd::OneOf(_) => ManaProd::AnyOneColor(n),
             ManaProd::AnyOneColor(k) => ManaProd::AnyOneColor(k * n),
             ManaProd::AnyCombination(k) => ManaProd::AnyCombination(k * n),
-            ManaProd::CommanderIdentity | ManaProd::ChosenColor | ManaProd::Reflect { .. } => {
-                ManaProd::AnyOneColor(n)
-            }
+            ManaProd::CommanderIdentity
+            | ManaProd::ChosenColor
+            | ManaProd::OneOfOrChosen(_)
+            | ManaProd::Reflect { .. } => ManaProd::AnyOneColor(n),
+            ManaProd::CombinationOf(s, k) => ManaProd::CombinationOf(*s, k * n),
         }
     }
 }
@@ -757,6 +775,7 @@ pub(crate) fn parse_line_v0(line: &str) -> Option<Vec<Parsed>> {
                 sacrifice: false,
                 tap_others: None,
                 sacrifice_other: None,
+                    side: vec![],
                 input_generic: 0,
                 condition: None,
                 scale: None,
@@ -967,6 +986,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
                 sacrifice: false,
                 tap_others: None,
                 sacrifice_other: None,
+                    side: vec![],
                 input_generic: 0,
                 condition: None,
                 scale: None,

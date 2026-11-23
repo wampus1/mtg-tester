@@ -847,6 +847,17 @@ pub enum Effect {
         #[serde(default)]
         any_color: u32,
     },
+    /// Add `n` times the `per` units ("add {R} for each Goblin"), or `n` units of one of `set`
+    /// (`choose`: picked by a fixed rule), or `n` of the source's chosen color (`chosen`).
+    AddManaN {
+        #[serde(default)]
+        per: Vec<ManaType>,
+        n: Amount,
+        #[serde(default)]
+        set: Option<crate::mana::ManaTypeSet>,
+        #[serde(default)]
+        chosen: bool,
+    },
     ExtraLandPlays {
         n: u32,
     },
@@ -1579,6 +1590,7 @@ pub fn describe(e: &Effect) -> String {
             ..
         } => format!("{what:?} gets {power:+}/{toughness:+} until end of turn"),
         AddMana { produce, any_color } => format!("add {:?} + {any_color} of any color", produce),
+        AddManaN { per, n, .. } => format!("add {per:?} x {}", amt(n)),
         ExtraLandPlays { n } => format!("play {n} additional land(s) this turn"),
         ReturnFromGraveyard { to, .. } => format!("return target card from graveyard to {to:?}"),
         PutFromHandOnTop { n } => format!("put {n} card(s) from hand on top"),

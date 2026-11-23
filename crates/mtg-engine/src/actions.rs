@@ -94,6 +94,11 @@ impl GameState {
                         None => ManaTypeSet::default(),
                     },
                     ManaProd::Reflect { .. } => ManaTypeSet::default(),
+                    ManaProd::CombinationOf(s, _) => *s,
+                    ManaProd::OneOfOrChosen(s) => match self.obj(l).chosen_color {
+                        Some(c) => s.union(ManaTypeSet::of(&[ManaType::from_color(c)])),
+                        None => *s,
+                    },
                 });
             }
             let tl = self.chars(l).types;
@@ -129,9 +134,9 @@ impl GameState {
         &self,
         p: PlayerId,
         exclude: &[ObjectId],
-    ) -> (Vec<ManaSource>, Vec<Vec<(bool, bool)>>) {
+    ) -> (Vec<ManaSource>, Vec<Vec<(bool, bool, u16)>>) {
         let mut out: Vec<ManaSource> = vec![];
-        let mut meta: Vec<Vec<(bool, bool)>> = vec![];
+        let mut meta: Vec<Vec<(bool, bool, u16)>> = vec![];
         let colors = ManaTypeSet::of(&ManaType::COLORS);
         let prod_slots = |prod: &ManaProd| -> Option<(Vec<OutputSlot>, bool)> {
             Some(match prod {
@@ -151,7 +156,12 @@ impl GameState {
                     (vec![OutputSlot { choices: colors }; *n as usize], false)
                 }
                 // Resolved per source by the caller (needs the source's chosen color).
-                ManaProd::ChosenColor | ManaProd::Reflect { .. } => return None,
+                ManaProd::ChosenColor | ManaProd::OneOfOrChosen(_) | ManaProd::Reflect { .. } => {
+                    return None
+                }
+                ManaProd::CombinationOf(s, n) => {
+                    (vec![OutputSlot { choices: *s }; *n as usize], false)
+                }
                 ManaProd::CommanderIdentity => {
                     let ids: Vec<ManaType> = self
                         .player(p)
@@ -303,7 +313,7 @@ impl GameState {
             } else {
                 &f.mana_abilities
             };
-            for m in own_mana {
+            for (mi, m) in own_mana.iter().enumerate() {
                 if m.tap_others.is_some() || m.sacrifice_other.is_some() {
                     continue;
                 }
@@ -325,6 +335,13 @@ impl GameState {
                     }
                     reflected = ManaProd::OneOf(set);
                     &reflected
+                } else if let ManaProd::OneOfOrChosen(set) = &m.prod {
+                    let mut s2 = *set;
+                    if let Some(c) = o.chosen_color {
+                        s2 = s2.union(ManaTypeSet::of(&[crate::mana::ManaType::from_color(c)]));
+                    }
+                    chosen = ManaProd::OneOf(s2);
+                    &chosen
                 } else if m.prod == ManaProd::ChosenColor {
                     match o.chosen_color {
                         Some(c) => {
@@ -375,7 +392,7 @@ impl GameState {
                     extra_harm: 0.01 * (flex.saturating_sub(1)) as f64 + sac_harm + sc,
                     input_generic: m.input_generic,
                 });
-                om.push((m.sacrifice, m.tap));
+                om.push((m.sacrifice, m.tap, mi as u16 + 1));
             }
             for (gsrc, sel, m) in &static_grants {
                 if self.matches(sel, p, Some(*gsrc), id)
@@ -394,7 +411,7 @@ impl GameState {
                             extra_harm: 0.01 * (flex.saturating_sub(1)) as f64,
                             input_generic: m.input_generic,
                         });
-                        om.push((m.sacrifice, m.tap));
+                        om.push((m.sacrifice, m.tap, 0));
                     }
                 }
             }
@@ -411,7 +428,7 @@ impl GameState {
                             extra_harm: 6.0 + f.mana_cost.mana_value() as f64,
                             input_generic: 0,
                         });
-                        om.push((true, false));
+                        om.push((true, false, 0));
                     }
                 }
             }
@@ -427,7 +444,7 @@ impl GameState {
                                 extra_harm: 0.05,
                                 input_generic: m.input_generic,
                             });
-                            om.push((false, true));
+                            om.push((false, true, 0));
                         }
                     }
                 }
@@ -452,7 +469,7 @@ impl GameState {
                                 extra_harm: 0.0,
                                 input_generic: 0,
                             });
-                            om.push((false, true));
+                            om.push((false, true, 0));
                         }
                     }
                 }
@@ -493,7 +510,7 @@ impl GameState {
                     om = new_om;
                     continue;
                 }
-                for (opt, (_, tap)) in options.iter_mut().zip(om.iter()) {
+                for (opt, (_, tap, _)) in options.iter_mut().zip(om.iter()) {
                     if !*tap {
                         continue;
                     }
@@ -531,7 +548,7 @@ impl GameState {
                     extra_harm: 2.0,
                     input_generic: 0,
                 });
-                om.push((false, true));
+                om.push((false, true, 0));
             }
             if options.is_empty() {
                 continue;
@@ -775,7 +792,7 @@ impl GameState {
                     s.options
                         .iter()
                         .zip(m.iter())
-                        .filter(|(_, (sac, tap))| !(*sac && !*tap))
+                        .filter(|(_, (sac, tap, _))| !(*sac && !*tap))
                         .map(|(o, _)| o.slots.len())
                         .max()
                         .unwrap_or(0)
@@ -794,11 +811,25 @@ impl GameState {
         let mut sacrifice = vec![];
         for a in &pay.activations {
             let id = ObjectId(a.source);
-            let (sac, tap) = srcs
+            let (sac, tap, side) = srcs
                 .iter()
                 .position(|s| s.id == a.source)
                 .and_then(|i| meta[i].get(a.option).copied())
-                .unwrap_or((false, true));
+                .unwrap_or((false, true, 0));
+            if side > 0 {
+                // Side effects of the mana ability ("Add {C}. You gain 1 life.").
+                let sides = self.face_of(id).mana_abilities[side as usize - 1].side.clone();
+                for sd in sides {
+                    match sd {
+                        crate::behavior::ManaSide::GainLife(n) => self.change_life(p, n, "gained life"),
+                        crate::behavior::ManaSide::SelfCounters(k, n) => {
+                            let kind = CounterKind::named(&k);
+                            let n = self.modified_quantity(id, Some(kind), n);
+                            *self.obj_mut(id).counters.entry(kind).or_insert(0) += n;
+                        }
+                    }
+                }
+            }
             if tap {
                 self.tap_permanent(id);
             }

@@ -3663,6 +3663,43 @@ impl<'a> Tx<'a> {
                     _ => return None,
                 });
             }
+            "Mana"
+                if p.get("Amount").map(|a| a.parse::<u32>().is_err()).unwrap_or(false)
+                    || p.get("Produced").map(|s| s.starts_with("Combo") || s == "Chosen").unwrap_or(false) =>
+            {
+                // "Add {R} for each creature you control", "two mana in any combination".
+                allow!("Produced", "Amount");
+                let n = self.amount(p.get("Amount"), 1)?;
+                let prod = p.get("Produced")?.as_str();
+                let all = crate::mana::ManaTypeSet::of(&ManaType::COLORS);
+                let (per, set, chosen) = match prod {
+                    "Chosen" => (vec![], None, true),
+                    "Any" | "Combo Any" => (vec![], Some(all), false),
+                    c if c.starts_with("Combo ") => {
+                        let v: Option<Vec<ManaType>> = c[6..]
+                            .split_whitespace()
+                            .map(ManaType::from_letter)
+                            .collect();
+                        (vec![], Some(crate::mana::ManaTypeSet::of(&v?)), false)
+                    }
+                    c => {
+                        let v: Option<Vec<ManaType>> =
+                            c.split_whitespace().map(ManaType::from_letter).collect();
+                        (v?, None, false)
+                    }
+                };
+                if set.is_some() {
+                    self.notes.push(
+                        "the mana's colors are chosen by a fixed rule (a commander color)".into(),
+                    );
+                }
+                out.push(Effect::AddManaN {
+                    per,
+                    n,
+                    set,
+                    chosen,
+                });
+            }
             "Mana" => {
                 // Rituals: "SP$ Mana | Produced$ R | Amount$ 3"
                 allow!("Produced", "Amount");
@@ -5001,23 +5038,47 @@ fn mana_ability(
     }
     let mut note = None;
     let mut life = c.pay_life;
-    if let Some(sub) = p.get("SubAbility") {
-        let sp = params(face.svars.get(sub)?);
-        let dmg: Option<u32> = sp.get("NumDmg").and_then(|s| s.parse().ok());
-        if sp.get("DB").map(|s| s.as_str()) == Some("DealDamage")
-            && sp.get("Defined").map(|s| s.as_str()) == Some("You")
-            && dmg.is_some()
-            && sp.get("SubAbility").is_none()
-        {
-            life += dmg.unwrap();
-            note = Some(format!(
-                "{} damage to you modeled as paying {} life",
-                dmg.unwrap(),
-                dmg.unwrap()
-            ));
-        } else {
-            return None;
+    let mut side = vec![];
+    let mut next = p.get("SubAbility").cloned();
+    while let Some(sub) = next.take() {
+        let sp = params(face.svars.get(&sub)?);
+        let api = sp.get("DB").map(|s| s.as_str());
+        let num = |k: &str| sp.get(k).map(|s| s.parse::<i32>().ok()).unwrap_or(Some(1));
+        let only = |keys: &[&str]| {
+            sp.keys()
+                .all(|k| keys.contains(&k.as_str()) || IGNORED.contains(&k.as_str()) || k == "DB" || k == "SubAbility")
+        };
+        match api {
+            Some("DealDamage")
+                if sp.get("Defined").map(|s| s.as_str()) == Some("You")
+                    && only(&["Defined", "NumDmg"]) =>
+            {
+                let d = num("NumDmg")? as u32;
+                life += d;
+                note = Some(format!("{d} damage to you modeled as paying {d} life"));
+            }
+            Some("GainLife")
+                if matches!(sp.get("Defined").map(|s| s.as_str()), None | Some("You"))
+                    && only(&["Defined", "LifeAmount"]) =>
+            {
+                side.push(crate::behavior::ManaSide::GainLife(num("LifeAmount")?));
+            }
+            Some("PutCounter")
+                if matches!(sp.get("Defined").map(|s| s.as_str()), None | Some("Self"))
+                    && only(&["Defined", "CounterType", "CounterNum"]) =>
+            {
+                side.push(crate::behavior::ManaSide::SelfCounters(
+                    sp.get("CounterType")?.clone(),
+                    num("CounterNum")?,
+                ));
+            }
+            Some("Cleanup") => {}
+            _ => {
+                fail(format!("mana ability side effect {}", api.unwrap_or("?")));
+                return None;
+            }
         }
+        next = sp.get("SubAbility").cloned();
     }
     let mut scale = None;
     let restricted = p.contains_key("RestrictValid");
@@ -5061,11 +5122,22 @@ fn mana_ability(
             ManaProd::AnyCombination(amount)
         }
     } else if let Some(cs) = produced.strip_prefix("Combo ") {
-        if amount != 1 {
-            return None;
+        let chosen = cs.split_whitespace().any(|w| w == "Chosen");
+        let v: Option<Vec<ManaType>> = cs
+            .split_whitespace()
+            .filter(|w| *w != "Chosen")
+            .map(ManaType::from_letter)
+            .collect();
+        let set = ManaTypeSet::of(&v?);
+        match (chosen, amount) {
+            (true, 1) => ManaProd::OneOfOrChosen(set),
+            (false, 1) => ManaProd::OneOf(set),
+            (false, n) => ManaProd::CombinationOf(set, n),
+            _ => {
+                fail("mana: several units with a chosen color");
+                return None;
+            }
         }
-        let v: Option<Vec<ManaType>> = cs.split_whitespace().map(ManaType::from_letter).collect();
-        ManaProd::OneOf(ManaTypeSet::of(&v?))
     } else {
         let v: Option<Vec<ManaType>> = produced
             .split_whitespace()
@@ -5086,6 +5158,7 @@ fn mana_ability(
             sacrifice: c.sacrifice_self,
             tap_others: c.tap_others,
             sacrifice_other: sac_other,
+            side,
             input_generic: input,
             condition: cond,
             scale,

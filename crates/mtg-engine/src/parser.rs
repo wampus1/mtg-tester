@@ -1296,6 +1296,7 @@ pub fn line(l: &str, is_spell_face: bool) -> Option<Vec<Parsed>> {
                         sacrifice: cost.sacrifice_self,
                         tap_others: cost.tap_others.clone(),
                         sacrifice_other: None,
+                    side: vec![],
                         input_generic: input,
                         condition: None,
                         scale: None,
