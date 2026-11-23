@@ -1630,6 +1630,7 @@ impl GameState {
                     event_player: None,
                     event_object: None,
                     event_amount: None,
+                    sacrificed: vec![],
                 }));
             }
         }
@@ -1755,6 +1756,7 @@ impl GameState {
             event_player: t.event_player,
             event_object: t.event_object,
             event_amount: t.event_amount,
+            sacrificed: vec![],
         }));
     }
 
@@ -1924,19 +1926,22 @@ impl GameState {
             .map(|t| match t {
                 Target::Object(o) if self.try_obj(*o).is_some() => {
                     let ob = self.obj(*o);
-                    let pw = if ob.zone == Zone::Battlefield {
-                        self.chars(*o).power
+                    let (pw, tg) = if ob.zone == Zone::Battlefield {
+                        let c = self.chars(*o);
+                        (c.power, c.toughness)
                     } else {
-                        self.face_of(*o).power.unwrap_or(0)
+                        let f = self.face_of(*o);
+                        (f.power.unwrap_or(0), f.toughness.unwrap_or(0))
                     };
                     (
                         Some(ob.controller),
                         pw,
                         self.face_of(*o).mana_cost.mana_value(),
+                        tg,
                     )
                 }
-                Target::Player(p) => (Some(*p), 0, 0),
-                _ => (None, 0, 0),
+                Target::Player(p) => (Some(*p), 0, 0, 0),
+                _ => (None, 0, 0, 0),
             })
             .collect();
         self.resolving = Some(Resolution {
@@ -1955,6 +1960,7 @@ impl GameState {
             event_amount: None,
             previous_accum: false,
             roll: 0,
+            sacrificed: vec![],
         });
     }
 
@@ -1969,6 +1975,12 @@ impl GameState {
                 .map(|x| x.1)
                 .unwrap_or(0)
                 .max(0),
+            Amount::TargetToughness(i) => r
+                .target_lki
+                .get(*i as usize)
+                .map(|x| x.3)
+                .unwrap_or(0)
+                .max(0),
             Amount::TargetManaValue(i) => r
                 .target_lki
                 .get(*i as usize)
@@ -1979,6 +1991,20 @@ impl GameState {
                 .map(|o| *o.counters.get(&CounterKind::named(k)).unwrap_or(&0))
                 .unwrap_or(0),
             Amount::EventAmount => r.event_amount.unwrap_or(0),
+            Amount::SacrificedPower | Amount::SacrificedManaValue | Amount::SacrificedToughness => {
+                let v = if r.sacrificed.is_empty() {
+                    self.try_obj(r.source).map(|o| o.sac_lki.clone()).unwrap_or_default()
+                } else {
+                    r.sacrificed.clone()
+                };
+                v.iter()
+                    .map(|&(pw, mv, tg)| match a {
+                        Amount::SacrificedPower => pw.max(0),
+                        Amount::SacrificedToughness => tg.max(0),
+                        _ => mv as i32,
+                    })
+                    .sum()
+            }
             Amount::RollResult => r.roll,
             Amount::TargetHandSize(i) => match r.targets.get(*i as usize) {
                 Some(Target::Player(p)) => self.hand(*p).len() as i32,
@@ -1989,6 +2015,11 @@ impl GameState {
                 .event_object
                 .filter(|&o| self.try_obj(o).is_some())
                 .map(|o| self.chars(o).power.max(0))
+                .unwrap_or(0),
+            Amount::EventObjectToughness => r
+                .event_object
+                .filter(|&o| self.try_obj(o).is_some())
+                .map(|o| self.chars(o).toughness.max(0))
                 .unwrap_or(0),
             Amount::EventObjectManaValue => r
                 .event_object
@@ -2038,6 +2069,14 @@ impl GameState {
                 }
                 n
             }
+            Amount::SourceToughness => src
+                .filter(|s| {
+                    self.try_obj(*s)
+                        .map(|o| o.zone == Zone::Battlefield)
+                        .unwrap_or(false)
+                })
+                .map(|s| self.chars(s).toughness)
+                .unwrap_or(0),
             Amount::SourcePower => src
                 .filter(|s| {
                     self.try_obj(*s)
@@ -2055,10 +2094,15 @@ impl GameState {
             | Amount::PreviousManaValue
             | Amount::PreviousPower
             | Amount::EventObjectPower
-            | Amount::EventObjectManaValue => 0,
+            | Amount::EventObjectManaValue
+            | Amount::EventObjectToughness
+            | Amount::TargetToughness(_) => 0,
             Amount::YourCounters(k) => *self.player(me).counters.get(k).unwrap_or(&0) as i32,
             Amount::AttackersThisTurn => self.player(me).attackers_this_turn as i32,
             Amount::TimesKicked => src_obj.map(|o| o.kick_times as i32).unwrap_or(0),
+            Amount::SacrificedPower
+            | Amount::SacrificedManaValue
+            | Amount::SacrificedToughness => 0,
             Amount::Opponents => self
                 .seats
                 .iter()

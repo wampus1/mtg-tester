@@ -17,7 +17,7 @@ pub(super) fn etb_counter_amount(
     let a = svar_amount(sv)?;
     if matches!(
         a,
-        Amount::X | Amount::EventAmount | Amount::TargetPower(_) | Amount::TargetManaValue(_)
+        Amount::X | Amount::EventAmount | Amount::TargetPower(_) | Amount::TargetManaValue(_) | Amount::TargetToughness(_)
     ) || matches!(
         a,
         Amount::PreviousCount | Amount::PreviousManaValue | Amount::PreviousPower

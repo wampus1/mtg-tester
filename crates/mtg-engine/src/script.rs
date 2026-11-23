@@ -261,6 +261,8 @@ pub enum Amount {
     TargetPower(u8),
     /// Mana value of target i (last known information).
     TargetManaValue(u8),
+    /// Toughness (last known) of the object that is target `n`.
+    TargetToughness(u8),
     /// Number of counters of this kind on the source.
     CountersOnSelf(String),
     /// Number of cards matching the selector in graveyards ("graveyard") or hands ("hand");
@@ -271,6 +273,8 @@ pub enum Amount {
     },
     /// The source's power.
     SourcePower,
+    /// The source's current toughness (0 if it is not on the battlefield).
+    SourceToughness,
     /// The controller's life total.
     YourLife,
     /// Devotion: mana symbols of these colors (bitmask) among permanents you control.
@@ -287,6 +291,12 @@ pub enum Amount {
     AttackersThisTurn,
     /// Times the source was kicked (multikicker).
     TimesKicked,
+    /// Total last-known power of the permanents sacrificed to pay the cost.
+    SacrificedPower,
+    /// Total mana value of the permanents sacrificed to pay the cost.
+    SacrificedManaValue,
+    /// Total last-known toughness of the permanents sacrificed to pay the cost.
+    SacrificedToughness,
     /// Cards in the hand of the player who is target `n`.
     TargetHandSize(u8),
     /// The result of the last die roll in this resolution.
@@ -296,6 +306,7 @@ pub enum Amount {
     PreviousCount,
     /// Power / mana value of the object that caused the trigger.
     EventObjectPower,
+    EventObjectToughness,
     EventObjectManaValue,
     PreviousManaValue,
     PreviousPower,
@@ -1410,6 +1421,12 @@ pub struct AltCost {
     /// Return N permanents you control matching this to their owner's hand (Daze).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub return_to_hand: Option<(u32, Selector)>,
+    /// Discard N other cards from your hand matching this (fixed rule: lowest mana value).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard: Option<(u32, Selector)>,
+    /// Exile N cards from your graveyard matching this (fixed rule: lowest mana value).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exile_from_graveyard: Option<(u32, Selector)>,
 }
 
 fn is_zero_u32(x: &u32) -> bool {
@@ -1532,6 +1549,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::CountersOnSelf(k) => format!("the number of {k} counters on it"),
         Amount::CountZone { zone, .. } => format!("the number of matching cards in {zone}s"),
         Amount::SourcePower => "its power".into(),
+        Amount::SourceToughness => "its toughness".into(),
         Amount::YourLife => "your life total".into(),
         Amount::Devotion(_) => "your devotion".into(),
         Amount::IfKicked(a, b) => format!("{a} if kicked, else {b}"),
@@ -1543,6 +1561,11 @@ pub fn describe(e: &Effect) -> String {
         Amount::EventObjectManaValue => "its mana value".into(),
         Amount::AttackersThisTurn => "the creatures you attacked with this turn".into(),
         Amount::TimesKicked => "the number of times it was kicked".into(),
+        Amount::SacrificedPower => "the sacrificed creature's power".into(),
+        Amount::SacrificedManaValue => "the sacrificed permanent's mana value".into(),
+        Amount::SacrificedToughness => "the sacrificed creature's toughness".into(),
+        Amount::TargetToughness(i) => format!("target {i}'s toughness"),
+        Amount::EventObjectToughness => "its toughness".into(),
         Amount::TargetHandSize(_) => "the cards in that player's hand".into(),
         Amount::RollResult => "the result".into(),
         Amount::PreviousManaValue => "its mana value".into(),
@@ -1892,7 +1915,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
             } => {
                 obj(what, k);
                 for a in [power, toughness] {
-                    if let Amount::TargetPower(i) | Amount::TargetManaValue(i) = a {
+                    if let Amount::TargetPower(i) | Amount::TargetManaValue(i) | Amount::TargetToughness(i) = a {
                         *i += k;
                     }
                 }
@@ -1923,7 +1946,7 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                     DamageTo::Players(p) => pl(p, k),
                     DamageTo::Objects(o) => obj(o, k),
                 }
-                if let Amount::TargetPower(i) | Amount::TargetManaValue(i) = n {
+                if let Amount::TargetPower(i) | Amount::TargetManaValue(i) | Amount::TargetToughness(i) = n {
                     *i += k;
                 }
             }

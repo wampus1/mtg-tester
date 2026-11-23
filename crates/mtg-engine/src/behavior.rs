@@ -564,6 +564,10 @@ pub struct FaceDef {
     /// Alternative costs (overload, free-if-commander spells).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alt_costs: Vec<crate::script::AltCost>,
+    /// Mandatory additional costs of casting this spell (mana part unused): "as an additional
+    /// cost to cast this spell, sacrifice a creature / discard a card / pay N life".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_cost: Option<crate::script::AltCost>,
     /// Keyword / replacement mechanics (see `kwext`).
     #[serde(default)]
     pub kx: crate::kwext::FaceExt,
@@ -942,6 +946,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         must_attack: false,
         flashback: None,
         alt_costs: vec![],
+        extra_cost: None,
         kx: Default::default(),
         lines: vec![],
     };

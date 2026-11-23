@@ -1731,3 +1731,49 @@ fn becomes_elk_and_loses_abilities() {
         "only the normal draw: the upkeep trigger is gone"
     );
 }
+
+#[test]
+fn spell_additional_sacrifice_cost_and_sacrificed_power() {
+    let fling = fdef("Hurl", "{U}", "Instant", None, None, "A:SP$ DealDamage | Cost$ U Sac<1/Creature> | ValidTgts$ Any | NumDmg$ X | SpellDescription$ Hurl deals damage equal to the sacrificed creature's power to any target.\nSVar:X:Sacrificed$CardPower");
+    let rites = fdef("Rites", "{U}", "Instant", None, None, "A:SP$ Draw | Cost$ U Discard<1/Card> | NumCards$ 2 | SpellDescription$ Draw two cards.");
+    let ogre = fdef("Big Goblin", "{3}", "Creature — Goblin", Some(("4", "4")), None, "");
+    assert_eq!(fling.tier, Tier::B, "{:?}", fling.faces[0].lines);
+    assert_eq!(rites.tier, Tier::B, "{:?}", rites.faces[0].lines);
+    // No creature to sacrifice: Hurl can't be cast.
+    let mut w = world(
+        vec![fling.clone(), rites.clone(), ogre.clone()],
+        &["Island", "Island"],
+        &[],
+        &["Hurl", "Rites"],
+    );
+    let acts = w.st.legal_actions();
+    assert!(!acts
+        .iter()
+        .any(|a| matches!(a, Action::Cast { card, .. } if w.st.name(*card) == "Hurl")));
+    let a = acts
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if w.st.name(*card) == "Rites"))
+        .unwrap();
+    let h = w.st.hand(0).len();
+    w.st.apply(a).unwrap();
+    assert_eq!(w.st.hand(0).len(), h - 2, "cast and discarded a card");
+    resolve(&mut w.st);
+    assert_eq!(w.st.hand(0).len(), h);
+    let mut w = world(
+        vec![fling, rites, ogre],
+        &["Island", "Big Goblin"],
+        &[],
+        &["Hurl"],
+    );
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, targets, .. } if st.name(*card) == "Hurl" && targets == &[Target::Player(1)]))
+        .expect("castable by sacrificing the creature");
+    st.apply(a).unwrap();
+    assert!(on_battlefield(st, "Big Goblin").is_empty(), "sacrificed on cast");
+    resolve(st);
+    assert_eq!(st.player(1).life, 36);
+    assert!(st.check_invariants().is_empty());
+}

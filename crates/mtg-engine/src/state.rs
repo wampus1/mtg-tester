@@ -171,6 +171,9 @@ pub struct GameObject {
     /// Times the kicker was paid (multikicker).
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub kick_times: u8,
+    /// Last known (power, mana value) of permanents sacrificed to cast this spell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sac_lki: Vec<(i32, u32, i32)>,
     /// Turn number on which it became saddled (0 = never).
     #[serde(default, skip_serializing_if = "is_zero_u32_s")]
     pub saddled_turn: u32,
@@ -249,6 +252,9 @@ pub struct AbilityOnStack {
     /// The amount in the trigger event ("that much damage", "that much life").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_amount: Option<i32>,
+    /// Last known (power, mana value, toughness) of the permanents sacrificed to pay the cost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sacrificed: Vec<(i32, u32, i32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -650,12 +656,15 @@ pub struct Resolution {
     pub roll: i32,
     /// Last known (controller, power, mana value) of each object target at resolution start.
     #[serde(default)]
-    pub target_lki: Vec<(Option<PlayerId>, i32, u32)>,
+    pub target_lki: Vec<(Option<PlayerId>, i32, u32, i32)>,
     pub awaiting: Option<Awaiting>,
     /// A multi-player discard/sacrifice is being applied player by player: each adds the
     /// cards it moved to `previous` instead of replacing them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub previous_accum: bool,
+    /// Last known (power, mana value, toughness) of the permanents sacrificed to pay the cost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sacrificed: Vec<(i32, u32, i32)>,
 }
 
 /// A temporary or permanent continuous effect created by a spell or ability.

@@ -190,6 +190,7 @@ impl GameState {
                 nonlegendary: false,
                 kicked: false,
                 kick_times: 0,
+                sac_lki: vec![],
                 monstrous: false,
                 saddled_turn: 0,
                 skip_next_untap: false,

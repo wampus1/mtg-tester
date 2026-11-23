@@ -702,6 +702,55 @@ impl GameState {
                 .as_ref()
                 .map(|(n, s)| self.alt_perm_choices(p, card, s, *n).len() == *n as usize)
                 .unwrap_or(true)
+            && ac
+                .discard
+                .as_ref()
+                .map(|(n, s)| self.alt_hand_choices(p, card, s, *n).len() == *n as usize)
+                .unwrap_or(true)
+            && ac
+                .exile_from_graveyard
+                .as_ref()
+                .map(|(n, s)| self.alt_grave_choices(p, card, s, *n).len() == *n as usize)
+                .unwrap_or(true)
+    }
+
+    /// The `n` other cards in `p`'s hand matching `sel` with the lowest mana value.
+    fn alt_hand_choices(
+        &self,
+        p: PlayerId,
+        card: ObjectId,
+        sel: &crate::script::Selector,
+        n: u32,
+    ) -> Vec<ObjectId> {
+        let mut v: Vec<ObjectId> = self
+            .hand(p)
+            .iter()
+            .copied()
+            .filter(|&c| c != card && self.matches(sel, p, Some(card), c))
+            .collect();
+        v.sort_by_key(|&c| (self.face_of(c).mana_cost.mana_value(), c.0));
+        v.truncate(n as usize);
+        v
+    }
+
+    /// The `n` cards in `p`'s graveyard matching `sel` with the lowest mana value.
+    fn alt_grave_choices(
+        &self,
+        p: PlayerId,
+        card: ObjectId,
+        sel: &crate::script::Selector,
+        n: u32,
+    ) -> Vec<ObjectId> {
+        let mut v: Vec<ObjectId> = self
+            .zones
+            .graveyard[p as usize]
+            .iter()
+            .copied()
+            .filter(|&c| c != card && self.matches(sel, p, Some(card), c))
+            .collect();
+        v.sort_by_key(|&c| (self.face_of(c).mana_cost.mana_value(), c.0));
+        v.truncate(n as usize);
+        v
     }
 
     fn pay_alt_extras(&mut self, p: PlayerId, card: ObjectId, ac: &crate::script::AltCost) {
@@ -715,8 +764,30 @@ impl GameState {
         }
         if let Some(s) = &ac.sacrifice {
             for c in self.alt_perm_choices(p, card, s, ac.sacrifice_n.max(1)) {
+                let lki = (
+                    self.chars(c).power,
+                    self.face_of(c).mana_cost.mana_value(),
+                    self.chars(c).toughness,
+                );
+                self.obj_mut(card).sac_lki.push(lki);
                 let owner = self.obj(c).owner;
                 self.move_to(c, Zone::Graveyard(owner), false);
+            }
+        }
+        if let Some((n, s)) = &ac.discard {
+            for c in self.alt_hand_choices(p, card, s, *n) {
+                let name = self.name(c);
+                self.move_to(c, Zone::Graveyard(p), false);
+                self.emit(EventKind::Discard {
+                    player: p,
+                    card: c,
+                    name,
+                });
+            }
+        }
+        if let Some((n, s)) = &ac.exile_from_graveyard {
+            for c in self.alt_grave_choices(p, card, s, *n) {
+                self.move_to(c, Zone::Exile, false);
             }
         }
         if let Some((n, s)) = &ac.return_to_hand {
@@ -1030,6 +1101,11 @@ impl GameState {
                 }
                 if f.type_line.has_sub("Aura") && f.enchant.is_none() {
                     continue;
+                }
+                if let Some(ec) = &f.extra_cost {
+                    if !self.alt_extras_payable(p, card, ec) {
+                        continue;
+                    }
                 }
                 let base_mv = (0..=f.alt_costs.len() as u8)
                     .map(|alt| self.spell_cost_alt(p, card, face, 0, alt).mana_value())
@@ -1977,6 +2053,7 @@ impl GameState {
                             event_player: None,
                             event_object: None,
                             event_amount: None,
+                            sacrificed: vec![],
                         }));
                     }
                     ActivatedDef::Ability(ab) => {
@@ -1984,6 +2061,7 @@ impl GameState {
                             .ability_costs_ok(p, source, &ab)
                             .expect("legal ability must be payable");
                         let taps = plan.taps.clone();
+                        let mut sac_lki: Vec<(i32, u32, i32)> = vec![];
                         let station_power = if ab.cost.station {
                             taps.first().map(|&t| self.chars(t).power.max(0))
                         } else {
@@ -2040,6 +2118,13 @@ impl GameState {
                             let o = self.obj_mut(source);
                             *o.counters.entry(CounterKind::Loyalty).or_insert(0) += l;
                             o.loyalty_turn = turn;
+                        }
+                        for &sac in &plan.sacs {
+                            sac_lki.push((
+                                self.chars(sac).power,
+                                self.face_of(sac).mana_cost.mana_value(),
+                                self.chars(sac).toughness,
+                            ));
                         }
                         for sac in plan.sacs {
                             let owner = self.obj(sac).owner;
@@ -2125,6 +2210,7 @@ impl GameState {
                             event_player: None,
                             event_object: None,
                             event_amount: station_power,
+                            sacrificed: sac_lki,
                         }));
                     }
                 }
@@ -2412,6 +2498,18 @@ impl GameState {
                 .clone();
             self.pay_alt_extras(p, new, &ac);
         }
+        let face_down = alt > 0
+            && self.defs[self.obj(new).def as usize].faces[face as usize].alt_costs
+                [(alt - 1) as usize]
+                .label
+                == crate::kwext::FACE_DOWN_ALT;
+        if let Some(ec) = self.defs[self.obj(new).def as usize].faces[face as usize]
+            .extra_cost
+            .clone()
+            .filter(|_| !face_down)
+        {
+            self.pay_alt_extras(p, new, &ec);
+        }
         self.player_mut(p).spells_cast_this_turn += 1;
         self.emit(EventKind::SpellCast {
             player: p,
@@ -2595,6 +2693,7 @@ impl GameState {
                             );
                             if let Some(r) = self.resolving.as_mut() {
                                 r.event_amount = ab.event_amount;
+                                r.sacrificed = ab.sacrificed.clone();
                             }
                             self.continue_resolution();
                         }

@@ -800,6 +800,9 @@ fn svar_amount(sv: &str) -> Option<Amount> {
     }
     match sv {
         "Count$TimesKicked" => return Some(Amount::TimesKicked),
+        "Sacrificed$CardPower" => return Some(Amount::SacrificedPower),
+        "Sacrificed$CardManaCost" => return Some(Amount::SacrificedManaValue),
+        "Sacrificed$CardToughness" => return Some(Amount::SacrificedToughness),
         "Count$Domain" => return Some(Amount::Domain),
         "Count$YouDrewThisTurn" => return Some(Amount::DrawnThisTurn),
         "Count$LifeOppsLostThisTurn" => return Some(Amount::OpponentsLifeLostThisTurn),
@@ -882,6 +885,7 @@ fn svar_amount(sv: &str) -> Option<Amount> {
     match sv {
         "Count$LifeYouGainedThisTurn" => return Some(Amount::LifeGainedThisTurn),
         "Count$CardPower" => return Some(Amount::SourcePower),
+        "Count$CardToughness" => return Some(Amount::SourceToughness),
         "Count$YourLifeTotal" => return Some(Amount::YourLife),
         _ => {}
     }
@@ -968,6 +972,19 @@ impl<'a> Tx<'a> {
         match sv {
             "Targeted$CardPower" | "TargetedLKI$CardPower" => return last.map(Amount::TargetPower),
             "TargetedPlayer$CardsInHand" => return last.map(Amount::TargetHandSize),
+            "Targeted$CardToughness" | "TargetedLKI$CardToughness" => {
+                return last.map(Amount::TargetToughness)
+            }
+            "TriggeredCard$CardToughness" | "TriggeredCardLKICopy$CardToughness"
+                if self.self_trigger =>
+            {
+                return Some(Amount::SourceToughness)
+            }
+            "TriggeredCard$CardToughness" | "TriggeredCardLKICopy$CardToughness"
+                if self.cast_trigger || self.block_trigger =>
+            {
+                return Some(Amount::EventObjectToughness)
+            }
             // The parent ability's target ("target creature you control deals damage equal to
             // its power to ...").
             "ParentTargeted$CardPower" | "ParentTargetedLKI$CardPower" => {
@@ -4983,6 +5000,85 @@ fn cost_parts(s: &str) -> Vec<String> {
     out
 }
 
+/// The non-mana parts of a spell's cost (mandatory additional costs). `None` = unsupported;
+/// `Some(None)` = mana only.
+fn spell_extra_cost(cs: &str, notes: &mut Vec<String>) -> Option<Option<AltCost>> {
+    let mut ac = AltCost::default();
+    let mut any = false;
+    let (mut chose_perm, mut chose_card) = (false, false);
+    for t in cs.split_whitespace() {
+        let Some((kind, rest)) = t.split_once('<') else {
+            continue;
+        };
+        let rest = rest.trim_end_matches('>');
+        let mut it = rest.split('/');
+        let n = it.next().and_then(|n| n.parse::<u32>().ok());
+        let sel = |v: Option<&str>| -> Option<Selector> {
+            match v {
+                None | Some("Card") => Some(Selector::default()),
+                Some(v) => valid(v),
+            }
+        };
+        let Some(n) = n else {
+            fail(format!("spell additional cost {kind}<X>"));
+            return None;
+        };
+        any = true;
+        match kind {
+            "Sac" => {
+                if ac.sacrifice.is_some() || n == 0 {
+                    fail("spell additional cost Sac (several)");
+                    return None;
+                }
+                ac.sacrifice = Some(Selector {
+                    controller: Some(Who::You),
+                    ..sel(it.next())?
+                });
+                ac.sacrifice_n = n;
+                chose_perm = true;
+            }
+            "Discard" if n > 0 && it.clone().next() != Some("Hand") => {
+                ac.discard = Some((n, sel(it.next())?));
+                chose_card = true;
+            }
+            "PayLife" => ac.life = n,
+            "DamageYou" => {
+                ac.life = n;
+                notes.push("damage dealt to you as a cost is modeled as paying life".into());
+            }
+            "Return" => {
+                ac.return_to_hand = Some((
+                    n,
+                    Selector {
+                        controller: Some(Who::You),
+                        ..sel(it.next())?
+                    },
+                ));
+                chose_perm = true;
+            }
+            "ExileFromGrave" => {
+                ac.exile_from_graveyard = Some((n, sel(it.next())?));
+                chose_card = true;
+            }
+            _ => {
+                fail(format!("spell additional cost {kind}"));
+                return None;
+            }
+        }
+    }
+    if !any {
+        return Some(None);
+    }
+    if chose_perm {
+        notes.push("the permanents paying the additional cost are chosen by a fixed rule (lowest mana value)".into());
+    }
+    if chose_card {
+        notes.push("the cards paying the additional cost are chosen by a fixed rule (lowest mana value)".into());
+    }
+    ac.label = "additional cost".into();
+    Some(Some(ac))
+}
+
 fn cost_def(s: &str) -> Option<CostDef> {
     let mut c = CostDef::default();
     let mut mana = vec![];
@@ -6621,6 +6717,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 sacrifice_n: sac_n,
                 return_to_hand: ret,
                 times: 0,
+                ..Default::default()
             });
         }
         "CantBlockBy" => {
@@ -8445,6 +8542,11 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             p.get("SP").cloned().unwrap_or_default()
                         ));
                         return None; // permanent spells' A:SP lines (auras etc.) handled elsewhere
+                    }
+                    if let Some(cs) = p.get("Cost") {
+                        if let Some(ec) = spell_extra_cost(cs, &mut tx.notes)? {
+                            fd.extra_cost = Some(ec);
+                        }
                     }
                     if p.get("SP").map(|s| s.as_str()) == Some("Charm") {
                         known_or_fail(
