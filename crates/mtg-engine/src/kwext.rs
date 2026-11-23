@@ -15,6 +15,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FaceExt {
+    /// Daybound / nightbound faces (day and night transform them).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub daybound: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nightbound: bool,
     /// Counters the permanent enters with, in a computed amount ("enters with X +1/+1 counters,
     /// where X is ..."): (Forge counter name, amount).
     #[serde(skip_serializing_if = "Vec::is_empty")]

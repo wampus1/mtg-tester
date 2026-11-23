@@ -668,6 +668,8 @@ pub enum Effect {
         what: ObjRef,
         keywords: Vec<Keyword>,
     },
+    /// "It becomes day" / "it becomes night".
+    SetDay(bool),
     /// Monstrosity N: if this isn't monstrous, put N +1/+1 counters on it; it becomes monstrous.
     Monstrosity {
         n: Amount,
@@ -1181,6 +1183,16 @@ pub enum Condition {
     Kicked,
     /// The source was cast (it entered from the stack).
     WasCast,
+    /// Spells cast last turn: `total` = by all players in [min, max]; otherwise the most by a
+    /// single player is at least `min` (werewolves).
+    SpellsLastTurn {
+        min: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u32>,
+        total: bool,
+    },
+    /// It is day (`true`) / night.
+    IsDay(bool),
     /// X of the resolving spell or ability is at least N (for "X target creatures").
     XAtLeast(u32),
     /// A computed amount is within [min, max].
@@ -1501,6 +1513,7 @@ pub fn describe(e: &Effect) -> String {
         Untap { what } => format!("untap {what:?}"),
         Echo { cost } => format!("echo {cost}"),
         Monstrosity { n } => format!("monstrosity {}", amt(n)),
+        SetDay(d) => if *d { "it becomes day".into() } else { "it becomes night".into() },
         FlipCoin { .. } => "flip a coin".into(),
         ChooseForSource { what } => format!("choose a {what}"),
         DamageDivided { n, .. } => format!("{} damage divided among targets", amt(n)),

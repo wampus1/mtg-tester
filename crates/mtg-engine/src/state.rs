@@ -868,6 +868,14 @@ pub struct GameState {
     /// "Exile ... until this leaves the battlefield": (host, exiled card).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_exiles: Vec<(ObjectId, ObjectId)>,
+    /// Day (true) or night (false); None until a day/night card appears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<bool>,
+    /// Spells cast last turn: by everyone, and the most by a single player (werewolves).
+    #[serde(default)]
+    pub spells_last_turn_total: u32,
+    #[serde(default)]
+    pub spells_last_turn_max: u32,
     /// Cards chosen for a source object by `Effect::ChooseCards` (source -> chosen cards).
     #[serde(default, with = "vecmap", skip_serializing_if = "BTreeMap::is_empty")]
     pub chosen_cards: BTreeMap<ObjectId, Vec<ObjectId>>,

@@ -3357,6 +3357,7 @@ impl GameState {
                     r.queue.push((e, bound));
                 }
             }
+            Effect::SetDay(d) => self.dn_set(d),
             Effect::Monstrosity { n } => {
                 let n = self.amount(&n, r).max(0);
                 let here = self

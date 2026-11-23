@@ -2728,5 +2728,6 @@ impl GameState {
             }
         }
         self.kx_enter(id, controller);
+        self.dn_enter(id);
     }
 }

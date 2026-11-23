@@ -1765,6 +1765,17 @@ impl<'a> Tx<'a> {
                     keywords: kws,
                 });
             }
+            "DayTime" => {
+                allow!("Value");
+                match p.get("Value").map(|s| s.as_str()) {
+                    Some("Day") => out.push(Effect::SetDay(true)),
+                    Some("Night") => out.push(Effect::SetDay(false)),
+                    v => {
+                        fail(format!("DayTime {}", v.unwrap_or("")));
+                        return None;
+                    }
+                }
+            }
             "Amass" => {
                 allow!("Type", "Num");
                 let ty = p.get("Type").map(|s| s.as_str()).unwrap_or("Zombie");
@@ -5302,6 +5313,8 @@ fn keyword_line(
             once_per_turn: false,
         }),
         "Ward" => return Some(LineStatus::Approximated("ward is not enforced".into())),
+        "Daybound" => fd.kx.daybound = true,
+        "Nightbound" => fd.kx.nightbound = true,
         "Multikicker" => {
             // Paid up to three times (each a separate alternative total cost).
             let Some(k) = mana_cost(arg).filter(|_| !arg.contains('<') && !arg.contains(':'))
@@ -7869,6 +7882,8 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         "FirstTime",
                         "ValidAttackers",
                         "Alone",
+                        "WerewolfTransformCondition",
+                        "WerewolfUntransformCondition",
                         "PresentZone",
                         "CheckSVar",
                         "SVarCompare",
@@ -7884,6 +7899,32 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                         return None;
                     }
                     cond = Some(Condition::WasCast);
+                }
+                for (k, c) in [
+                    (
+                        "WerewolfTransformCondition",
+                        Condition::SpellsLastTurn {
+                            min: 0,
+                            max: Some(0),
+                            total: true,
+                        },
+                    ),
+                    (
+                        "WerewolfUntransformCondition",
+                        Condition::SpellsLastTurn {
+                            min: 2,
+                            max: None,
+                            total: false,
+                        },
+                    ),
+                ] {
+                    if p.contains_key(k) {
+                        if cond.is_some() {
+                            fail("werewolf condition with another condition");
+                            return None;
+                        }
+                        cond = Some(c);
+                    }
                 }
                 if let Some(c) = p.get("ActivatorThisTurnCast") {
                     if cond.is_some()

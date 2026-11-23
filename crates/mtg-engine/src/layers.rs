@@ -498,6 +498,15 @@ impl GameState {
                 n >= *min && max.map(|m| n <= m).unwrap_or(true)
             }
             crate::script::Condition::XAtLeast(n) => self.x_ctx.get() >= *n,
+            crate::script::Condition::SpellsLastTurn { min, max, total } => {
+                let n = if *total {
+                    self.spells_last_turn_total
+                } else {
+                    self.spells_last_turn_max
+                };
+                n >= *min && max.map(|m| n <= m).unwrap_or(true)
+            }
+            crate::script::Condition::IsDay(d) => self.day == Some(*d),
             crate::script::Condition::WasCast => src
                 .and_then(|s| self.try_obj(s))
                 .map(|o| o.was_cast)
