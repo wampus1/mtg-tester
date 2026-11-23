@@ -161,6 +161,8 @@ struct Tx<'a> {
     multi_x: bool,
     /// The last target declared before the API being translated (its parent's target).
     parent_target: Option<u8>,
+    /// Name a die roll stores its result under ("ResultSVar$ Result").
+    roll_svar: Option<String>,
     /// A translated construct is a declared approximation (line becomes tier B).
     approx: bool,
     /// The previous effect remembered the objects it moved ("Defined$ Remembered" refers to them).
@@ -929,6 +931,9 @@ impl<'a> Tx<'a> {
         };
         if let Ok(n) = s.parse() {
             return Some(Amount::N(n));
+        }
+        if self.roll_svar.as_deref() == Some(s.as_str()) {
+            return Some(Amount::RollResult);
         }
         let Some(sv) = self.face.svars.get(s.as_str()) else {
             fail(format!("amount {s}"));
@@ -1765,6 +1770,33 @@ impl<'a> Tx<'a> {
                     keywords: kws,
                 });
             }
+            "RollDice" => {
+                allow!("Sides", "ResultSVar", "ResultSubAbilities");
+                let sides: u32 = p.get("Sides").map(|s| s.parse().ok()).unwrap_or(Some(20))?;
+                if p.contains_key("Amount") {
+                    fail("roll several dice");
+                    return None;
+                }
+                let mut results = vec![];
+                if let Some(rs) = p.get("ResultSubAbilities") {
+                    for part in rs.split(',') {
+                        let (range, name) = part.trim().split_once(':')?;
+                        let (lo, hi) = match range.split_once('-') {
+                            Some((a, b)) => (a.parse().ok()?, b.parse().ok()?),
+                            None => {
+                                let v: i32 = range.parse().ok()?;
+                                (v, v)
+                            }
+                        };
+                        let body = self.face.svars.get(name.trim())?.clone();
+                        results.push((lo, hi, self.effects(&body, depth + 1)?));
+                    }
+                }
+                if let Some(v) = p.get("ResultSVar") {
+                    self.roll_svar = Some(v.clone());
+                }
+                out.push(Effect::RollDice { sides, results });
+            }
             "DayTime" => {
                 allow!("Value");
                 match p.get("Value").map(|s| s.as_str()) {
@@ -2407,6 +2439,7 @@ impl<'a> Tx<'a> {
                     multi_min: 0,
                     multi_x: false,
                     parent_target: None,
+                    roll_svar: None,
                     approx: false,
                     remembered: remember.is_some(),
                     iter_player: false,
@@ -5488,6 +5521,7 @@ fn keyword_line(
                     multi_min: 0,
                     multi_x: false,
                     parent_target: None,
+                    roll_svar: None,
                     approx: false,
                     remembered: false,
                     iter_player: false,
@@ -5875,7 +5909,9 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             TriggerEvent::YouCastTargetingSelf(valid(vc.unwrap_or("Card"))?)
         }
         "Cycled" if vc == Some("Card.Self") => TriggerEvent::CycledSelf,
-        "BecomeMonstrous" if vc.map(|v| v == "Card.Self").unwrap_or(true) => TriggerEvent::MonstrousSelf,
+        "BecomeMonstrous" if vc.map(|v| v == "Card.Self").unwrap_or(true) => {
+            TriggerEvent::MonstrousSelf
+        }
         "TurnFaceUp" => kw::turned_face_up(vc?)?,
         "Transformed" => match kw::turned_face_up(vc?)? {
             TriggerEvent::Kw(crate::kwext::KwTrigger::TurnedFaceUp(s)) => {
@@ -7753,6 +7789,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
             multi_min: 0,
             multi_x: false,
             parent_target: None,
+            roll_svar: None,
             approx: false,
             remembered: false,
             iter_player: false,
@@ -8039,6 +8076,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             multi_min: 0,
                             multi_x: false,
                             parent_target: None,
+                            roll_svar: None,
                             approx: false,
                             remembered: false,
                             iter_player: false,
@@ -8182,6 +8220,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                                 multi_min: 0,
                                 multi_x: false,
                                 parent_target: None,
+                                roll_svar: None,
                                 approx: false,
                                 remembered: false,
                                 iter_player: false,
@@ -8387,6 +8426,7 @@ fn translate_face(ff: &ForgeFace, mut fd: FaceDef, notes: &mut Vec<String>) -> F
                             multi_min: 0,
                             multi_x: false,
                             parent_target: None,
+                            roll_svar: None,
                             approx: false,
                             remembered: false,
                             iter_player: false,

@@ -623,6 +623,9 @@ pub struct Resolution {
     pub event_object: Option<ObjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_amount: Option<i32>,
+    /// The last die roll result of this resolution.
+    #[serde(default)]
+    pub roll: i32,
     /// Last known (controller, power, mana value) of each object target at resolution start.
     #[serde(default)]
     pub target_lki: Vec<(Option<PlayerId>, i32, u32)>,

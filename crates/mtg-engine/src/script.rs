@@ -284,6 +284,8 @@ pub enum Amount {
     AttackersThisTurn,
     /// Times the source was kicked (multikicker).
     TimesKicked,
+    /// The result of the last die roll in this resolution.
+    RollResult,
     /// About the objects the previous effect moved/remembered: how many, total mana value,
     /// total power.
     PreviousCount,
@@ -667,6 +669,13 @@ pub enum Effect {
     LoseKeywords {
         what: ObjRef,
         keywords: Vec<Keyword>,
+    },
+    /// Roll an N-sided die: the result is `Amount::RollResult`; the effects of the matching
+    /// result ranges (inclusive) happen.
+    RollDice {
+        sides: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        results: Vec<(i32, i32, Vec<Effect>)>,
     },
     /// "It becomes day" / "it becomes night".
     SetDay(bool),
@@ -1485,6 +1494,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::EventObjectManaValue => "its mana value".into(),
         Amount::AttackersThisTurn => "the creatures you attacked with this turn".into(),
         Amount::TimesKicked => "the number of times it was kicked".into(),
+        Amount::RollResult => "the result".into(),
         Amount::PreviousManaValue => "its mana value".into(),
         Amount::PreviousPower => "its power".into(),
         Amount::EventAmount => "that much".into(),
@@ -1513,7 +1523,14 @@ pub fn describe(e: &Effect) -> String {
         Untap { what } => format!("untap {what:?}"),
         Echo { cost } => format!("echo {cost}"),
         Monstrosity { n } => format!("monstrosity {}", amt(n)),
-        SetDay(d) => if *d { "it becomes day".into() } else { "it becomes night".into() },
+        RollDice { sides, .. } => format!("roll a d{sides}"),
+        SetDay(d) => {
+            if *d {
+                "it becomes day".into()
+            } else {
+                "it becomes night".into()
+            }
+        }
         FlipCoin { .. } => "flip a coin".into(),
         ChooseForSource { what } => format!("choose a {what}"),
         DamageDivided { n, .. } => format!("{} damage divided among targets", amt(n)),
@@ -1857,6 +1874,11 @@ pub fn offset_targets(effs: &mut [Effect], k: u8) {
                 offset_targets(effects, k)
             }
             PayThen { effects, .. } => offset_targets(effects, k),
+            RollDice { results, .. } => {
+                for r in results.iter_mut() {
+                    offset_targets(&mut r.2, k);
+                }
+            }
             Kw(e) => e.offset_targets(k),
             ChooseOne {
                 who,

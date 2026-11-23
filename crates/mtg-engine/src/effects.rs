@@ -1864,6 +1864,7 @@ impl GameState {
             event_object: None,
             event_amount: None,
             previous_accum: false,
+            roll: 0,
         });
     }
 
@@ -1888,6 +1889,7 @@ impl GameState {
                 .map(|o| *o.counters.get(&CounterKind::named(k)).unwrap_or(&0))
                 .unwrap_or(0),
             Amount::EventAmount => r.event_amount.unwrap_or(0),
+            Amount::RollResult => r.roll,
             Amount::PreviousCount => r.previous.len() as i32,
             Amount::EventObjectPower => r
                 .event_object
@@ -1953,6 +1955,7 @@ impl GameState {
             Amount::YourLife => self.player(me).life,
             Amount::LifeGainedThisTurn => self.player(me).life_gained_this_turn as i32,
             Amount::EventAmount
+            | Amount::RollResult
             | Amount::PreviousCount
             | Amount::PreviousManaValue
             | Amount::PreviousPower
@@ -3358,6 +3361,23 @@ impl GameState {
                 }
             }
             Effect::SetDay(d) => self.dn_set(d),
+            Effect::RollDice { sides, results } => {
+                use rand::Rng;
+                let n = self.rng.stream("dice").gen_range(1..=sides.max(1)) as i32;
+                r.roll = n;
+                let source_name = self.defs[r.def as usize].name.clone();
+                self.emit(EventKind::EffectApplied {
+                    source_name,
+                    effect: format!("rolled {n} on a d{sides}"),
+                });
+                for (lo, hi, effs) in results {
+                    if lo <= n && n <= hi {
+                        for e in effs.into_iter().rev() {
+                            r.queue.push((e, bound));
+                        }
+                    }
+                }
+            }
             Effect::Monstrosity { n } => {
                 let n = self.amount(&n, r).max(0);
                 let here = self
@@ -3366,10 +3386,16 @@ impl GameState {
                     .unwrap_or(false);
                 if here {
                     let k = self.modified_quantity(r.source, Some(CounterKind::PlusOne), n);
-                    *self.obj_mut(r.source).counters.entry(CounterKind::PlusOne).or_insert(0) += k;
+                    *self
+                        .obj_mut(r.source)
+                        .counters
+                        .entry(CounterKind::PlusOne)
+                        .or_insert(0) += k;
                     self.obj_mut(r.source).monstrous = true;
                     let src = r.source;
-                    self.scan_triggers(|_, s, ev| matches!(ev, TriggerEvent::MonstrousSelf) && s == src);
+                    self.scan_triggers(|_, s, ev| {
+                        matches!(ev, TriggerEvent::MonstrousSelf) && s == src
+                    });
                 }
             }
             Effect::Echo { cost } => {
@@ -4448,6 +4474,11 @@ fn collect_tokens(effs: &[&Effect], out: &mut Vec<TokenSpec>) {
         match e {
             Effect::CreateToken { token, .. } | Effect::Amass { token, .. } => {
                 out.push(token.clone())
+            }
+            Effect::RollDice { results, .. } => {
+                for (_, _, effs) in results {
+                    collect_tokens(&effs.iter().collect::<Vec<_>>(), out);
+                }
             }
             Effect::FlipCoin { win, lose } => {
                 collect_tokens(&win.iter().collect::<Vec<_>>(), out);
