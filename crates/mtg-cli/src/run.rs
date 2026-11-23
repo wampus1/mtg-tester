@@ -188,8 +188,8 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
             if a.search {
                 m.plan.search.enabled = true;
             }
-            if !matches!(a.engine.as_str(), "auto" | "ours" | "forge") {
-                anyhow::bail!("--engine must be auto, ours or forge");
+            if !matches!(a.engine.as_str(), "auto" | "ours" | "forge" | "ironsmith") {
+                anyhow::bail!("--engine must be auto, ours, forge or ironsmith");
             }
             m.engine = a.engine.clone();
             if m.engine == "auto" && m.scenario.disruption.is_some() {

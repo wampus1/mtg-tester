@@ -57,9 +57,14 @@ pub fn markdown(
         elapsed,
         r.games as f64 / elapsed.max(1e-9) * 60.0
     ));
-    if f.engine == "forge" {
+    let ext = match f.engine.as_str() {
+        "forge" => Some(("Forge", "Forge's engine and AI")),
+        "ironsmith" => Some(("Ironsmith", "Ironsmith's engine with a greedy pilot")),
+        _ => None,
+    };
+    if let Some((name, what)) = ext {
         s.push_str(&format!(
-            "**Played by Forge's engine and AI** ({}). Card fidelity below describes our engine's support for this deck, not Forge's.\n\n",
+            "**Played by {what}** ({}). Card fidelity below describes our engine's support for this deck, not {name}'s.\n\n",
             f.engine_note
         ));
     }
@@ -89,8 +94,8 @@ pub fn markdown(
         pct(&r.color_screw),
         pct(&r.flood)
     ));
-    if f.engine == "forge" {
-        s.push_str("- Fidelity: every card was played by Forge's rules engine; our engine's per-card tiers do not apply to these games.\n");
+    if let Some((name, _)) = ext {
+        s.push_str(&format!("- Fidelity: every card was played by {name}'s rules engine; our engine's per-card tiers do not apply to these games.\n"));
     } else {
         s.push_str(&format!(
             "- Fidelity: {:.0}% of card plays were exactly implemented (tier A), {:.0}% approximated (B), the rest stubs. {} cards are not exact; {} of them could plausibly change these conclusions.\n",
@@ -107,8 +112,8 @@ pub fn markdown(
         .iter()
         .filter(|a| !a.kind.starts_with("info"))
         .collect();
-    if f.engine == "forge" {
-        s.push_str("- Anomaly checks: not run (they inspect our engine's game records). Forge games are seeded but Forge does not guarantee identical replays.\n");
+    if ext.is_some() {
+        s.push_str("- Anomaly checks: not run (they inspect our engine's game records).\n");
     } else if real.is_empty() {
         s.push_str("- Anomaly checks: none triggered (crashes, never-cast cards, implausible kills, runaway games, engine warnings, determinism re-check of 5 games).\n");
     } else {
@@ -117,8 +122,8 @@ pub fn markdown(
             real.len()
         ));
     }
-    if f.engine == "forge" {
-        s.push_str("\nThis is a simulation with stated limits: passive opponents (no blockers, removal or interaction) and Forge's AI as the pilot. It does not predict real-table results.\n\n");
+    if let Some((name, _)) = ext {
+        s.push_str(&format!("\nThis is a simulation with stated limits: passive opponents (no blockers, removal or interaction) and {name}'s pilot. It does not predict real-table results.\n\n"));
     } else {
         s.push_str("\nThis is a simulation with stated limits: passive opponents (no blockers, removal or interaction), a heuristic pilot, and stubbed cards listed under Fidelity. It does not predict real-table results.\n\n");
     }

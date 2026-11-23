@@ -101,21 +101,17 @@ pub fn prepare(
     Ok((table.freeze(), loaded))
 }
 
-/// Play the games in Forge (see `forge_backend`).
-fn run_forge(
+/// Play the games in Forge (see `forge_backend`) or Ironsmith (`ironsmith_backend`).
+fn run_external(
+    engine: &str,
     m: &Manifest,
     defs: &std::sync::Arc<Vec<mtg_engine::CardDef>>,
     loaded: &crate::decks::LoadedDeck,
     unsupported: &[String],
     progress: Option<&(dyn Fn(usize) + Sync)>,
 ) -> anyhow::Result<RunOutput> {
-    let forge = crate::forge_backend::locate().ok_or_else(|| {
-        anyhow::anyhow!("Forge is not installed. Next step: build it with `mvn -DskipTests -Dcheckstyle.skip -pl forge-gui-desktop -am package` in .cache/forge/repo (or set MTG_FORGE_HOME).")
-    })?;
     if m.scenario.disruption.is_some() {
-        anyhow::bail!(
-            "scripted opponents are not available with the Forge engine; run without --preset"
-        );
+        anyhow::bail!("scripted opponents are only available in our engine; run without --preset");
     }
     let commanders: Vec<String> = m.deck.commanders.iter().map(|e| e.name.clone()).collect();
     let main: Vec<(String, u32)> = m
@@ -134,29 +130,54 @@ fn run_forge(
                 .unwrap_or(2)
                 .min(8)
         });
-    // Forge is slow (a few games per minute per core); "auto" caps the run.
+    // External engines are slow (Forge: a few games per minute per core); "auto" caps the run.
     let games = if m.engine == "auto" {
         m.games.min(200)
     } else {
         m.games
     };
-    let fr = crate::forge_backend::run(
-        &forge,
-        "Deck",
-        &commanders,
-        &main,
-        m.scenario.opponents,
-        games,
-        m.master_seed,
-        m.scenario.turn_limit,
-        jobs,
-    )?;
+    let fr = if engine == "forge" {
+        let forge = crate::forge_backend::locate().ok_or_else(|| {
+            anyhow::anyhow!("Forge is not installed. Next step: build it with `mvn -DskipTests -Dcheckstyle.skip -pl forge-gui-desktop -am package` in .cache/forge/repo (or set MTG_FORGE_HOME).")
+        })?;
+        crate::forge_backend::run(
+            &forge,
+            "Deck",
+            &commanders,
+            &main,
+            m.scenario.opponents,
+            games,
+            m.master_seed,
+            m.scenario.turn_limit,
+            jobs,
+        )?
+    } else {
+        let inst = crate::ironsmith_backend::locate().ok_or_else(|| {
+            anyhow::anyhow!("Ironsmith is not installed. Next step: in an Ironsmith checkout at ../ironsmith (or MTG_IRONSMITH_HOME), build the card registry and `cargo build --release -p ironsmith-tools --bin goldfish`.")
+        })?;
+        let r = crate::ironsmith_backend::run(
+            &inst,
+            &commanders,
+            &main,
+            m.scenario.opponents,
+            games,
+            m.master_seed,
+            m.scenario.turn_limit,
+            jobs,
+        )?;
+        crate::forge_backend::ForgeRun {
+            games: r.games,
+            stopped: 0,
+            elapsed_secs: r.elapsed_secs,
+            stderr_tail: String::new(),
+        }
+    };
     if let Some(p) = progress {
         p(m.games);
     }
     if fr.games.is_empty() {
         anyhow::bail!(
-            "Forge played no games. Its last output:\n{}",
+            "{engine} played no games. Its last output:\n{}",
             fr.stderr_tail
         );
     }
@@ -180,7 +201,7 @@ fn run_forge(
         &format!("{:?}", m.policy).to_lowercase(),
     );
     fidelity.compiler = m.script_set.clone();
-    fidelity.engine = "forge".into();
+    fidelity.engine = engine.into();
     fidelity.engine_note = format!(
         "{} of {} games completed{}{}; {}",
         fr.games.len(),
@@ -199,7 +220,7 @@ fn run_forge(
             String::new()
         },
         if unsupported.is_empty() {
-            "requested with --engine forge".to_string()
+            format!("requested with --engine {engine}")
         } else {
             format!(
                 "our engine can't fully play {} card(s): {}",
@@ -240,13 +261,22 @@ pub fn run(
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    let use_forge = match m.engine.as_str() {
-        "forge" => true,
-        "auto" => !unsupported.is_empty() && crate::forge_backend::available(),
-        _ => false,
+    let external = match m.engine.as_str() {
+        "forge" => Some("forge"),
+        "ironsmith" => Some("ironsmith"),
+        "auto" if !unsupported.is_empty() => {
+            if crate::forge_backend::available() {
+                Some("forge")
+            } else if crate::ironsmith_backend::available() {
+                Some("ironsmith")
+            } else {
+                None
+            }
+        }
+        _ => None,
     };
-    if use_forge {
-        return run_forge(m, &defs, &loaded, &unsupported, progress);
+    if let Some(engine) = external {
+        return run_external(engine, m, &defs, &loaded, &unsupported, progress);
     }
     let t0 = std::time::Instant::now();
     let done = std::sync::atomic::AtomicUsize::new(0);
