@@ -291,6 +291,10 @@ pub enum Amount {
     AttackersThisTurn,
     /// Times the source was kicked (multikicker).
     TimesKicked,
+    /// Nonland cards among the previous effect's objects (connive: nonland cards discarded).
+    PreviousNonland,
+    /// The previous effect's objects that match a selector ("if it's a Spirit").
+    PreviousMatching(Selector),
     /// Mana spent to cast the source.
     ManaSpent,
     /// Colors of mana spent to cast the source (converge).
@@ -1575,6 +1579,8 @@ pub fn describe(e: &Effect) -> String {
         Amount::EventObjectManaValue => "its mana value".into(),
         Amount::AttackersThisTurn => "the creatures you attacked with this turn".into(),
         Amount::TimesKicked => "the number of times it was kicked".into(),
+        Amount::PreviousNonland => "the nonland cards among them".into(),
+        Amount::PreviousMatching(_) => "those of them matching".into(),
         Amount::ManaSpent => "the mana spent to cast it".into(),
         Amount::ColorsSpent => "the colors of mana spent to cast it".into(),
         Amount::EventObjectManaSpent => "the mana spent to cast that spell".into(),

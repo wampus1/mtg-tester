@@ -1828,3 +1828,32 @@ fn converge_counts_colors_spent_and_double_power() {
     assert_eq!(st.chars(bear).power, 4);
     assert_eq!(st.chars(bear).toughness, 2);
 }
+
+#[test]
+fn connive_draws_discards_and_counts_nonland_discards() {
+    let schemer = fdef(
+        "Schemer",
+        "{1}",
+        "Creature — Human",
+        Some(("1", "1")),
+        None,
+        "A:AB$ Connive | Cost$ T | ConniveNum$ 2 | SpellDescription$ CARDNAME connives 2.",
+    );
+    assert_eq!(schemer.tier, Tier::A, "{:?}", schemer.faces[0].lines);
+    let mut w = world(vec![schemer], &["Schemer"], &[], &["Bear", "Bear"]);
+    let st = &mut w.st;
+    let s = on_battlefield(st, "Schemer")[0];
+    st.obj_mut(s).entered_turn = 0;
+    let h = st.hand(0).len();
+    assert!(activate(st, "Schemer", 0, |_| true), "connive ability");
+    resolve(st);
+    // Drew 2 and discarded 2; one +1/+1 counter per nonland card discarded.
+    assert_eq!(st.hand(0).len(), h);
+    let discarded_nonland = st.zones.graveyard[0]
+        .iter()
+        .filter(|&&c| !st.face_of(c).type_line.has(mtg_cards::CardType::Land))
+        .count() as i32;
+    let counters = *st.obj(s).counters.get(&CounterKind::PlusOne).unwrap_or(&0);
+    assert_eq!(st.zones.graveyard[0].len(), 2);
+    assert_eq!(counters, discarded_nonland);
+}

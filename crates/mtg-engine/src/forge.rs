@@ -22,6 +22,14 @@ thread_local! {
 }
 
 fn fail(reason: impl Into<String>) {
+    let reason = reason.into();
+    if std::env::var_os("FAIL_BT").is_some() && reason.contains(&std::env::var("FAIL_BT").unwrap())
+    {
+        eprintln!(
+            "FAIL {reason}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
+    }
     FAIL.with(|f| {
         let mut f = f.borrow_mut();
         if f.is_none() {
@@ -1041,6 +1049,11 @@ impl<'a> Tx<'a> {
                 return last.map(Amount::TargetPower)
             }
             "Remembered$Amount" if self.remembered => return Some(Amount::PreviousCount),
+            v if self.remembered && v.starts_with("Remembered$Valid ") => {
+                return Some(Amount::PreviousMatching(valid(
+                    v.trim_start_matches("Remembered$Valid "),
+                )?))
+            }
             "Remembered$CardManaCost" | "RememberedLKI$CardManaCost" if self.remembered => {
                 return Some(Amount::PreviousManaValue)
             }
@@ -2222,6 +2235,50 @@ impl<'a> Tx<'a> {
                     what: ObjRef::Target(t),
                     kind,
                     n: self.amount(p.get("CounterNum"), 1)?,
+                });
+            }
+            // Connive N (CR 701.50): draw N, discard N, then a +1/+1 counter on the conniving
+            // creature for each nonland card discarded.
+            "Connive" => {
+                allow!("ConniveNum", "ValidTgtsDesc");
+                if p.contains_key("ValidTgts") {
+                    if !p
+                        .get("ValidTgts")
+                        .map(|v| v.contains("YouCtrl"))
+                        .unwrap_or(false)
+                    {
+                        fail("connive by a creature you may not control");
+                        return None;
+                    }
+                    if p.contains_key("TargetMax") {
+                        fail("connive with several targets");
+                        return None;
+                    }
+                    tgt = self.add_target(&p)?;
+                } else if !matches!(p.get("Defined").map(|s| s.as_str()), None | Some("Self")) {
+                    tgt = None;
+                    fail(format!(
+                        "connive Defined {}",
+                        p.get("Defined").cloned().unwrap_or_default()
+                    ));
+                    return None;
+                } else {
+                    tgt = None;
+                }
+                let what = self.obj(&p, tgt)?;
+                let n = self.amount(p.get("ConniveNum"), 1)?;
+                out.push(Effect::Draw {
+                    who: PlayerRef::You,
+                    n: n.clone(),
+                });
+                out.push(Effect::Discard {
+                    who: PlayerRef::You,
+                    n,
+                });
+                out.push(Effect::AddCounters {
+                    what,
+                    kind: CounterKind::PlusOne,
+                    n: Amount::PreviousNonland,
                 });
             }
             "PutCounter" => {
@@ -4753,14 +4810,52 @@ impl<'a> Tx<'a> {
             "Destroy" | "DestroyAll" => p.contains_key("RememberDestroyed"),
             "Discard" => p.contains_key("RememberDiscarded"),
             "Sacrifice" => p.contains_key("RememberSacrificed"),
+            // The created tokens (one token script; with several, only the last would be
+            // remembered, so those fail below).
+            "Token" => p.contains_key("RememberTokens"),
             _ => false,
         };
+        if api == "Token"
+            && p.contains_key("RememberTokens")
+            && p.get("TokenScript")
+                .map(|s| s.contains(','))
+                .unwrap_or(false)
+        {
+            fail("remembered tokens from several token scripts");
+            return None;
+        }
         // Forge's remembered list lasts until a Cleanup clears it: effects that neither move
         // objects nor remember anything keep the previous effect's objects available.
+        // Moving the remembered target (exile it, then return it) leaves the moved card in the
+        // previous list; later "Remembered" references follow it there, not the stale target.
+        if std::env::var_os("DUMP_FX").is_some() {
+            eprintln!(
+                "FX {api} remembered={} rt={} out={:?}",
+                self.remembered, self.remembered_target, out
+            );
+        }
+        let moved_target = self.remembered
+            && self.remembered_target
+            && !p.keys().any(|k| k.starts_with("Remember"))
+            && !out.is_empty()
+            && out.iter().all(|e| {
+                matches!(
+                    e,
+                    Effect::MoveTo {
+                        what: ObjRef::Target(_),
+                        ..
+                    } | Effect::ReturnToBattlefield {
+                        what: ObjRef::Target(_),
+                        ..
+                    } | Effect::Exile {
+                        what: ObjRef::Target(_)
+                    }
+                )
+            });
         let keep = self.remembered
             && !p.keys().any(|k| k.starts_with("Remember"))
             && !(api == "Cleanup" && p.contains_key("ClearRemembered"))
-            && out.iter().all(keeps_previous);
+            && (moved_target || out.iter().all(keeps_previous));
         let (was_target, was_peek) = (self.remembered_target, self.peeked_one);
         self.remembered = keep
             || api_remembers
@@ -4776,7 +4871,7 @@ impl<'a> Tx<'a> {
         }
         if keep {
             self.peeked_one = was_peek;
-            self.remembered_target = was_target;
+            self.remembered_target = was_target && !moved_target;
         }
         if let Some(sub) = p.get("SubAbility") {
             let body = self.face.svars.get(sub)?.clone();
@@ -4903,6 +4998,19 @@ fn keeps_previous(e: &Effect) -> bool {
         | Effect::PlayerCounters { .. }
         | Effect::AddMana { .. }
         | Effect::GainProtection { .. } => true,
+        // Moving the remembered cards re-points the remembered list at them (Forge keeps
+        // remembering the same cards across the move).
+        Effect::MoveTo {
+            what: ObjRef::Previous,
+            ..
+        }
+        | Effect::ReturnToBattlefield {
+            what: ObjRef::Previous,
+            ..
+        }
+        | Effect::Exile {
+            what: ObjRef::Previous,
+        } => true,
         Effect::If {
             effects, otherwise, ..
         } => effects.iter().all(keeps_previous) && otherwise.iter().all(keeps_previous),

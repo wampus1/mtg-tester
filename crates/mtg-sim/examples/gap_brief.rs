@@ -171,6 +171,45 @@ fn main() {
                     );
                 }
             }
+            // Where Ironsmith implements it (its Rust source is the porting reference).
+            let iron =
+                std::env::var("MTG_IRONSMITH_HOME").unwrap_or_else(|_| "../ironsmith".into());
+            let key: String = want
+                .trim_start_matches("api ")
+                .trim_start_matches("keyword ")
+                .trim_start_matches("trigger ")
+                .trim_start_matches("param ")
+                .chars()
+                .flat_map(|c| {
+                    if c.is_uppercase() {
+                        vec!['_', c.to_ascii_lowercase()]
+                    } else if c == ' ' {
+                        vec!['_']
+                    } else {
+                        vec![c]
+                    }
+                })
+                .collect::<String>()
+                .trim_start_matches('_')
+                .to_string();
+            if !key.is_empty() {
+                let out = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(format!(
+                        "cd {iron}/crates 2>/dev/null && (find . -path '*/src/*' -name '*{key}*.rs' | grep -v test | head -8; grep -rlI --include=*.rs -i '{}' ironsmith-engine/src 2>/dev/null | grep -v test | head -5) | sort -u",
+                        key.replace('_', "")
+                    ))
+                    .output();
+                if let Ok(o) = out {
+                    let t = String::from_utf8_lossy(&o.stdout);
+                    if !t.trim().is_empty() {
+                        println!("Ironsmith ({iron}/crates):");
+                        for l in t.lines().take(12) {
+                            println!("  {l}");
+                        }
+                    }
+                }
+            }
         }
         "curve" => {
             // Greedy: repeatedly solve the reason that unlocks the most cards; print the curve.

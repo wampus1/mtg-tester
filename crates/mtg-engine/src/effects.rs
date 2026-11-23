@@ -2023,6 +2023,21 @@ impl GameState {
                 _ => 0,
             },
             Amount::PreviousCount => r.previous.len() as i32,
+            Amount::PreviousMatching(sel) => r
+                .previous
+                .iter()
+                .filter(|&&o| {
+                    self.try_obj(o).is_some() && self.matches(sel, r.controller, Some(r.source), o)
+                })
+                .count() as i32,
+            Amount::PreviousNonland => r
+                .previous
+                .iter()
+                .filter(|&&o| {
+                    self.try_obj(o).is_some()
+                        && !self.face_of(o).type_line.has(mtg_cards::CardType::Land)
+                })
+                .count() as i32,
             Amount::EventObjectPower => r
                 .event_object
                 .filter(|&o| self.try_obj(o).is_some())
@@ -2112,6 +2127,7 @@ impl GameState {
             Amount::YourCounters(k) => *self.player(me).counters.get(k).unwrap_or(&0) as i32,
             Amount::AttackersThisTurn => self.player(me).attackers_this_turn as i32,
             Amount::TimesKicked => src_obj.map(|o| o.kick_times as i32).unwrap_or(0),
+            Amount::PreviousNonland | Amount::PreviousMatching(_) => 0,
             Amount::ManaSpent => src_obj.map(|o| o.mana_spent as i32).unwrap_or(0),
             Amount::ColorsSpent => src_obj
                 .map(|o| o.colors_spent.count_ones() as i32)
