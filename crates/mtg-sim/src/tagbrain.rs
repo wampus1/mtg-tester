@@ -123,6 +123,7 @@ pub fn play_tags(d: &CardDef) -> BTreeSet<String> {
             TriggerEvent::YouCastTargetingSelf(_) => "cast_payoff",
             TriggerEvent::CycledSelf => "dies_value",
             TriggerEvent::BecomesTappedSelf => "attack_trigger",
+            TriggerEvent::MonstrousSelf => "etb",
             TriggerEvent::AttackWith { .. } | TriggerEvent::AttacksAlone(_) => "attack_trigger",
             TriggerEvent::LeavesSelf(_) => "dies_value",
             TriggerEvent::Leaves { .. } => "death_payoff",

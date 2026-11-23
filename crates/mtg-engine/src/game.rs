@@ -184,6 +184,8 @@ impl GameState {
                 regen_shields: 0,
                 nonlegendary: false,
                 kicked: false,
+                kick_times: 0,
+                monstrous: false,
                 skip_next_untap: false,
                 echo_done: false,
                 was_cast: false,

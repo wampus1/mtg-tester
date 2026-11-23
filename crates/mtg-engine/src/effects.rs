@@ -89,6 +89,11 @@ impl GameState {
         {
             return false;
         }
+        if let Some(m) = s.monstrous {
+            if o.monstrous != m {
+                return false;
+            }
+        }
         if s.historic
             && !(tl.has(CardType::Artifact)
                 || tl.has_super(mtg_cards::Supertype::Legendary)
@@ -395,6 +400,11 @@ impl GameState {
                 .unwrap_or(true)
         {
             return false;
+        }
+        if let Some(m) = s.monstrous {
+            if o.monstrous != m {
+                return false;
+            }
         }
         if s.historic
             && !(tl.has(CardType::Artifact)
@@ -1950,6 +1960,7 @@ impl GameState {
             | Amount::EventObjectManaValue => 0,
             Amount::YourCounters(k) => *self.player(me).counters.get(k).unwrap_or(&0) as i32,
             Amount::AttackersThisTurn => self.player(me).attackers_this_turn as i32,
+            Amount::TimesKicked => src_obj.map(|o| o.kick_times as i32).unwrap_or(0),
             Amount::Opponents => self
                 .seats
                 .iter()
@@ -3344,6 +3355,20 @@ impl GameState {
                 });
                 for e in (if won { win } else { lose }).into_iter().rev() {
                     r.queue.push((e, bound));
+                }
+            }
+            Effect::Monstrosity { n } => {
+                let n = self.amount(&n, r).max(0);
+                let here = self
+                    .try_obj(r.source)
+                    .map(|o| o.zone == Zone::Battlefield && !o.monstrous)
+                    .unwrap_or(false);
+                if here {
+                    let k = self.modified_quantity(r.source, Some(CounterKind::PlusOne), n);
+                    *self.obj_mut(r.source).counters.entry(CounterKind::PlusOne).or_insert(0) += k;
+                    self.obj_mut(r.source).monstrous = true;
+                    let src = r.source;
+                    self.scan_triggers(|_, s, ev| matches!(ev, TriggerEvent::MonstrousSelf) && s == src);
                 }
             }
             Effect::Echo { cost } => {

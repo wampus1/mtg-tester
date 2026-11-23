@@ -88,6 +88,9 @@ pub struct Selector {
     /// The permanent the source is attached to ("enchanted creature", "equipped creature").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attached_by_source: bool,
+    /// Monstrous (true) / not monstrous (false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monstrous: Option<bool>,
     /// Historic: an artifact, a legendary, or a Saga.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub historic: bool,
@@ -279,6 +282,8 @@ pub enum Amount {
     YourCounters(String),
     /// Creatures the controller attacked with this turn (raid).
     AttackersThisTurn,
+    /// Times the source was kicked (multikicker).
+    TimesKicked,
     /// About the objects the previous effect moved/remembered: how many, total mana value,
     /// total power.
     PreviousCount,
@@ -662,6 +667,10 @@ pub enum Effect {
     LoseKeywords {
         what: ObjRef,
         keywords: Vec<Keyword>,
+    },
+    /// Monstrosity N: if this isn't monstrous, put N +1/+1 counters on it; it becomes monstrous.
+    Monstrosity {
+        n: Amount,
     },
     /// "It doesn't untap during its controller's next untap step."
     /// "Gains protection from the color of your choice until end of turn" (choice by a fixed
@@ -1104,6 +1113,8 @@ pub enum TriggerEvent {
     },
     /// Whenever this becomes tapped.
     BecomesTappedSelf,
+    /// When this becomes monstrous.
+    MonstrousSelf,
     /// Whenever a player (`who`, relative to this controller) attacks with one or more matching
     /// creatures.
     AttackWith {
@@ -1311,6 +1322,9 @@ pub struct AltCost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell: Option<SpellDef>,
     pub label: String,
+    /// Multikicker: how many times the kicker is paid with this cost.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub times: u32,
     /// Life paid as part of the cost (Force of Will, Snuff Out).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub life: u32,
@@ -1458,6 +1472,7 @@ pub fn describe(e: &Effect) -> String {
         Amount::EventObjectPower => "its power".into(),
         Amount::EventObjectManaValue => "its mana value".into(),
         Amount::AttackersThisTurn => "the creatures you attacked with this turn".into(),
+        Amount::TimesKicked => "the number of times it was kicked".into(),
         Amount::PreviousManaValue => "its mana value".into(),
         Amount::PreviousPower => "its power".into(),
         Amount::EventAmount => "that much".into(),
@@ -1485,6 +1500,7 @@ pub fn describe(e: &Effect) -> String {
         Tap { what } => format!("tap {what:?}"),
         Untap { what } => format!("untap {what:?}"),
         Echo { cost } => format!("echo {cost}"),
+        Monstrosity { n } => format!("monstrosity {}", amt(n)),
         FlipCoin { .. } => "flip a coin".into(),
         ChooseForSource { what } => format!("choose a {what}"),
         DamageDivided { n, .. } => format!("{} damage divided among targets", amt(n)),

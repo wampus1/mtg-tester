@@ -243,6 +243,7 @@ pub fn valid(expr: &str) -> Option<Selector> {
                         "nonBasic",
                         "Snow",
                         "Historic",
+                        "IsMonstrous",
                         "EnchantedBy",
                         "EquippedBy",
                         "AttachedBy",
@@ -355,6 +356,8 @@ fn valid_inner(expr: &str) -> Option<Selector> {
             "Basic" => sel.basic = true,
             "Snow" => sel.snow = true,
             "Historic" => sel.historic = true,
+            "IsMonstrous" => sel.monstrous = Some(true),
+            "!IsMonstrous" | "notMonstrous" => sel.monstrous = Some(false),
             "EnchantedBy" | "EquippedBy" | "AttachedBy" => sel.attached_by_source = true,
             "nonBasic" => sel.nonbasic = true,
             "token" => sel.token = Some(true),
@@ -792,6 +795,7 @@ fn svar_amount(sv: &str) -> Option<Amount> {
         return svar_amount(&body);
     }
     match sv {
+        "Count$TimesKicked" => return Some(Amount::TimesKicked),
         "Count$Domain" => return Some(Amount::Domain),
         "Count$YouDrewThisTurn" => return Some(Amount::DrawnThisTurn),
         "Count$LifeOppsLostThisTurn" => return Some(Amount::OpponentsLifeLostThisTurn),
@@ -2036,6 +2040,12 @@ impl<'a> Tx<'a> {
                     what: self.obj(&p, tgt)?,
                     counter: p.get("CounterType")?.to_lowercase(),
                     n: self.amount(p.get("CounterNum"), 1)?,
+                });
+            }
+            "PutCounter" if p.contains_key("Monstrosity") => {
+                allow!("Monstrosity");
+                out.push(Effect::Monstrosity {
+                    n: self.amount(p.get("Monstrosity"), 1)?,
                 });
             }
             "PutCounter" if p.contains_key("DividedAsYouChoose") => {
@@ -5292,6 +5302,44 @@ fn keyword_line(
             once_per_turn: false,
         }),
         "Ward" => return Some(LineStatus::Approximated("ward is not enforced".into())),
+        "Multikicker" => {
+            // Paid up to three times (each a separate alternative total cost).
+            let Some(k) = mana_cost(arg).filter(|_| !arg.contains('<') && !arg.contains(':'))
+            else {
+                fail("multikicker with non-mana cost");
+                return None;
+            };
+            let mut total = fd.mana_cost.clone();
+            for times in 1..=3u32 {
+                total = total.plus(&k);
+                fd.alt_costs.push(AltCost {
+                    cost: total.clone(),
+                    label: "kicker".into(),
+                    times,
+                    ..Default::default()
+                });
+            }
+            return Some(LineStatus::Approximated(
+                "multikicker is paid at most three times".into(),
+            ));
+        }
+        "Level up" => {
+            fd.activated.push(ActivatedDef::Ability(AbilityDef {
+                cost: CostDef {
+                    mana: Some(mana_cost(arg)?),
+                    ..Default::default()
+                },
+                sorcery_speed: true,
+                zone: AbilityZone::Battlefield,
+                targets: vec![],
+                effects: vec![Effect::AddNamedCounters {
+                    what: ObjRef::This,
+                    counter: "level".into(),
+                    n: Amount::N(1),
+                }],
+                text: format!("Level up {arg}"),
+            }));
+        }
         "Kicker" => {
             // Kicker: an optional additional cost, modeled as an alternative total cost.
             let Some(k) = mana_cost(arg).filter(|_| !arg.contains('<') && !arg.contains(':'))
@@ -5814,6 +5862,7 @@ fn trigger_event(p: &BTreeMap<String, String>) -> Option<TriggerEvent> {
             TriggerEvent::YouCastTargetingSelf(valid(vc.unwrap_or("Card"))?)
         }
         "Cycled" if vc == Some("Card.Self") => TriggerEvent::CycledSelf,
+        "BecomeMonstrous" if vc.map(|v| v == "Card.Self").unwrap_or(true) => TriggerEvent::MonstrousSelf,
         "TurnFaceUp" => kw::turned_face_up(vc?)?,
         "Transformed" => match kw::turned_face_up(vc?)? {
             TriggerEvent::Kw(crate::kwext::KwTrigger::TurnedFaceUp(s)) => {
@@ -6307,6 +6356,7 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 sacrifice: sac,
                 sacrifice_n: sac_n,
                 return_to_hand: ret,
+                times: 0,
             });
         }
         "CantBlockBy" => {
@@ -6579,7 +6629,8 @@ fn static_line(p: &BTreeMap<String, String>, face: &ForgeFace, fd: &mut FaceDef)
                 || p.contains_key("RemoveCardTypes")
                 || p.contains_key("RemoveCreatureTypes")
                 || p.contains_key("RemoveLandTypes")
-                || (p.contains_key("SetPower") && p.contains_key("AddType")))
+                || p.contains_key("SetPower")
+                || p.contains_key("SetToughness"))
                 && matches!(
                     p.get("AffectedDefined").map(|s| s.as_str()),
                     Some("Enchanted") | Some("Equipped") | Some("Self")

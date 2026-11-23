@@ -2360,6 +2360,14 @@ impl GameState {
                 .map(|a| a.label == "kicker")
                 .unwrap_or(false);
         self.obj_mut(new).kicked = kicked;
+        let times = if kicked {
+            self.defs[self.obj(new).def as usize].faces[face as usize].alt_costs[(alt - 1) as usize]
+                .times
+                .max(1)
+        } else {
+            0
+        };
+        self.obj_mut(new).kick_times = times as u8;
         self.convoke_ctx.set(convoke);
         self.pay(p, &pay);
         self.convoke_ctx.set(false);
@@ -2435,6 +2443,7 @@ impl GameState {
                     self.obj_mut(new).face = o.face;
                     self.obj_mut(new).x = o.x;
                     self.obj_mut(new).kicked = o.kicked;
+                    self.obj_mut(new).kick_times = o.kick_times;
                     self.obj_mut(new).was_cast = true;
                     self.obj_mut(new).cast_from = o.cast_from;
                     self.enter_battlefield(new, o.controller);

@@ -168,6 +168,12 @@ pub struct GameObject {
     /// Cast with its kicker cost paid (kept when the permanent enters).
     #[serde(default)]
     pub kicked: bool,
+    /// Times the kicker was paid (multikicker).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub kick_times: u8,
+    /// It became monstrous.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub monstrous: bool,
     /// Doesn't untap during its controller's next untap step.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_next_untap: bool,
