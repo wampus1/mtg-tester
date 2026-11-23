@@ -1421,7 +1421,7 @@ impl GameState {
         }
         for c in d {
             let name = self.name(c);
-            self.move_to(c, Zone::Graveyard(p), false);
+            self.discard_move(c, p);
             self.emit(EventKind::Discard {
                 player: p,
                 card: c,
@@ -3477,7 +3477,7 @@ impl GameState {
                     };
                     for c in picked {
                         let name = self.name(c);
-                        let nid = self.move_to(c, Zone::Graveyard(p), false);
+                        let nid = self.discard_move(c, p);
                         r.previous.push(nid);
                         self.emit(EventKind::Discard {
                             player: p,
@@ -4527,7 +4527,7 @@ impl GameState {
             Some(Awaiting::Discard { player }) => {
                 for c in picked {
                     let name = self.name(c);
-                    let n = self.move_to(c, Zone::Graveyard(player), false);
+                    let n = self.discard_move(c, player);
                     r.previous.push(n);
                     self.emit(EventKind::Discard {
                         player,

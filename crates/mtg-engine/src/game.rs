@@ -194,6 +194,7 @@ impl GameState {
                 kick_times: 0,
                 sac_lki: vec![],
                 base_pt: None,
+                madness_window: false,
                 printed_def: None,
                 copy_mods: None,
                 mana_spent: 0,

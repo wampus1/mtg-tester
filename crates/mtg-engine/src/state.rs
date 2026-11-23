@@ -186,6 +186,9 @@ pub struct GameObject {
     /// Exceptions of the copy effect it is under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_mods: Option<Box<crate::script::CopyMods>>,
+    /// Madness: it was discarded into exile and may be cast for its madness cost now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub madness_window: bool,
     /// Base power/toughness set by the effect that created it (X/X tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_pt: Option<(i32, i32)>,

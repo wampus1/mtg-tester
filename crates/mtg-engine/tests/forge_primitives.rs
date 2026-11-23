@@ -1904,3 +1904,68 @@ fn a_clone_that_dies_is_its_own_card_in_the_graveyard() {
     let gy = *st.zones.graveyard[0].last().unwrap();
     assert_eq!(st.name(gy), "Copy Cat");
 }
+
+#[test]
+fn madness_discards_into_exile_and_casts_for_the_madness_cost() {
+    let loot = fdef("Rummage", "{U}", "Instant", None, None, "A:SP$ Draw | NumCards$ 1 | SubAbility$ DBDiscard | SpellDescription$ Draw a card, then discard a card.\nSVar:DBDiscard:DB$ Discard | Defined$ You | NumCards$ 1 | Mode$ TgtChoose");
+    let fiend = fdef(
+        "Mad Bear",
+        "{4}{G}{G}",
+        "Creature — Bear",
+        Some(("4", "4")),
+        None,
+        "K:Madness:U",
+    );
+    assert_eq!(fiend.tier, Tier::B, "{:?}", fiend.faces[0].lines);
+    let mut w = world(
+        vec![loot, fiend],
+        &["Island", "Island"],
+        &[],
+        &["Rummage", "Mad Bear"],
+    );
+    let st = &mut w.st;
+    let a = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if st.name(*card) == "Rummage"))
+        .unwrap();
+    st.apply(a).unwrap();
+    // Resolve, discarding the madness card when asked.
+    for _ in 0..50 {
+        let acts = st.legal_actions();
+        if let Some(a) = acts
+            .iter()
+            .find(|a| matches!(a, Action::Pick(c) if st.name(*c) == "Mad Bear"))
+        {
+            st.apply(a.clone()).unwrap();
+            continue;
+        }
+        if let Some(a) = acts
+            .iter()
+            .find(|a| matches!(a, Action::Discard(c) if st.name(*c) == "Mad Bear"))
+        {
+            st.apply(a.clone()).unwrap();
+            break;
+        }
+        if st.zones.stack.is_empty() && st.resolving.is_none() {
+            break;
+        }
+        st.apply(acts[0].clone()).unwrap();
+    }
+    let bear = *st
+        .zones
+        .exile
+        .iter()
+        .find(|&&c| st.name(c) == "Mad Bear")
+        .expect("discarded into exile");
+    assert!(st.obj(bear).madness_window);
+    let cast = st
+        .legal_actions()
+        .into_iter()
+        .find(|a| matches!(a, Action::Cast { card, .. } if *card == bear))
+        .expect("castable for its madness cost");
+    st.apply(cast).unwrap();
+    resolve(st);
+    assert_eq!(on_battlefield(st, "Mad Bear").len(), 1);
+    assert!(st.check_invariants().is_empty());
+}

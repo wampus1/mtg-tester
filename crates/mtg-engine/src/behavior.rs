@@ -564,6 +564,9 @@ pub struct FaceDef {
     /// Flashback cost: may be cast from the graveyard for this cost, then exiled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flashback: Option<ManaCost>,
+    /// Madness cost (cast from exile right after being discarded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub madness: Option<ManaCost>,
     /// Alternative costs (overload, free-if-commander spells).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alt_costs: Vec<crate::script::AltCost>,
@@ -949,6 +952,7 @@ fn compile_face(card: &Card, fi: usize, notes: &mut Vec<String>) -> FaceDef {
         etb_clone_mods: None,
         must_attack: false,
         flashback: None,
+        madness: None,
         alt_costs: vec![],
         extra_cost: None,
         kx: Default::default(),

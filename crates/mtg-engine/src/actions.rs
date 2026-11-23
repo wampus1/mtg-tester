@@ -775,7 +775,7 @@ impl GameState {
         if let Some((n, s)) = &ac.discard {
             for c in self.alt_hand_choices(p, card, s, *n) {
                 let name = self.name(c);
-                self.move_to(c, Zone::Graveyard(p), false);
+                self.discard_move(c, p);
                 self.emit(EventKind::Discard {
                     player: p,
                     card: c,
@@ -1044,6 +1044,14 @@ impl GameState {
                 .copied()
                 .filter(|&c| self.face_of(c).flashback.is_some()),
         );
+        // Madness: discarded into exile, castable now for the madness cost.
+        candidates.extend(
+            self.zones
+                .exile
+                .iter()
+                .copied()
+                .filter(|&c| self.obj(c).madness_window && self.obj(c).owner == p),
+        );
         // Spells from other zones by permission (top of library); graveyard spells only via
         // flashback, so a graveyard card is never cast for its normal cost by accident.
         for (c, _, spells) in self.extra_playable(p) {
@@ -1089,7 +1097,9 @@ impl GameState {
                 if f.type_line.has(CardType::Land) || !f.mana_cost.exists {
                     continue;
                 }
-                let instant = f.type_line.has(CardType::Instant)
+                let madness_now = self.obj(card).madness_window;
+                let instant = madness_now
+                    || f.type_line.has(CardType::Instant)
                     || f.keywords.has(Keyword::Flash)
                     || flash_for
                         .iter()
@@ -1138,6 +1148,11 @@ impl GameState {
                         }
                     }
                 }
+                // The madness cost only for a card in its madness window, and only that cost.
+                alts.retain(|&a| {
+                    let is_madness = a > 0 && f.alt_costs[(a - 1) as usize].label == "madness";
+                    is_madness == madness_now
+                });
                 for alt in alts {
                     if alt > 0
                         && !sorcery_ok
@@ -2130,7 +2145,7 @@ impl GameState {
                         }
                         for dc in plan.discards {
                             let name = self.name(dc);
-                            self.move_to(dc, Zone::Graveyard(p), false);
+                            self.discard_move(dc, p);
                             self.emit(EventKind::Discard {
                                 player: p,
                                 card: dc,
@@ -2174,7 +2189,7 @@ impl GameState {
                         }
                         if ab.cost.discard_self {
                             let name = self.name(source);
-                            let new = self.move_to(source, Zone::Graveyard(p), false);
+                            let new = self.discard_move(source, p);
                             self.emit(EventKind::Discard {
                                 player: p,
                                 card: source,
@@ -2368,7 +2383,7 @@ impl GameState {
             }
             (Pending::Discard { remaining, .. }, Action::Discard(c)) => {
                 let name = self.name(c);
-                self.move_to(c, Zone::Graveyard(p), false);
+                self.discard_move(c, p);
                 self.emit(EventKind::Discard {
                     player: p,
                     card: c,
@@ -2541,7 +2556,34 @@ impl GameState {
         }
     }
 
+    /// Discard a card: to the graveyard, or into exile with a madness window (CR 702.35).
+    pub(crate) fn discard_move(&mut self, c: ObjectId, p: PlayerId) -> ObjectId {
+        if self.face_of(c).madness.is_some() && matches!(self.obj(c).zone, Zone::Hand(_)) {
+            let n = self.move_to(c, Zone::Exile, false);
+            self.obj_mut(n).madness_window = true;
+            n
+        } else {
+            self.move_to(c, Zone::Graveyard(p), false)
+        }
+    }
+
+    /// Madness cards not cast when their owner passes priority go to the graveyard.
+    fn close_madness(&mut self, p: PlayerId) {
+        let open: Vec<ObjectId> = self
+            .zones
+            .exile
+            .iter()
+            .copied()
+            .filter(|&c| self.obj(c).madness_window && self.obj(c).owner == p)
+            .collect();
+        for c in open {
+            self.obj_mut(c).madness_window = false;
+            self.move_to(c, Zone::Graveyard(p), false);
+        }
+    }
+
     fn pass_priority(&mut self, p: PlayerId) {
+        self.close_madness(p);
         self.turn.passes += 1;
         let order = self.apnap_from(self.turn.active);
         if self.turn.passes as usize >= order.len() {

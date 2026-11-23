@@ -6022,6 +6022,24 @@ fn keyword_line(
             });
             return Some(LineStatus::Implemented);
         }
+        // Madness (CR 702.35): discarded into exile, then it may be cast for its madness cost.
+        "Madness" => {
+            let Some(c) = mana_cost(arg).filter(|_| !arg.contains('<')) else {
+                fail("madness with a non-mana cost");
+                return None;
+            };
+            fd.madness = Some(c.clone());
+            fd.alt_costs.push(AltCost {
+                cost: c,
+                condition: None,
+                spell: None,
+                label: "madness".into(),
+                ..Default::default()
+            });
+            return Some(LineStatus::Approximated(
+                "madness: the card may be cast until its owner next passes priority (not only as the madness trigger resolves)".into(),
+            ));
+        }
         "Flashback" => {
             let c = mana_cost(arg).filter(|_| !arg.contains('<'));
             match c {
