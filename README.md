@@ -25,6 +25,23 @@ git -C .cache/forge/repo sparse-checkout set forge-gui/res/cardsfolder forge-gui
 ./target/release/mtg optimize fixtures/decks/urza-artifacts.txt --max-swaps 3
 ```
 
+## Install with the Forge engine
+
+Decks with cards our engine can't fully play run in [Forge](https://github.com/Card-Forge/forge)
+(see [docs/engines.md](docs/engines.md)). Needs Rust, Git, Java 17+ (with `javac`) and Maven.
+Use a full Forge clone (the sparse one above has card scripts only and cannot be built):
+
+```bash
+git clone -b claude/inspiring-pascal-knsrvh https://github.com/wampus1/mtg-tester.git
+cd mtg-tester
+cargo build --release
+./target/release/mtg cards update
+git clone --depth 1 https://github.com/Card-Forge/forge .cache/forge/repo
+(cd .cache/forge/repo && mvn -q -DskipTests -Dcheckstyle.skip -pl forge-gui-desktop -am package)
+./target/release/mtg scripts import-forge .cache/forge/repo/forge-gui/res --commit "$(git -C .cache/forge/repo rev-parse HEAD)"
+./target/release/mtg run fixtures/decks/urza-artifacts.txt --games 300
+```
+
 Card behavior partly comes from translated [Forge](https://github.com/Card-Forge/forge) scripts (GPL-3.0).
 Card data is provided by [Scryfall](https://scryfall.com). Card names and text are property of
 Wizards of the Coast; this is unofficial Fan Content. No card images are distributed.
