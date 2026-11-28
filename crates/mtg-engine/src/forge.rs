@@ -2333,7 +2333,6 @@ impl<'a> Tx<'a> {
                     }
                     tgt = self.add_target(&p)?;
                 } else if !matches!(p.get("Defined").map(|s| s.as_str()), None | Some("Self")) {
-                    tgt = None;
                     fail(format!(
                         "connive Defined {}",
                         p.get("Defined").cloned().unwrap_or_default()

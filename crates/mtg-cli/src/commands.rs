@@ -227,8 +227,8 @@ pub struct CrosscheckArgs {
     /// Games in our engine
     #[arg(long, default_value_t = 500)]
     pub games: usize,
-    /// Games in Forge (slow: a few games per minute per core)
-    #[arg(long, default_value_t = 60)]
+    /// Games in Forge (about 5 games per minute per core)
+    #[arg(long, default_value_t = 200)]
     pub forge_games: usize,
     #[arg(long, default_value_t = 1)]
     pub seed: u64,

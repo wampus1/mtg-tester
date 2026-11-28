@@ -57,6 +57,42 @@ fn forge_name(n: &str) -> String {
     n.split(" // ").next().unwrap_or(n).to_string()
 }
 
+/// Our goldfish runner (tools/forge/GoldfishSim.java), compiled against the Forge jar on first
+/// use. Faster than `forge sim` (passive opponents skip Forge's AI, Forge loads once with card
+/// scripts read lazily) and it reports the board at the end of each turn.
+const RUNNER_SRC: &str = include_str!("../../../tools/forge/GoldfishSim.java");
+
+/// Compile the runner if needed; `None` when `javac` is unavailable or compilation fails (the
+/// backend then falls back to `forge sim`).
+fn runner_classes(forge: &ForgeInstall) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    RUNNER_SRC.hash(&mut h);
+    forge.jar.hash(&mut h);
+    let base = forge
+        .gui_dir
+        .parent()?
+        .join(format!("goldfish-{:016x}", h.finish()));
+    let classes = base.join("classes");
+    if classes.join("GoldfishSim.class").is_file() {
+        return Some(classes);
+    }
+    std::fs::create_dir_all(&classes).ok()?;
+    let src = base.join("GoldfishSim.java");
+    std::fs::write(&src, RUNNER_SRC).ok()?;
+    let ok = Command::new("javac")
+        .arg("-nowarn")
+        .arg("-cp")
+        .arg(&forge.jar)
+        .arg("-d")
+        .arg(&classes)
+        .arg(&src)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    ok.then_some(classes)
+}
+
 const DUMMY: &str = "[metadata]\nName=Dummy\n[Commander]\n1 Sliver Queen\n[Main]\n99 Wastes\n";
 
 pub struct ForgeRun {
@@ -90,6 +126,8 @@ pub fn run(
             DUMMY.replace("Dummy", &format!("Dummy{i}")),
         )?;
     }
+    std::fs::write(dir.join("dummy.dck"), DUMMY)?;
+    let runner = runner_classes(forge);
     let jobs = jobs.clamp(1, games.max(1));
     let per = games.div_ceil(jobs);
     // Seconds before Forge calls a game a draw: generous for a 20-turn goldfish.
@@ -101,8 +139,22 @@ pub fn run(
             cmd.current_dir(&forge.gui_dir)
                 .arg("-Xmx2g")
                 .arg("-Dio.netty.tryReflectionSetAccessible=true")
-                .arg("-Dfile.encoding=UTF-8")
-                .arg("-jar")
+                .arg("-Dfile.encoding=UTF-8");
+            if let Some(classes) = &runner {
+                // Game k of this job uses seed + j*per + k: each game replays alone.
+                let sep = if cfg!(windows) { ";" } else { ":" };
+                cmd.arg("-cp")
+                    .arg(format!("{}{sep}{}", forge.jar.display(), classes.display()))
+                    .arg("GoldfishSim")
+                    .arg(dir.join("deck.dck"))
+                    .arg(opponents.to_string())
+                    .arg(n.to_string())
+                    .arg(seed.wrapping_add((j * per) as u64).to_string())
+                    .arg(timeout.to_string())
+                    .arg(dir.join(format!("user{j}")));
+                return (j, n, std::thread::spawn(move || cmd.output()));
+            }
+            cmd.arg("-jar")
                 .arg(&forge.jar)
                 .arg("sim")
                 .arg("-D")
@@ -139,7 +191,11 @@ pub fn run(
             match g {
                 Some(mut g) => {
                     g.index = j * per + k;
-                    g.seed = seed.wrapping_add(j as u64);
+                    g.seed = if runner.is_some() {
+                        seed.wrapping_add((j * per + k) as u64)
+                    } else {
+                        seed.wrapping_add(j as u64)
+                    };
                     out.games.push(g);
                 }
                 None => out.stopped += 1,
@@ -168,6 +224,8 @@ pub fn parse_log(
     let mut lands = 0u32;
     let mut first_kill_seen = false;
     let mut opp_life: BTreeMap<String, i32> = BTreeMap::new();
+    // Snapshots from our runner replace the lands-only samples taken from the log.
+    let mut snapped = false;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("Turn: Turn ") {
             if in_my_turn {
@@ -229,8 +287,35 @@ pub fn parse_log(
                     }
                 }
             }
+        } else if let Some(rest) = line.strip_prefix("SNAP: ") {
+            // Our runner's board snapshot at the end of one of the deck's turns.
+            let mut it = rest.split_whitespace();
+            let turn: u32 = it.next().and_then(|t| t.parse().ok()).unwrap_or(0);
+            let mut s = TurnSample {
+                turn,
+                ..Default::default()
+            };
+            for kv in it {
+                if let Some((k, v)) = kv.split_once('=') {
+                    let v: i64 = v.parse().unwrap_or(0);
+                    match k {
+                        "lands" => s.lands = v as u32,
+                        "mana" => s.mana = v as u32,
+                        "hand" => s.hand = v as u32,
+                        "creatures" => s.creatures = v as u32,
+                        "power" => s.power = v as i32,
+                        "artifacts" => s.artifacts = v as u32,
+                        _ => {}
+                    }
+                }
+            }
+            if !snapped {
+                snapped = true;
+                g.samples.clear();
+            }
+            g.samples.push(s);
         } else if let Some(rest) = line.strip_prefix("Game Result: ") {
-            if in_my_turn {
+            if in_my_turn && !snapped {
                 g.samples.push(TurnSample {
                     turn: my_turn,
                     lands,
@@ -257,6 +342,7 @@ pub fn parse_log(
                     &mut first_kill_seen,
                     &mut opp_life,
                 );
+                snapped = false;
                 continue;
             } else {
                 g.outcome = "loss".into();
@@ -271,6 +357,7 @@ pub fn parse_log(
                 &mut first_kill_seen,
                 &mut opp_life,
             );
+            snapped = false;
         }
     }
     games
@@ -328,6 +415,8 @@ Add To Stack: Ai(1)-Deck cast Lightning Bolt targeting Ai(2)-Dummy0\n\
 Life: Life: Ai(2)-Dummy0 3 > 0\n\
 Game Outcome: Ai(2)-Dummy0 has lost because life total reached 0\n\
 \n\
+SNAP: 1 lands=1 mana=1 hand=6 creatures=0 power=0 artifacts=0\n\
+SNAP: 2 lands=1 mana=2 hand=5 creatures=1 power=3 artifacts=1\n\
 Game Result: Game 1 ended in 3049 ms. Ai(1)-Deck has won!\n\
 Turn: Turn 1 (Ai(1)-Deck)\n\
 Game Result: Game 2 ended in a Draw! Took 120000 ms.\n";
@@ -342,6 +431,11 @@ Game Result: Game 2 ended in a Draw! Took 120000 ms.\n";
         assert_eq!(a.damage, vec![0, 3]);
         assert!(a.casts.contains_key("Lightning Bolt"));
         assert!(a.plays_by_card.contains_key("Mountain"));
+        assert_eq!(a.samples.len(), 2, "runner snapshots replace log samples");
+        assert_eq!(
+            (a.samples[1].mana, a.samples[1].power, a.samples[1].hand),
+            (2, 3, 5)
+        );
         assert!(g[1].is_none(), "clock draws are left out");
         assert_eq!(strip_id("Plains (111)"), "Plains");
         assert_eq!(forge_name("Fire // Ice"), "Fire");

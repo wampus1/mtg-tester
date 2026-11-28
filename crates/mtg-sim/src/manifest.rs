@@ -132,7 +132,7 @@ fn run_external(
         });
     // External engines are slow (Forge: a few games per minute per core); "auto" caps the run.
     let games = if m.engine == "auto" {
-        m.games.min(200)
+        m.games.min(300)
     } else {
         m.games
     };

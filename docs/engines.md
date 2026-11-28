@@ -10,8 +10,17 @@
   that can't be cast and 99 Wastes), matching our goldfish.
 
 `--engine auto` (the default) uses Forge when the deck has unsupported cards and Forge is
-installed, and caps those runs at 200 games (Forge plays a few games per minute per core);
-`--engine forge` plays the full count. Scripted opponents (`--preset`) run in our engine only.
+installed, and caps those runs at 300 games; `--engine forge` plays the full count.
+
+Games run through our own Forge runner, `tools/forge/GoldfishSim.java` (compiled against the
+Forge jar on first use; `forge sim` is the fallback when `javac` is missing). Compared with
+`forge sim` it is about 7 times faster (about 21 four-player goldfish games a minute on 4 cores,
+against 3): the passive opponents skip Forge's AI, Forge loads once per process with card scripts
+read lazily, and it uses its own Forge user directory. Each game is seeded on its own (game i:
+seed + i) and replays exactly. It also reports the deck's board at the end of each turn (lands,
+mana sources, hand, creatures, power, artifacts), so the per-turn metrics are filled in. Forge's
+AI takes the free Commander mulligan much more readily than our pilot, which shows in the
+mulligan rate. Scripted opponents (`--preset`) run in our engine only.
 `MTG_FORGE_JOBS` sets the number of Forge processes (each a JVM with a 2 GB heap).
 
 `mtg crosscheck <deck>` plays the deck in both engines and compares speed, consistency and the
