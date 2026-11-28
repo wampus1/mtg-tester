@@ -141,6 +141,10 @@ pub fn run(
                 .arg("-Dio.netty.tryReflectionSetAccessible=true")
                 .arg("-Dfile.encoding=UTF-8");
             if let Some(classes) = &runner {
+                // One core per process: with a process per core, extra GC and JIT threads only
+                // compete with the games (about 10% faster).
+                cmd.arg("-XX:+UseSerialGC")
+                    .arg("-XX:ActiveProcessorCount=1");
                 // Game k of this job uses seed + j*per + k: each game replays alone.
                 let sep = if cfg!(windows) { ";" } else { ":" };
                 cmd.arg("-cp")
