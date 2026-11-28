@@ -16,3 +16,7 @@ rayon.workspace = true
 anyhow.workspace = true
 flate2.workspace = true
 sha2.workspace = true
+
+[dev-dependencies]
+# Examples that download data (deck_corpus fetch) need the network feature.
+mtg-cards = { path = "../mtg-cards", features = ["net"] }
