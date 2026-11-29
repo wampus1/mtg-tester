@@ -264,15 +264,8 @@ pub fn run(
     let external = match m.engine.as_str() {
         "forge" => Some("forge"),
         "ironsmith" => Some("ironsmith"),
-        "auto" if !unsupported.is_empty() => {
-            if crate::forge_backend::available() {
-                Some("forge")
-            } else if crate::ironsmith_backend::available() {
-                Some("ironsmith")
-            } else {
-                None
-            }
-        }
+        // Ironsmith only on request (--engine ironsmith).
+        "auto" if !unsupported.is_empty() && crate::forge_backend::available() => Some("forge"),
         _ => None,
     };
     if let Some(engine) = external {
@@ -343,6 +336,12 @@ pub fn run(
         &format!("{:?}", m.policy).to_lowercase(),
     );
     fidelity.compiler = m.script_set.clone();
+    if m.engine == "auto" && !unsupported.is_empty() {
+        fidelity.engine_note = format!(
+            "{} card(s) our engine can't fully play ran as stubs because Forge is not installed; install it (see README, \"Install with the Forge engine\") and auto mode runs this deck in Forge",
+            unsupported.len()
+        );
+    }
     // Play weighting from game summaries.
     let mut plays_by_tier: std::collections::BTreeMap<String, u32> = Default::default();
     let mut total = 0u32;

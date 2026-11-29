@@ -10,7 +10,8 @@
   that can't be cast and 99 Wastes), matching our goldfish.
 
 `--engine auto` (the default) uses Forge when the deck has unsupported cards and Forge is
-installed, and caps those runs at 300 games; `--engine forge` plays the full count.
+installed (without Forge, the report says those cards ran as stubs), and caps those runs at 300
+games; Ironsmith runs only with `--engine ironsmith`; `--engine forge` plays the full count.
 
 Games run through our own Forge runner, `tools/forge/GoldfishSim.java` (compiled against the
 Forge jar on first use; `forge sim` is the fallback when `javac` is missing). Compared with

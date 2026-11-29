@@ -67,6 +67,8 @@ pub fn markdown(
             "**Played by {what}** ({}). Card fidelity below describes our engine's support for this deck, not {name}'s.\n\n",
             f.engine_note
         ));
+    } else if !f.engine_note.is_empty() {
+        s.push_str(&format!("**Note:** {}.\n\n", f.engine_note));
     }
     s.push_str("## Summary\n\n");
     let k10 = r.kill_by_turn.get(9).map(pct).unwrap_or_default();
