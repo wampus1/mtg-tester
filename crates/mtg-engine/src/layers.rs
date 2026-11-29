@@ -170,7 +170,8 @@ impl GameState {
                 let amt = |a: &crate::script::Amount| match a {
                     crate::script::Amount::N(n) => *n,
                     crate::script::Amount::Count(s2) => self.count_matching(s2, te.controller, src),
-                    _ => 0,
+                    a if reads_pt(a) => 0,
+                    a => self.eval_amount(a, te.controller, src),
                 };
                 let k = te.count as i32;
                 let (mut p, mut t) = (amt(power) * k, amt(toughness) * k);
@@ -471,7 +472,12 @@ impl GameState {
                 .counters
                 .get(&CounterKind::named(k))
                 .unwrap_or(&0),
-            _ => 0,
+            // Amounts that read characteristics would recurse into this computation.
+            a if reads_pt(a) => 0,
+            // Everything else ("your life total", hand size, graveyard counts, ...): the
+            // general evaluator. (Previously these all counted as 0, so e.g. Death's Shadow
+            // never shrank.)
+            a => self.eval_amount(a, self.obj(src).controller, Some(src)),
         }
     }
 
@@ -798,5 +804,16 @@ impl GameState {
     }
     pub fn has_kw(&self, id: ObjectId, k: Keyword) -> bool {
         self.chars(id).keywords.has(k)
+    }
+}
+
+/// Whether an amount depends on a permanent's power or toughness (unsafe inside `chars`).
+fn reads_pt(a: &crate::script::Amount) -> bool {
+    use crate::script::Amount;
+    match a {
+        Amount::SourcePower | Amount::SourceToughness => true,
+        Amount::Math { amount, .. } | Amount::Compare { amount, .. } => reads_pt(amount),
+        Amount::Sum(x, y) | Amount::Product(x, y) => reads_pt(x) || reads_pt(y),
+        _ => false,
     }
 }

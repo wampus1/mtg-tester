@@ -1969,3 +1969,24 @@ fn madness_discards_into_exile_and_casts_for_the_madness_cost() {
     assert_eq!(on_battlefield(st, "Mad Bear").len(), 1);
     assert!(st.check_invariants().is_empty());
 }
+
+#[test]
+fn deaths_shadow_shrinks_by_your_life_total() {
+    let ds = fdef("Shadow Avatar", "{B}", "Creature — Avatar", Some(("13", "13")), None, "S:Mode$ Continuous | AffectedDefined$ Self | AddPower$ -X | AddToughness$ -X | Description$ CARDNAME gets -X/-X, where X is your life total.\nSVar:X:Count$YourLifeTotal");
+    let mut w = world(vec![ds], &[], &[], &[]);
+    let st = &mut w.st;
+    let d = w
+        .defs
+        .iter()
+        .position(|d| d.name == "Shadow Avatar")
+        .unwrap() as u32;
+    let id = st.create_object_for_test(d, 0, Zone::Battlefield);
+    st.zones.battlefield.push(id);
+    st.players[0].starting_cards += 1;
+    st.bf_version += 1;
+    st.players[0].life = 10;
+    let c = st.chars(id);
+    assert_eq!((c.power, c.toughness), (3, 3), "13/13 minus 10");
+    st.players[0].life = 40;
+    assert_eq!(st.chars(id).toughness, -27);
+}
