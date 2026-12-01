@@ -150,6 +150,7 @@ fn run_external(
             m.master_seed,
             m.scenario.turn_limit,
             jobs,
+            m.scenario.opponent_life,
         )?
     } else {
         let inst = crate::ironsmith_backend::locate().ok_or_else(|| {

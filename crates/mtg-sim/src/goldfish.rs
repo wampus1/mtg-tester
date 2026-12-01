@@ -112,7 +112,7 @@ pub fn setups(commanders: &[u32], library: &[u32], sc: &GoldfishScenario) -> Vec
 pub fn config(seed: u64, sc: &GoldfishScenario, record_events: bool) -> GameConfig {
     GameConfig {
         seed,
-        starting_life: 40,
+        starting_life: sc.opponent_life,
         max_turns: sc.turn_limit,
         free_first_mulligan: sc.free_mulligan,
         record_events,

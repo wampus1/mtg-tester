@@ -115,6 +115,7 @@ pub fn run(
     seed: u64,
     turn_limit: u32,
     jobs: usize,
+    starting_life: i32,
 ) -> anyhow::Result<ForgeRun> {
     let t0 = std::time::Instant::now();
     let dir = std::env::temp_dir().join(format!("mtg-forge-{}-{seed}", std::process::id()));
@@ -155,7 +156,8 @@ pub fn run(
                     .arg(n.to_string())
                     .arg(seed.wrapping_add((j * per) as u64).to_string())
                     .arg(timeout.to_string())
-                    .arg(dir.join(format!("user{j}")));
+                    .arg(dir.join(format!("user{j}")))
+                    .arg(starting_life.to_string());
                 return (j, n, std::thread::spawn(move || cmd.output()));
             }
             cmd.arg("-jar")

@@ -495,6 +495,7 @@ pub fn serve_opts(snapshot: &Option<PathBuf>, addr: &str, runs: &Path, open: boo
                     search: form_field(&body, "search").is_some(),
                     tune: form_field(&body, "tune").is_some(),
                     engine: "auto".into(),
+                    life: 40,
                 };
                 match crate::run::run(snapshot, &args, true) {
                     Ok(()) => Response::from_string("").with_status_code(303).with_header(

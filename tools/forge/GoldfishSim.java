@@ -123,6 +123,8 @@ public class GoldfishSim {
         long seed = Long.parseLong(args[3]);
         int timeout = Integer.parseInt(args[4]);
         String userDir = args[5];
+        // Starting life for every player (Pauper EDH: 30); Forge's Commander default otherwise.
+        int life = args.length > 6 ? Integer.parseInt(args[6]) : 0;
         // Our own Forge user directory: card scripts read lazily, nothing written to ~/.forge.
         File prefs = new File(userDir, "preferences");
         prefs.mkdirs();
@@ -145,11 +147,13 @@ public class GoldfishSim {
         rules.setGamesPerMatch(1);
         List<RegisteredPlayer> players = new ArrayList<>();
         RegisteredPlayer rp = RegisteredPlayer.forCommander(deck);
+        if (life > 0) rp.setStartingLife(life);
         rp.setPlayer(GamePlayerUtil.createAiPlayer("Ai(1)-" + deck.getName(), 0));
         players.add(rp);
         Deck dummy = DeckSerializer.fromFile(new File(new File(deckPath).getParentFile(), "dummy.dck"));
         for (int i = 0; i < opponents; i++) {
             RegisteredPlayer d = RegisteredPlayer.forCommander(dummy);
+            if (life > 0) d.setStartingLife(life);
             d.setPlayer(new PassiveLobby("Ai(" + (i + 2) + ")-Dummy" + i));
             players.add(d);
         }

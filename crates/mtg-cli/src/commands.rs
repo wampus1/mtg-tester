@@ -215,9 +215,13 @@ pub struct RunArgs {
     /// on held-out games
     #[arg(long)]
     pub tune: bool,
-    /// Engine: auto (Forge when the deck has cards our engine can't fully play), ours, forge
+    /// Engine: auto (Forge when the deck has cards our engine can't fully play), ours, forge,
+    /// ironsmith
     #[arg(long, default_value = "auto")]
     pub engine: String,
+    /// Starting life for every player (40 for Commander; 30 for Pauper EDH)
+    #[arg(long, default_value_t = 40)]
+    pub life: i32,
 }
 
 #[derive(clap::Args)]

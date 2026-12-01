@@ -192,6 +192,7 @@ pub fn run(snapshot: &Option<PathBuf>, a: &RunArgs, json: bool) -> Result<()> {
                 anyhow::bail!("--engine must be auto, ours, forge or ironsmith");
             }
             m.engine = a.engine.clone();
+            m.scenario.opponent_life = a.life;
             if m.engine == "auto" && m.scenario.disruption.is_some() {
                 m.engine = "ours".into();
             }

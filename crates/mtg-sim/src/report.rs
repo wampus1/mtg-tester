@@ -93,7 +93,11 @@ pub fn markdown(
         "- Consistency: mulligan rate {}, mana screw {}, color screw {}, flood {}.\n",
         pct(&r.mulligan_rate),
         pct(&r.mana_screw),
-        pct(&r.color_screw),
+        if ext.is_some() {
+            "not measured (external engine)".to_string()
+        } else {
+            pct(&r.color_screw)
+        },
         pct(&r.flood)
     ));
     if let Some((name, _)) = ext {
@@ -155,7 +159,10 @@ pub fn markdown(
     s.push_str(
         "## Mana and consistency\n\n| Metric | Value (95% CI) | Definition |\n|---|---:|---|\n",
     );
-    for x in [&r.mulligan_rate, &r.mana_screw, &r.color_screw, &r.flood] {
+    for x in [&r.mulligan_rate, &r.mana_screw, &r.color_screw, &r.flood]
+        .into_iter()
+        .filter(|x| !(ext.is_some() && x.metric == "color_screw"))
+    {
         s.push_str(&format!(
             "| {} | {} | {} |\n",
             x.metric,
