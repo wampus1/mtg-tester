@@ -21,7 +21,11 @@ read lazily, and it uses its own Forge user directory. Each game is seeded on it
 seed + i) and replays exactly. It also reports the deck's board at the end of each turn (lands,
 mana sources, hand, creatures, power, artifacts), so the per-turn metrics are filled in. Forge's
 AI takes the free Commander mulligan much more readily than our pilot, which shows in the
-mulligan rate. Scripted opponents (`--preset`) run in our engine only.
+mulligan rate. Each passive opponent starts with one harmless creature (an Ornithopter, which
+never attacks or blocks): Forge's AI does not cast a creature whose enter trigger has no target
+it wants (Lagrella, the Magpie; Man-o'-War), so with empty opposing boards such cards were never
+cast. Removal may now be spent on those Ornithopters, much as it would be on a real board.
+`--life 30` sets everyone's starting life (Pauper EDH); Forge still uses 21 commander damage. Scripted opponents (`--preset`) run in our engine only.
 `MTG_FORGE_JOBS` sets the number of Forge processes (each a JVM with a 2 GB heap).
 
 `mtg crosscheck <deck>` plays the deck in both engines and compares speed, consistency and the

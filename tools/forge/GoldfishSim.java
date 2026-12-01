@@ -108,8 +108,30 @@ public class GoldfishSim {
                     myTurns, lands, mana, me.getCardsIn(ZoneType.Hand).size(), creatures, power, artifacts));
         }
 
+        String commandZone = null;
+
         @Subscribe
         public void onTurn(GameEventTurnBegan e) {
+            if (commandZone == null) {
+                // Each passive opponent gets one harmless creature (an Ornithopter, 0/2; they never
+                // attack or block). Forge's AI won't cast a creature whose enter trigger has no
+                // target it would want (Lagrella, Man-o'-War...), so with no opposing creatures
+                // those cards would never be cast in a goldfish.
+                Game game = me.getGame();
+                forge.item.PaperCard pc = FModel.getMagicDb().getCommonCards().getCard("Ornithopter");
+                if (pc != null) {
+                    for (Player p : game.getPlayers()) {
+                        if (p.getId() == me.getId()) continue;
+                        Card c = Card.fromPaperCard(pc, p);
+                        game.getAction().moveTo(ZoneType.Battlefield, c, null, null);
+                    }
+                }
+                StringBuilder b = new StringBuilder();
+                for (Card c : me.getCardsIn(ZoneType.Command)) {
+                    b.append(b.length() == 0 ? "" : "; ").append(c.getName());
+                }
+                commandZone = b.toString();
+            }
             if (inMyTurn) snap();
             inMyTurn = e.turnOwner() != null && e.turnOwner().getId() == me.getId();
             if (inMyTurn) myTurns++;
@@ -184,6 +206,7 @@ public class GoldfishSim {
             for (GameLogEntry l : log) {
                 sb.append(l).append('\n');
             }
+            sb.append("CMDZONE: ").append(snaps.commandZone == null ? "" : snaps.commandZone).append('\n');
             for (String s : snaps.lines) {
                 sb.append(s).append('\n');
             }
